@@ -818,7 +818,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast beta5.5\n");
+    log_printf(f, "libdsfast beta5.6\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
@@ -833,7 +833,8 @@ static void write_log(void)
             log_scanf(m, "%d", &model);
             log_fclose(m);
         }
-        log_printf(f, "device model: %d, CPU clock: %u MHz at start, %u MHz at exit\n", model, mhz_start, cpu_mhz());
+        log_printf(f, "device model: %d, CPU clock: %u MHz at start, %u MHz at exit, %s MHz asked by launch.sh\n", model, mhz_start,
+               cpu_mhz(), getenv("DSFAST_MHZ_ASKED") ? getenv("DSFAST_MHZ_ASKED") : "no clock");
     }
     if (work_n) {
         u32 avg100 = work_sum10 / work_n * 10 / 100;   /* in 0.1 ms */
@@ -2438,6 +2439,13 @@ static volatile u32 ar_job_lo, ar_job_hi, ar_job_end;
 static s64 ar_t0;
 static u32 ar_n_held, ar_n_direct, ar_n_forced, ar_n_cmd, ar_wait_max, ar_wait_sum;
 static u32 ar_hist[5];                       /* held time: <2, 2-5, 5-10, 10-20, >20 ms */
+/* reads by the CPU (the game polls ROMCTRL bit 23, "data ready", and reads 0x4100010 word by word; DraStic sets the
+   bit at once): when the block is not in memory, bit 23 is held clear while the thread reads it, so the game's own
+   wait loop keeps polling and the emulation goes on (DSFAST_ASYNCCPU=0 turns this part off) */
+static int ar_cpu_on = 1;
+static volatile int ar_cpu;
+static u8 *ar_cpu_card;
+static u32 ar_n_cpu_direct, ar_n_cpu_held, ar_n_cpu_forced;
 #define AR_PAGE 4096u
 
 static int ar_resident(u32 lo, u32 hi)       /* all pages of [lo, hi) in memory */
@@ -2506,13 +2514,47 @@ static u32 dsfast_dma_transfer_gamecard(void *dma, void *chan, u8 *card)
     futex(&ar_job, 1, 1, 0);                 /* FUTEX_WAKE */
     return 0;
 }
+static void ar_cpu_release(int set)          /* end a held CPU read: give the game its "data ready" bit */
+{
+    u8 *c = ar_cpu_card;
+    u8 *io = *(u8 **)(c + 0x888);
+    ar_cpu = 0;
+    if (set && *(u32 *)(c + 0x8b0) && (*(u32 *)(io + 0x1a4) & 0x80000000u))
+        *(u32 *)(io + 0x1a4) |= 0x800000u;
+}
 static void dsfast_gamecard_command(void *card, u32 value)
 {
+    u8 *c = (u8 *)card;
     if (ar_pending) {
         ar_n_cmd++;
         ar_finish();
     }
+    if (ar_cpu)
+        ar_cpu_release(1);
     ((void (*)(void *, u32))(void *)ar_t_cmd)(card, value);
+    /* a ROM read (mode 2) without DMA (the DMA hook did not hold it) */
+    if (ar_cpu_on && !ar_pending && c[0x2ce8] == 2 && *(u32 *)(c + 0x8b0)) {
+        u8 *file = *(u8 **)(c + 2180), *io = *(u8 **)(c + 0x888);
+        u32 data = file ? *(u32 *)(file + 4) : 0, size = file ? *(u32 *)(file + 8) : 0;
+        u32 addr = *(u32 *)(c + 2220), len = *(u32 *)(c + 2224) * 4;
+        if (!data || addr >= size || len > size - addr || !(*(u32 *)(io + 0x1a4) & 0x800000u))
+            return;
+        if (ar_resident(data + addr, data + addr + len)) {
+            ar_n_cpu_direct++;
+            return;
+        }
+        *(u32 *)(io + 0x1a4) &= ~0x800000u;
+        ar_cpu_card = c;
+        ar_t0 = mono_us();
+        ar_n_cpu_held++;
+        ar_job_lo = data + addr;
+        ar_job_hi = data + addr + len;
+        ar_job_end = data + (addr + len + ar_ahead < size ? addr + len + ar_ahead : size);
+        ar_cpu = 1;
+        __sync_synchronize();
+        ar_job++;
+        futex(&ar_job, 1, 1, 0);                 /* FUTEX_WAKE */
+    }
 }
 static void dsfast_event_scanline_start(void *sys, void *arg)
 {
@@ -2521,22 +2563,31 @@ static void dsfast_event_scanline_start(void *sys, void *arg)
             ar_n_forced++;
         ar_finish();
     }
+    if (ar_cpu && (ar_done == ar_job || mono_us() - ar_t0 > 250000)) {
+        if (ar_done != ar_job)
+            ar_n_cpu_forced++;
+        ar_cpu_release(1);
+    }
     ((void (*)(void *, void *))(void *)ar_t_line)(sys, arg);
 }
 static void dsfast_gamecard_store_savestate(void *card, void *f, u32 v)
 {
     if (ar_pending)
         ar_finish();
+    if (ar_cpu)
+        ar_cpu_release(1);
     ((void (*)(void *, void *, u32))(void *)ar_t_store)(card, f, v);
 }
 static void dsfast_gamecard_load_savestate(void *card, void *f, u32 v)
 {
     ar_pending = 0;                          /* the state brings its own card registers */
+    ar_cpu = 0;
     ((void (*)(void *, void *, u32))(void *)ar_t_load)(card, f, v);
 }
 static void dsfast_reset_gamecard(void *card)
 {
     ar_pending = 0;
+    ar_cpu = 0;
     ((void (*)(void *))(void *)ar_t_reset)(card);
 }
 static void ar_hook(u32 fn, u32 *t, void *to)
@@ -2553,8 +2604,11 @@ static void asyncrom_setup(void)
 {
     const char *e = getenv("DSFAST_ASYNCROM"), *k = getenv("DSFAST_ROMAHEAD");
     unsigned long th;
+    const char *ec = getenv("DSFAST_ASYNCCPU");
     if (e && e[0] == '0')
         return;
+    if (ec && ec[0] == '0')
+        ar_cpu_on = 0;
     /* the first two instructions of each function (copied into the trampolines: none uses the pc) */
     if (*(u32 *)FN_GAMECARD_COMMAND != 0xe16d42f0u || *(u32 *)(FN_GAMECARD_COMMAND + 4) != 0xe59058a0u ||
         *(u32 *)FN_DMA_TRANSFER_GAMECARD != 0xe16d42f4u || *(u32 *)(FN_DMA_TRANSFER_GAMECARD + 4) != 0xe592c884u ||
@@ -2587,6 +2641,8 @@ static void ar_write(void *f)
                "done for a new command %u); held <2 ms %u, 2-5 %u, 5-10 %u, 10-20 %u, >20 %u; average %u us, worst %u ms\n",
                ar_ahead / 1024, ar_n_direct, ar_n_held, ar_n_forced, ar_n_cmd, ar_hist[0], ar_hist[1], ar_hist[2],
                ar_hist[3], ar_hist[4], ar_n_held ? ar_wait_sum / ar_n_held : 0, ar_wait_max / 1000);
+    log_printf(f, "  read by the CPU: in memory %u, held %u (forced after 250 ms %u)%s\n", ar_n_cpu_direct, ar_n_cpu_held,
+               ar_n_cpu_forced, ar_cpu_on ? "" : " (off: DSFAST_ASYNCCPU=0)");
 }
 
 __attribute__((constructor)) static void dsfast_init(void)

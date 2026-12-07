@@ -101,7 +101,9 @@ if [ "$CUST_CPUCLOCK" == "1" ]; then
     case "$saved" in
         [4-9][05]0 | 1[0-9][05]0 | 2[0-3][05]0) mhz=$saved ;;
     esac
-    cpuclock $mhz
+    # on some systems cpuclock is not on the PATH yet: then the clock stayed at the system default (1500 MHz)
+    cpuclock $mhz > /dev/null 2>&1 || /mnt/SDCARD/.tmp_update/bin/cpuclock $mhz > /dev/null 2>&1 || true
+    export DSFAST_MHZ_ASKED=$mhz
 fi
 
 restore_system() {

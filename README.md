@@ -116,11 +116,19 @@ All details, with the measurements behind each one, are in the comments at the t
     GTA Chinatown Wars, recorded drive, 96 s: emulation stops waiting for the SD card 503 -> 8, worst frame
     178 -> 130 ms (high resolution: 502 -> 5, 176 -> 129 ms). Games that do not use this transfer are not
     affected. `DSFAST_ASYNCROM=0` turns it off.
+26. **Game card reads by the CPU that do not stop the emulation** (Beta 5.6): some games (Pokemon Black and White,
+    256 MB) read the card word by word instead of by DMA, waiting for the card's "data ready" bit. DraStic set that
+    bit at once, so a read that reached a part of the ROM not yet in memory stopped the whole emulation until the SD
+    card answered. Now the bit is held clear while a thread on core 1 reads the data, the game's own wait loop keeps
+    running (as on a real DS) and the emulation goes on. Pokemon Black, recorded walk in and out of houses, 93 s:
+    worst frame 66 -> 36 ms, frames over 33 ms 5 -> 1, the ~240 ms freeze when entering a house is gone.
+    `DSFAST_ASYNCCPU=0` turns this part off (`DSFAST_ASYNCROM=0` turns off both).
 
 The launcher (`launch.sh`) also:
 - sets the CPU clock by model: 1800 MHz on the Mini Plus, 1600 MHz on the Mini v2/v3/v4 and Flip, and puts it back
   to Onion's default (1200 MHz) and the previous CPU governor on exit, so the menu and other apps don't keep running
-  at the high clock (Beta 3.1);
+  at the high clock (Beta 3.1); if Onion's `cpuclock` is not on the PATH yet, it is called by its full path
+  (Beta 5.6), and the clock asked for is written in `dsfast.log`;
 - reads the SD card 32 KB at a time and brings back one page per swap fault while DraStic runs (fewer stalls in
   big games such as GTA Chinatown Wars), restoring the system values on exit;
 - on the first start, sets in `config/drastic.cfg`: DraStic's 3D thread on (`threaded_3d = 1`) and automatic
