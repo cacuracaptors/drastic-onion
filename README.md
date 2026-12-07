@@ -95,6 +95,27 @@ All details, with the measurements behind each one, are in the comments at the t
     30-fps pacing are unchanged). `DSFAST_NO_EARLYWAKE=1` turns it off. GTA Chinatown Wars in high resolution,
     frameskip 0, same recorded drive (2 rounds of 80 s): 4541 / 4525 -> 4572 / 4575 frames on screen; frameskip 1
     and Mario Kart DS at 640x480 unchanged.
+22. **Transparent small screen drawn by the 2D accelerator** (Beta 5.5, SDL2 layer): with the small screen of layouts
+    0 and 1 made transparent in the menu (alpha), the SDL2 layer mixed it with the picture under it pixel by pixel
+    on the CPU; the 2D accelerator now does it. GTA Chinatown Wars, minimap as the small screen, alpha 5: CPU time
+    of the video thread 2330 -> 480 ms per 20 s (~1.5 ms less per frame). `MIYOO_SW_ALPHA=1` brings back the old
+    CPU blend.
+23. **Mirror instead of rotate** (Beta 5.5, SDL2 layer): the panel is mounted upside down, so each picture was
+    rotated 180 degrees by the 2D accelerator. Mirroring it on both axes gives exactly the same picture and is
+    lighter for the accelerator: big screen 2-3 -> 1-1.5 ms, frame ready -> page flip asked 2.85 -> 1.85 ms.
+    `MIYOO_ROTATE180=1` brings back the rotation.
+24. **Early page flip** (Beta 5.5, SDL2 layer): the flip is asked for as soon as the last picture is handed to the
+    2D accelerator, without waiting for it to finish, when that picture starts at line 80 of the page or lower
+    (the panel reaches it ~2.5 ms after the refresh, the accelerator finishes ~1.3 ms after the request): frame
+    ready -> flip asked 1.85 -> 0.63 ms. With 23, each frame reaches the screen ~2.2 ms sooner, same picture.
+    `MIYOO_EARLYFLIP=0` turns it off.
+25. **ROM reads that do not stop the emulation** (Beta 5.5): big games (GTA Chinatown Wars, 128 MB) do not fit in
+    the RAM, and every game card read that reached a part not yet in memory stopped the whole emulation until
+    the SD card answered, several times in a row while the game streams the city. Now the card transfer is held
+    (the card stays busy, as on a real DS) while a thread on core 1 reads the data, and the emulation goes on.
+    GTA Chinatown Wars, recorded drive, 96 s: emulation stops waiting for the SD card 503 -> 8, worst frame
+    178 -> 130 ms (high resolution: 502 -> 5, 176 -> 129 ms). Games that do not use this transfer are not
+    affected. `DSFAST_ASYNCROM=0` turns it off.
 
 The launcher (`launch.sh`) also:
 - sets the CPU clock by model: 1800 MHz on the Mini Plus, 1600 MHz on the Mini v2/v3/v4 and Flip, and puts it back
@@ -105,7 +126,11 @@ The launcher (`launch.sh`) also:
 - on the first start, sets in `config/drastic.cfg`: DraStic's 3D thread on (`threaded_3d = 1`) and automatic
   frameskip with at most 1 frame skipped in a row (`frameskip_type = 2`, `frameskip_value = 1`): every frame is
   drawn in normal scenes, and the heaviest moments skip a frame instead of slowing down. This is done once; later
-  changes in DraStic's menu are kept.
+  changes in DraStic's menu are kept;
+- keeps the screen layout per game (Beta 5.5, suggested by Successful-Engine-11): a game with its own DraStic settings
+  (`config/<game>.cfg`, saved from DraStic's menu as game-specific settings) remembers the layout chosen in the
+  menu in `config/<game>.layout`, so switching games no longer means changing it again. Games without their own
+  settings keep using the general layout in `settings.json`, exactly as before.
 
 The library acts only inside the `drastic` executable and only if it is the exact DraStic r2.5.0.4 build
 (it checks the code at the patched addresses); otherwise it does nothing.

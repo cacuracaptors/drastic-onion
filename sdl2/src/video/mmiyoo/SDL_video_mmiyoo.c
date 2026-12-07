@@ -1364,6 +1364,14 @@ int process_drastic_menu(void)
  * and settings.json used to get the default layout (VH_S0) instead of the player's choice. */
 static int pre_dis_mode = NDS_DIS_MODE_VH_S0;
 
+/* Early flip: the page flip is asked for as soon as the last picture of the frame is handed to the 2D accelerator,
+   without waiting for it to finish, when that picture starts at line 80 of the page or lower: the panel reads the
+   page from line 0, reaching line 80 ~2.5 ms after the refresh, and the accelerator finishes ~1.3 ms after the
+   request. The frame reaches the screen 1.2 ms sooner (GTA, low resolution: request 1.85 -> 0.63 ms after the
+   frame is ready). MIYOO_EARLYFLIP=0 waits for the accelerator as before. */
+static int ef_on = -1, ef_ok, ef_pending;
+static MI_U16 ef_fence;
+
 static int process_screen(void)
 {
     static int need_loadstate = 15;
@@ -1502,6 +1510,11 @@ static int process_screen(void)
         need_reload_bg -= 1;
     }
 
+    if (ef_on < 0) {
+        const char *e = getenv("MIYOO_EARLYFLIP");
+        ef_on = (e && e[0] == '0') ? 0 : 1;
+    }
+    ef_ok = ef_on && (show_info_cnt <= 0) && !(show_fps && fps_info);
     for (idx = 0; idx < screen_cnt; idx++) {
         int screen0 = 0;
         int screen1 = 0;
@@ -1791,6 +1804,11 @@ static int process_screen(void)
         _func();
     }
     GFX_Flip();
+    if (ef_pending) {
+        MI_GFX_WaitAllDone(FALSE, ef_fence);
+        ef_pending = 0;
+    }
+    ef_ok = 0;
     return 0;
 }
 
@@ -3847,6 +3865,8 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
 
 #if defined(MMIYOO) && !defined(UNITTEST)
     int copy_it = 1;
+    int hw_alpha = 0;   /* transparent small screen blended by the 2D accelerator, not pixel by pixel on the CPU */
+    static int sw_alpha = -1;
     MI_U16 u16Fence = 0;
     int is_rgb565 = (pitch / srcrect.w) == 2 ? 1 : 0;
     void *src_vir = gfx.tmp.virAddr;
@@ -3855,6 +3875,10 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
     uintptr_t pix_addr = (uintptr_t)pixels;
     size_t copy_bytes = (size_t)srcrect.h * (size_t)pitch;
 
+    if (ef_pending) {
+        MI_GFX_WaitAllDone(FALSE, ef_fence);
+        ef_pending = 0;
+    }
     if (pixels == NULL) {
         return -1;
     }
@@ -3864,7 +3888,15 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
             nds.alpha.val = 0;
         }
 
-        if (nds.alpha.val > 0) {
+        if (sw_alpha < 0) {
+            const char *e = getenv("MIYOO_SW_ALPHA");   /* MIYOO_SW_ALPHA=1: the old CPU blend */
+            sw_alpha = (e && e[0] == '1') ? 1 : 0;
+        }
+        if ((nds.alpha.val > 0) && !sw_alpha &&
+            ((nds.dis_mode == NDS_DIS_MODE_VH_T0) || (nds.dis_mode == NDS_DIS_MODE_VH_T1))) {
+            hw_alpha = 1;
+        }
+        else if (nds.alpha.val > 0) {
             float m0 = (float)nds.alpha.val / 10;
             float m1 = 1.0 - m0;
             uint32_t *d = gfx.tmp.virAddr;
@@ -3964,7 +3996,7 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
         case NDS_DIS_MODE_VH_T0:
             dstrect.w = 170;
             dstrect.h = 128;
-            if (nds.alpha.val > 0) {
+            if ((nds.alpha.val > 0) && !hw_alpha) {
                 srcrect.w = dstrect.w;
                 srcrect.h = dstrect.h;
                 pitch = srcrect.w * 4;
@@ -3973,7 +4005,7 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
         case NDS_DIS_MODE_VH_T1:
             dstrect.w = 256;
             dstrect.h = 192;
-            if (nds.alpha.val > 0) {
+            if ((nds.alpha.val > 0) && !hw_alpha) {
                 srcrect.w = dstrect.w;
                 srcrect.h = dstrect.h;
                 pitch = srcrect.w * 4;
@@ -4372,6 +4404,20 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
 
     gfx.hw.opt.u32GlobalSrcConstColor = 0;
     gfx.hw.opt.eRotate = rotate;
+    gfx.hw.opt.eMirror = E_MI_GFX_MIRROR_NONE;
+    if (rotate == E_MI_GFX_ROTATE_180) {
+        /* the same picture as turning it 180 degrees, but the 2D accelerator does it in about half the time
+           (big screen 256x192 -> 480x360: 2-3 ms -> 1-1.5 ms); MIYOO_ROTATE180=1 turns it as before */
+        static int use_rotate = -1;
+        if (use_rotate < 0) {
+            const char *e = getenv("MIYOO_ROTATE180");
+            use_rotate = (e && e[0] == '1') ? 1 : 0;
+        }
+        if (!use_rotate) {
+            gfx.hw.opt.eRotate = E_MI_GFX_ROTATE_0;
+            gfx.hw.opt.eMirror = E_MI_GFX_MIRROR_BOTH;
+        }
+    }
     gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE;
     gfx.hw.opt.eDstDfbBldOp = 0;
     gfx.hw.opt.eDFBBlendFlag = 0;
@@ -4396,8 +4442,40 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
     gfx.hw.dst.surf.eColorFmt = E_MI_GFX_FMT_ARGB8888;
     gfx.hw.dst.surf.phyAddr = gfx.fb.phyAddr + (FB_W * gfx.vinfo.yoffset * FB_BPP);
 
+    if (hw_alpha) {
+        /* same weights as the CPU blend: small screen (10 - alpha) / 10, picture under it alpha / 10 */
+        uint32_t a = (uint32_t)(10 - nds.alpha.val) * 255 / 10;
+        gfx.hw.opt.u32GlobalSrcConstColor = a << 24;
+        gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_SRCALPHA;
+        gfx.hw.opt.eDstDfbBldOp = E_MI_GFX_DFB_BLD_INVSRCALPHA;
+        gfx.hw.opt.eDFBBlendFlag = E_MI_GFX_DFB_BLEND_COLORALPHA;
+    }
     MI_SYS_FlushInvCache(src_vir, (size_t)srcrect.h * (size_t)pitch);
     MI_GFX_BitBlit(&gfx.hw.src.surf, &gfx.hw.src.rt, &gfx.hw.dst.surf, &gfx.hw.dst.rt, &gfx.hw.opt, &u16Fence);
+    gfx.hw.opt.eMirror = E_MI_GFX_MIRROR_NONE;
+    if (hw_alpha) {
+        if (nds.alpha.border > 0) {   /* 1-pixel frame in the border colour, as the CPU blend draws it */
+            static const uint32_t bcol[] = {
+                0x000000, 0xa0a0a0, 0x400000, 0x004000, 0x000040, 0x000000, 0xa0a000, 0x00a0a0
+            };
+            MI_GFX_Rect_t r[4] = {
+                { dstrect.x, dstrect.y, dstrect.w, 1 },
+                { dstrect.x, dstrect.y + dstrect.h - 1, dstrect.w, 1 },
+                { dstrect.x, dstrect.y, 1, dstrect.h },
+                { dstrect.x + dstrect.w - 1, dstrect.y, 1, dstrect.h }
+            };
+            int i;
+            for (i = 0; i < 4; i++) {
+                MI_GFX_QuickFill(&gfx.hw.dst.surf, &r[i], 0xff000000 | bcol[nds.alpha.border % 8], &u16Fence);
+            }
+        }
+        gfx.hw.opt.u32GlobalSrcConstColor = 0;
+        gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE;
+        gfx.hw.opt.eDstDfbBldOp = 0;
+        gfx.hw.opt.eDFBBlendFlag = 0;
+        srcrect.w = dstrect.w;   /* as after the CPU blend, for the overlay test below */
+        srcrect.h = dstrect.h;
+    }
 
     if ((nds.menu.enable == 0) && (srcrect.w != 800) && ((srcrect.w == 256) || (srcrect.w == 512)) && (nds.overlay.sel < nds.overlay.max)) {
         MI_GFX_WaitAllDone(FALSE, u16Fence);
@@ -4419,7 +4497,13 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
         gfx.hw.opt.eDFBBlendFlag = E_MI_GFX_DFB_BLEND_SRC_PREMULTIPLY | E_MI_GFX_DFB_BLEND_COLORALPHA | E_MI_GFX_DFB_BLEND_ALPHACHANNEL;
         MI_GFX_BitBlit(&gfx.hw.overlay.surf, &gfx.hw.overlay.rt, &gfx.hw.dst.surf, &gfx.hw.dst.rt, &gfx.hw.opt, &u16Fence);
     }
-    MI_GFX_WaitAllDone(FALSE, u16Fence);
+    if (ef_ok && (dstrect.y >= 80) && !((nds.menu.enable == 0) && (nds.overlay.sel < nds.overlay.max))) {
+        ef_fence = u16Fence;   /* waited for after the flip request (process_screen) or by the next copy */
+        ef_pending = 1;
+    }
+    else {
+        MI_GFX_WaitAllDone(FALSE, u16Fence);
+    }
 #endif
     return 0;
 }

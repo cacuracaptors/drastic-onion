@@ -807,6 +807,7 @@ static void settings_save(void)
     }
 }
 
+static void ar_write(void *f);
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -817,7 +818,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast beta5\n");
+    log_printf(f, "libdsfast beta5.5\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
@@ -841,6 +842,7 @@ static void write_log(void)
         log_printf(f, "frames by emulation time: <12 ms %u, 12-16.7 ms %u, 16.7-20 ms %u, 20-33 ms %u, >33 ms %u\n",
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
+    ar_write(f);
     if (split_n)
         log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",
@@ -2411,6 +2413,182 @@ __asm__(
     ".size dsfast_prep_bins_4x, .-dsfast_prep_bins_4x\n"
 );
 
+/* ------------------------------------------------------------------ 22. ROM reads that do not stop the emulation
+   (on by default since Beta 5.5, DSFAST_ASYNCROM=0 turns it off). Big games (GTA Chinatown Wars, 128 MB) do not fit in the RAM: DraStic maps the
+   ROM file and every game card read that reaches a part not in memory stops the whole emulation until the SD card
+   answers (1-3 ms per 32 KB, several in a row while the game streams the city: every frame with 3 or more was late).
+   On a real DS the game asks the card for a block and goes on; the card answers later. Here, when the block a
+   game card DMA wants is not in memory (mincore), the DMA is held (the card stays busy, as the game expects
+   while it waits) and a thread on core 1 reads it from the SD card; the emulation goes on, and at the start of
+   each scanline the DMA is done once the data is in memory. The thread also reads DSFAST_ROMAHEAD KB (64) past
+   it, the next blocks of the same file. Held at most 250 ms; done at once before a savestate or a new command. */
+#define FN_GAMECARD_COMMAND 0x08090a3cu
+#define FN_DMA_TRANSFER_GAMECARD 0x080193e8u
+#define FN_EVENT_SCANLINE_START 0x08017dacu
+#define FN_GAMECARD_STORE_SAVESTATE 0x080916b0u
+#define FN_GAMECARD_LOAD_SAVESTATE 0x080914d0u
+#define FN_RESET_GAMECARD 0x080914a8u
+static u32 ar_t_cmd[4], ar_t_dma[4], ar_t_line[4], ar_t_store[4], ar_t_load[4], ar_t_reset[4]
+    __attribute__((aligned(16)));
+static int ar_on;
+static u32 ar_ahead = 64 * 1024;
+static void *ar_dma, *ar_chan, *ar_card;     /* the held DMA (dma_transfer_gamecard's arguments) */
+static volatile int ar_pending, ar_job, ar_done;
+static volatile u32 ar_job_lo, ar_job_hi, ar_job_end;
+static s64 ar_t0;
+static u32 ar_n_held, ar_n_direct, ar_n_forced, ar_n_cmd, ar_wait_max, ar_wait_sum;
+static u32 ar_hist[5];                       /* held time: <2, 2-5, 5-10, 10-20, >20 ms */
+#define AR_PAGE 4096u
+
+static int ar_resident(u32 lo, u32 hi)       /* all pages of [lo, hi) in memory */
+{
+    unsigned char v[64];
+    u32 a = lo & ~(AR_PAGE - 1), n = (hi - a + AR_PAGE - 1) / AR_PAGE, i;
+    if (n > 64)
+        n = 64;
+    if (sys3(219, (long)a, (long)(n * AR_PAGE), (long)v) != 0)
+        return 1;                            /* cannot tell: read it as before */
+    for (i = 0; i < n; i++)
+        if (!(v[i] & 1))
+            return 0;
+    return 1;
+}
+static void *ar_thread(void *p)
+{
+    (void)p;
+    for (;;) {
+        int seen = ar_job;
+        u32 a, lo = ar_job_lo, hi = ar_job_hi, end = ar_job_end;
+        for (a = lo & ~(AR_PAGE - 1); a < hi; a += AR_PAGE)
+            (void)*(volatile u8 *)a;         /* page fault: the kernel reads it (and read_ahead_kb more) */
+        __sync_synchronize();
+        ar_done = seen;
+        for (; a < end && ar_job == seen; a += AR_PAGE)
+            if (!ar_resident(a, a + 1))
+                (void)*(volatile u8 *)a;
+        while (ar_job == seen)
+            futex(&ar_job, 0, seen, 0);      /* FUTEX_WAIT */
+    }
+    return 0;
+}
+static void ar_finish(void)                  /* do the held DMA now */
+{
+    u32 us = (u32)(mono_us() - ar_t0);
+    ar_pending = 0;
+    ar_wait_sum += us;
+    if (us > ar_wait_max)
+        ar_wait_max = us;
+    ar_hist[us < 2000 ? 0 : us < 5000 ? 1 : us < 10000 ? 2 : us < 20000 ? 3 : 4]++;
+    ((u32 (*)(void *, void *, void *))(void *)ar_t_dma)(ar_dma, ar_chan, ar_card);
+}
+static u32 dsfast_dma_transfer_gamecard(void *dma, void *chan, u8 *card)
+{
+    u8 *file = *(u8 **)(card + 2180);         /* nds_file: data +4, size +8 */
+    u32 data = file ? *(u32 *)(file + 4) : 0, size = file ? *(u32 *)(file + 8) : 0;
+    u32 addr = *(u32 *)(card + 2220), len = *(u32 *)(card + 2224) * 4;
+    if (ar_pending)                          /* (not expected: the card is busy) */
+        ar_finish();
+    if (!data || addr >= size || len == 0 || len > size - addr || ar_resident(data + addr, data + addr + len)) {
+        ar_n_direct++;
+        return ((u32 (*)(void *, void *, void *))(void *)ar_t_dma)(dma, chan, card);
+    }
+    ar_dma = dma;
+    ar_chan = chan;
+    ar_card = card;
+    ar_t0 = mono_us();
+    ar_n_held++;
+    ar_job_lo = data + addr;
+    ar_job_hi = data + addr + len;
+    ar_job_end = data + (addr + len + ar_ahead < size ? addr + len + ar_ahead : size);
+    ar_pending = 1;
+    __sync_synchronize();
+    ar_job++;
+    futex(&ar_job, 1, 1, 0);                 /* FUTEX_WAKE */
+    return 0;
+}
+static void dsfast_gamecard_command(void *card, u32 value)
+{
+    if (ar_pending) {
+        ar_n_cmd++;
+        ar_finish();
+    }
+    ((void (*)(void *, u32))(void *)ar_t_cmd)(card, value);
+}
+static void dsfast_event_scanline_start(void *sys, void *arg)
+{
+    if (ar_pending && (ar_done == ar_job || mono_us() - ar_t0 > 250000)) {
+        if (ar_done != ar_job)
+            ar_n_forced++;
+        ar_finish();
+    }
+    ((void (*)(void *, void *))(void *)ar_t_line)(sys, arg);
+}
+static void dsfast_gamecard_store_savestate(void *card, void *f, u32 v)
+{
+    if (ar_pending)
+        ar_finish();
+    ((void (*)(void *, void *, u32))(void *)ar_t_store)(card, f, v);
+}
+static void dsfast_gamecard_load_savestate(void *card, void *f, u32 v)
+{
+    ar_pending = 0;                          /* the state brings its own card registers */
+    ((void (*)(void *, void *, u32))(void *)ar_t_load)(card, f, v);
+}
+static void dsfast_reset_gamecard(void *card)
+{
+    ar_pending = 0;
+    ((void (*)(void *))(void *)ar_t_reset)(card);
+}
+static void ar_hook(u32 fn, u32 *t, void *to)
+{
+    t[0] = *(u32 *)fn;
+    t[1] = *(u32 *)(fn + 4);
+    t[2] = 0xe51ff004u;
+    t[3] = fn + 8;
+    mprotect((void *)((u32)t & ~4095u), 8192, 7);
+    flush_icache(t, t + 4);
+    patch(fn, to);
+}
+static void asyncrom_setup(void)
+{
+    const char *e = getenv("DSFAST_ASYNCROM"), *k = getenv("DSFAST_ROMAHEAD");
+    unsigned long th;
+    if (e && e[0] == '0')
+        return;
+    /* the first two instructions of each function (copied into the trampolines: none uses the pc) */
+    if (*(u32 *)FN_GAMECARD_COMMAND != 0xe16d42f0u || *(u32 *)(FN_GAMECARD_COMMAND + 4) != 0xe59058a0u ||
+        *(u32 *)FN_DMA_TRANSFER_GAMECARD != 0xe16d42f4u || *(u32 *)(FN_DMA_TRANSFER_GAMECARD + 4) != 0xe592c884u ||
+        *(u32 *)FN_EVENT_SCANLINE_START != 0xe16d42f0u || *(u32 *)(FN_EVENT_SCANLINE_START + 4) != 0xe1d051b4u ||
+        *(u32 *)FN_GAMECARD_STORE_SAVESTATE != 0xe52d4008u || *(u32 *)(FN_GAMECARD_STORE_SAVESTATE + 4) != 0xe591c010u ||
+        *(u32 *)FN_GAMECARD_LOAD_SAVESTATE != 0xe16d41f0u || *(u32 *)(FN_GAMECARD_LOAD_SAVESTATE + 4) != 0xe1a04000u ||
+        *(u32 *)FN_RESET_GAMECARD != 0xf2c00010u || *(u32 *)(FN_RESET_GAMECARD + 4) != 0xe3a03000u)
+        return;
+    if (k && *k >= '0' && *k <= '9') {
+        u32 kb = 0;
+        for (; *k >= '0' && *k <= '9'; k++)
+            kb = kb * 10 + (u32)(*k - '0');
+        ar_ahead = kb * 1024;
+    }
+    ar_hook(FN_DMA_TRANSFER_GAMECARD, ar_t_dma, (void *)dsfast_dma_transfer_gamecard);
+    ar_hook(FN_GAMECARD_COMMAND, ar_t_cmd, (void *)dsfast_gamecard_command);
+    ar_hook(FN_EVENT_SCANLINE_START, ar_t_line, (void *)dsfast_event_scanline_start);
+    ar_hook(FN_GAMECARD_STORE_SAVESTATE, ar_t_store, (void *)dsfast_gamecard_store_savestate);
+    ar_hook(FN_GAMECARD_LOAD_SAVESTATE, ar_t_load, (void *)dsfast_gamecard_load_savestate);
+    ar_hook(FN_RESET_GAMECARD, ar_t_reset, (void *)dsfast_reset_gamecard);
+    pthread_create(&th, 0, ar_thread, 0);    /* placed on core 1 by pthread_create */
+    ar_on = 1;
+}
+
+static void ar_write(void *f)
+{
+    if (!ar_on)
+        return;
+    log_printf(f, "ROM reads without stopping the emulation (%u KB ahead): card DMAs in memory %u, held %u (forced after 250 ms %u, "
+               "done for a new command %u); held <2 ms %u, 2-5 %u, 5-10 %u, 10-20 %u, >20 %u; average %u us, worst %u ms\n",
+               ar_ahead / 1024, ar_n_direct, ar_n_held, ar_n_forced, ar_n_cmd, ar_hist[0], ar_hist[1], ar_hist[2],
+               ar_hist[3], ar_hist[4], ar_n_held ? ar_wait_sum / ar_n_held : 0, ar_wait_max / 1000);
+}
+
 __attribute__((constructor)) static void dsfast_init(void)
 {
     char exe[256];
@@ -2451,6 +2629,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     f3d_setup();
     gl_setup();
     samp_setup();
+    asyncrom_setup();
     blur_setup();
     mhz_start = cpu_mhz();
 }

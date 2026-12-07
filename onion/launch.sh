@@ -132,9 +132,32 @@ if [ "$USE_752x560_RES" = "1" ]; then
     ensure_752x560_mode
 fi
 
+# Display layout per game: a game with its own DraStic config (config/<game>.cfg, "save game-specific
+# config" in DraStic's menu) keeps its own layout in config/<game>.layout ("mode alt" of settings.json).
+# The layout of the other games (settings.json) is left as it was.
+game=$(basename "$1")
+game=${game%.*}
+gcfg="config/$game.cfg"
+glay="config/$game.layout"
+gmode=$(grep -o '"mode":[0-9]*' $settings | cut -d: -f2)
+galt=$(grep -o '"alt":[0-9]*' $settings | cut -d: -f2)
+if [ -f "$gcfg" ] && [ -f "$glay" ]; then
+    read lmode lalt < "$glay"
+    case "$lmode" in [0-9] | 1[0-5]) sed -i "s/\"mode\":[0-9]*/\"mode\":$lmode/" $settings ;; esac
+    case "$lalt" in [0-9] | 1[0-5]) sed -i "s/\"alt\":[0-9]*/\"alt\":$lalt/" $settings ;; esac
+fi
+
 DSFAST_FAST3D="${DSFAST_FAST3D:-3}" LD_PRELOAD="$(pwd)/libs/libdsfast.so${LD_PRELOAD:+:$LD_PRELOAD}" ./drastic "$1"
 
 sync
+if [ -f "$gcfg" ] && [ -n "$gmode" ]; then
+    lmode=$(grep -o '"mode":[0-9]*' $settings | cut -d: -f2)
+    lalt=$(grep -o '"alt":[0-9]*' $settings | cut -d: -f2)
+    [ -n "$lmode" ] && echo "$lmode $lalt" > "$glay"
+    sed -i "s/\"mode\":[0-9]*/\"mode\":$gmode/" $settings
+    [ -n "$galt" ] && sed -i "s/\"alt\":[0-9]*/\"alt\":$galt/" $settings
+    sync
+fi
 restore_system
 trap - EXIT INT TERM
 
