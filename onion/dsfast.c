@@ -119,6 +119,10 @@ extern int pthread_create(unsigned long *t, void *attr, void *(*fn)(void *), voi
 #define RTLD_NEXT ((void *)-1l)
 
 static int active;
+/* DSFAST_DIAG (diagnostic build only): bits that turn parts off, to find which one glitches the Mini v4 screen.
+   1 hidden screen, 2 clock patch, 4 cores/priorities, 8 blur, 16 async ROM, 32 3D extras, 64 usleep(0) hook,
+   128 early wake, 256 sound stretch */
+static unsigned diag;
 struct timespec { long tv_sec; long tv_nsec; };
 extern int clock_gettime(int clk, struct timespec *ts);
 static s64 mono_us(void) { struct timespec ts; clock_gettime(1, &ts); return (s64)ts.tv_sec * 1000000 + ts.tv_nsec / 1000; }
@@ -154,7 +158,7 @@ int usleep(unsigned int us)
     static int seen;
     if (!real_usleep)
         real_usleep = (int (*)(unsigned int))dlsym(RTLD_NEXT, "usleep");
-    if (us == 0 && active) {      /* only the SDL layer's video thread sleeps 0 */
+    if (us == 0 && active && !(diag & 64)) {      /* only the SDL layer's video thread sleeps 0 */
         int s = frame_seq;
         static int raised;
         if (!raised) {
@@ -206,7 +210,7 @@ snd_sframes snd_pcm_writei(void *pcm, const void *buffer, unsigned long size)
     s32 ratio_q16;
     if (!real_writei)
         real_writei = (snd_sframes (*)(void *, const void *, unsigned long))dlsym(RTLD_NEXT, "snd_pcm_writei");
-    if (!active || size < 2 || size > 4096)
+    if (!active || (diag & 256) || size < 2 || size > 4096)
         return real_writei(pcm, buffer, size);
     now = mono_us();
     if (!a_t0 || now - a_tlast > 80000) {    /* start, or sound was stopped (menu, loading, savestate) */
@@ -818,7 +822,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast beta5.6\n");
+    log_printf(f, "libdsfast beta5.6 diag %u\n", diag);
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
@@ -967,7 +971,7 @@ static long sys3(long nr, long a, long b, long c)
     __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r7) : "memory");
     return r0;
 }
-static void set_core(unsigned long mask) { sys3(241, 0, sizeof(mask), (long)&mask); } /* sched_setaffinity */
+static void set_core(unsigned long mask) { if (!(diag & 4)) sys3(241, 0, sizeof(mask), (long)&mask); } /* sched_setaffinity */
 #define CORE0 1ul
 #define CORE1 2ul
 #define FN_VIDEO_RENDER_THREAD 0x080287e0u     /* 2D, hands over to the emulation and waits */
@@ -1148,6 +1152,8 @@ static void dsfast_update_screen_wake(void)
 static void copy_setup_late(void)
 {
     u32 *p = (u32 *)FN_UPDATE_SCREEN;
+    if (diag & 128)
+        return;
     if (!copy_mode && !sdl_base && sdl_nds && p[0] == 0xe51ff004u && p[1]) {
         const char *e = getenv("DSFAST_NO_EARLYWAKE");
         copy_mode = (e && e[0] == '1') ? 4 : 3;
@@ -2660,14 +2666,21 @@ __attribute__((constructor)) static void dsfast_init(void)
     if (*(u32 *)FN_SYSTEM_FRAME_SYNC != 0xe16d42f4u)
         return;
     active = 1;
+    {
+        const char *d = getenv("DSFAST_DIAG");
+        while (d && *d >= '0' && *d <= '9')
+            diag = diag * 10 + (unsigned)(*d++ - '0');
+        if (diag & 4)
+            use_nice = 0;
+    }
     set_core(CORE0);   /* the emulation; threads it creates are placed in pthread_create */
     {
         const char *no_nice = getenv("DSFAST_NO_NICE");
-        if (no_nice && no_nice[0] == '1')
+        if ((no_nice && no_nice[0] == '1') || (diag & 4))
             use_nice = 0;
         nice_tid[0] = (int)sys3(224, 0, 0, 0);   /* gettid: Main; its nice follows the resolution (nice_follow) */
     }
-    if (*(u32 *)FN_GET_TICKS_US == 0xe16d40fcu)
+    if (!(diag & 2) && *(u32 *)FN_GET_TICKS_US == 0xe16d40fcu)
         patch(FN_GET_TICKS_US, (void *)dsfast_get_ticks_us);
     patch(FN_SYSTEM_FRAME_SYNC, (void *)dsfast_system_frame_sync);
     {
@@ -2675,17 +2688,24 @@ __attribute__((constructor)) static void dsfast_init(void)
         clock_gettime(1, &ts);
         start_sec = ts.tv_sec;
     }
-    hide_setup();
-    steal3d_setup();
-    split_setup();
-    copy3d_setup();
-    neon3d_setup();
+    if (!(diag & 1))
+        hide_setup();
+    if (!(diag & 32)) {
+        steal3d_setup();
+        split_setup();
+        copy3d_setup();
+        neon3d_setup();
+    }
     prof_setup();
     polyprof_setup();
-    f3d_setup();
-    gl_setup();
+    if (!(diag & 32)) {
+        f3d_setup();
+        gl_setup();
+    }
     samp_setup();
-    asyncrom_setup();
-    blur_setup();
+    if (!(diag & 16))
+        asyncrom_setup();
+    if (!(diag & 8))
+        blur_setup();
     mhz_start = cpu_mhz();
 }
