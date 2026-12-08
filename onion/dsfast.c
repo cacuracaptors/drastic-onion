@@ -121,7 +121,7 @@ extern int pthread_create(unsigned long *t, void *attr, void *(*fn)(void *), voi
 static int active;
 /* DSFAST_DIAG (diagnostic build only): bits that turn parts off, to find which one glitches the Mini v4 screen.
    1 hidden screen, 2 clock patch, 4 cores/priorities, 8 blur, 16 async ROM, 32 3D extras, 64 usleep(0) hook,
-   128 early wake, 256 sound stretch */
+   128 early wake, 256 sound stretch, 512 frame limiter (system_frame_sync not patched), 1024 thread wrapper */
 static unsigned diag;
 struct timespec { long tv_sec; long tv_nsec; };
 extern int clock_gettime(int clk, struct timespec *ts);
@@ -1044,7 +1044,7 @@ int pthread_create(unsigned long *th, void *attr, void *(*fn)(void *), void *arg
         nice = 5;                 /* idle-fill on core 0: never preempt flip (-8), Main (-5), or Engine B (-5) */
         role = 3;
     }
-    if (!active || !(t = (struct tramp *)malloc(sizeof(*t))))
+    if (!active || (diag & 1024) || !(t = (struct tramp *)malloc(sizeof(*t))))
         return real(th, attr, fn, arg);
     t->fn = fn;
     t->arg = arg;
@@ -2682,7 +2682,8 @@ __attribute__((constructor)) static void dsfast_init(void)
     }
     if (!(diag & 2) && *(u32 *)FN_GET_TICKS_US == 0xe16d40fcu)
         patch(FN_GET_TICKS_US, (void *)dsfast_get_ticks_us);
-    patch(FN_SYSTEM_FRAME_SYNC, (void *)dsfast_system_frame_sync);
+    if (!(diag & 512))
+        patch(FN_SYSTEM_FRAME_SYNC, (void *)dsfast_system_frame_sync);
     {
         struct timespec ts;
         clock_gettime(1, &ts);
