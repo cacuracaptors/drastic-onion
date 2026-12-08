@@ -613,6 +613,8 @@ static pmutex_t fmtx;
 static pcond_t fcond;
 static int pending = -1, ffd;
 static u32 orig_yres_virtual;
+static volatile u32 diag_pan_y, diag_pans[32], diag_pan_n;
+static void diag_dump(int fd);
 static struct fbvar fvar;
 static u32 flip_xres, flip_n, flip_waits, vsync_n, flip_wait_us, flip_hist[4];
 static long start_sec;
@@ -646,6 +648,7 @@ static void *flip_thread(void *p)
         while (pending < 0)
             pthread_cond_wait(&fcond, &fmtx);
         fvar.yoffset = (u32)pending;
+        diag_pan_y = fvar.yoffset;
         vs_inflight = 1;
         pthread_mutex_unlock(&fmtx);
         real_ioctl(ffd, FBIOPAN_DISPLAY, &fvar); /* returns at the vsync */
@@ -690,6 +693,104 @@ static void flip_setup(int fd)
     flip_state = 1;
 }
 
+/* v4 diagnostic: dsfast_diagN.txt (system state, screen registers, our view) and dsfast_screenN.bmp (the page on
+   screen, as stored in memory), N = 1, 2, 3... so a menu launch and a Game Switcher launch can be compared */
+extern int system(const char *cmd);
+extern int open(const char *path, int flags, ...);
+extern int close(int fd);
+extern void *mmap(void *addr, unsigned long len, int prot, int flags, int fd, long off);
+extern void *log_fopen(const char *path, const char *mode) __asm__("fopen");
+extern int log_printf(void *f, const char *fmt, ...) __asm__("fprintf");
+extern int log_fclose(void *f) __asm__("fclose");
+static int *sdl_nds;
+static int *sdl_dis_mode;
+extern int sprintf(char *s, const char *fmt, ...);
+extern int access(const char *path, int mode);
+extern long write(int fd, const void *buf, unsigned long n);
+static void diag_dump(int fd)
+{
+    char name[64], cmd[1400];
+    struct fbvar v;
+    u32 fix[24], i, n = 1, w, h, line, *base;
+    void *f;
+    int bf;
+    while (n < 9) {
+        sprintf(name, "dsfast_diag%u.txt", n);
+        if (access(name, 0) != 0)
+            break;
+        n++;
+    }
+    sprintf(cmd, "( echo '== ps'; ps; echo '== fbset'; fbset; echo '== /tmp/screen_resolution'; "
+                 "cat /tmp/screen_resolution; echo; echo '== ls /tmp'; ls -la /tmp; "
+                 "echo '== env'; tr '\\0' '\\n' < /proc/$PPID/environ; "
+                 "for x in /proc/mi_modules/fb/* /proc/mi_modules/mi_disp/* /proc/mi_modules/mi_panel/*; do "
+                 "echo \"== $x\"; cat $x; done ) > %s 2>&1", name);
+    system(cmd);
+    f = log_fopen(name, "a");
+    if (!f)
+        return;
+    log_printf(f, "== libdsfast diag %u, flip_state %d, page_h %u, pan now %u, first pans:", diag, flip_state, page_h,
+               diag_pan_y);
+    for (i = 0; i < diag_pan_n; i++)
+        log_printf(f, " %u", diag_pans[i]);
+    log_printf(f, "\n");
+    if (real_ioctl(fd, FBIOGET_VSCREENINFO, &v) == 0) {
+        log_printf(f, "var:");
+        for (i = 0; i < 40; i++)
+            log_printf(f, " %u", ((u32 *)&v)[i]);
+        log_printf(f, "\n");
+    }
+    for (i = 0; i < 24; i++)
+        fix[i] = 0;
+    if (real_ioctl(fd, 0x4602, fix) == 0) {   /* FBIOGET_FSCREENINFO */
+        log_printf(f, "fix: id %.16s smem %08x len %u type %u visual %u line_length %u\n", (char *)fix, fix[4],
+                   fix[5], fix[6], fix[8], fix[11]);
+    }
+    if (sdl_nds) {
+        log_printf(f, "sdl nds[0..63]:");
+        for (i = 0; i < 64; i++)
+            log_printf(f, " %d", sdl_nds[i]);
+        log_printf(f, "\n");
+    }
+    if (sdl_dis_mode)
+        log_printf(f, "dis_mode %d\n", *sdl_dis_mode);
+    log_fclose(f);
+    /* the page on screen, 32-bit BMP (the panel is mounted upside down, so it may look rotated) */
+    w = v.xres;
+    h = v.yres;
+    line = fix[11] ? fix[11] / 4 : w;
+    if (!w || !h || w > 1024 || h > 1024 || !fix[5])
+        return;
+    base = (u32 *)mmap(0, fix[5], 1, 1, fd, 0);   /* PROT_READ, MAP_SHARED */
+    if ((long)base == -1 || !base)
+        return;
+    sprintf(name, "dsfast_screen%u.bmp", n);
+    bf = open(name, 0x241, 0666);
+    if (bf >= 0) {
+        u32 hd[14], y, off = diag_pan_y * line;
+        u8 *hb = (u8 *)hd + 2;
+        hb[0] = 'B'; hb[1] = 'M';
+        ((u32 *)(hb + 2))[0] = 54 + w * h * 4;
+        ((u32 *)(hb + 2))[1] = 0;
+        ((u32 *)(hb + 2))[2] = 54;
+        ((u32 *)(hb + 2))[3] = 40;
+        ((u32 *)(hb + 2))[4] = w;
+        ((u32 *)(hb + 2))[5] = (u32)(-(s32)h);   /* top-down */
+        ((u32 *)(hb + 2))[6] = 1 | (32 << 16);
+        ((u32 *)(hb + 2))[7] = 0;
+        ((u32 *)(hb + 2))[8] = w * h * 4;
+        ((u32 *)(hb + 2))[9] = 2835;
+        ((u32 *)(hb + 2))[10] = 2835;
+        ((u32 *)(hb + 2))[11] = 0;
+        ((u32 *)(hb + 2))[12] = 0;
+        write(bf, hb, 54);
+        if (off + (u32)h * line <= fix[5] / 4)
+            for (y = 0; y < h; y++)
+                write(bf, base + off + y * line, w * 4);
+        close(bf);
+    }
+}
+
 int ioctl(int fd, unsigned long req, void *arg)
 {
     struct fbvar *v = (struct fbvar *)arg;
@@ -701,9 +802,15 @@ int ioctl(int fd, unsigned long req, void *arg)
     if (!flip_state)
         flip_setup(fd);
     flip_n++;
+    if (diag_pan_n < 32)
+        diag_pans[diag_pan_n++] = v->yoffset;
+    if (flip_n == 300)                 /* ~5 s in: one report of the screen setup and a picture of the shown page */
+        diag_dump(fd);
     if (flip_state != 1) {
         /* plain flip (returns at the vsync): still measure the panel, so the limiter follows it (4) */
-        int r = real_ioctl(fd, req, arg);
+        int r;
+        diag_pan_y = v->yoffset;
+        r = real_ioctl(fd, req, arg);
         measure_vsync();
         return r;
     }
@@ -822,7 +929,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast beta5.6 diag %u\n", diag);
+    log_printf(f, "libdsfast beta5.6 diag2 %u\n", diag);
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
