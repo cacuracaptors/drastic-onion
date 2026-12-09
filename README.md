@@ -7,11 +7,12 @@ Since Beta 5.1 the zip also ships an updated build of steward-fu's SDL2 layer (b
 
 Result: full speed with **every frame drawn** in normal scenes and smooth frame pacing.
 
-## Status: pre-release, please test
+## Status: release candidate, please test
 
-This is a **pre-release**. Both CPU cores now work close to 100% of the time while a game runs, so it needs
-long play sessions on many devices before a final release. It was developed and measured on a **Miyoo Mini Plus**;
-the **Mini v2/v3, Mini v4 and Mini Flip are untested**.
+This is a **release candidate** (RC1): no new features are planned before 1.0, only fixes. Both CPU cores now work
+close to 100% of the time while a game runs, so it still needs long play sessions on many devices before the final
+release. It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
+(Outrageous-Chef-8029, who also helped find the RC1 fix); the **Mini v2/v3 and Mini Flip are untested**.
 
 Please open an issue with your device, OnionOS/RedOnion version, the games you played and for how long, and
 anything wrong: crashes, freezes, the device turning off, audio problems, slowdowns or stutters. Please attach
@@ -123,6 +124,13 @@ All details, with the measurements behind each one, are in the comments at the t
     running (as on a real DS) and the emulation goes on. Pokemon Black, recorded walk in and out of houses, 93 s:
     worst frame 66 -> 36 ms, frames over 33 ms 5 -> 1, the ~240 ms freeze when entering a house is gone.
     `DSFAST_ASYNCCPU=0` turns this part off (`DSFAST_ASYNCROM=0` turns off both).
+27. **Squashed picture on the Mini v4 and Flip fixed** (RC1, reported by Outrageous-Chef-8029): on Onion, a game
+    opened from the main menu came out squashed vertically (from the Game Switcher it was fine). The programs that
+    DraStic starts inherit `LD_PRELOAD` and loaded libdsfast too; the SDL2 layer runs `fbset` at start to choose its
+    screen layout, and `fbset` stopped at once (`undefined symbol: dlsym`), so the layer took the 640x480 layout on
+    the 752x560 screen. From the Game Switcher (and always on RedOnion) `LD_PRELOAD` also held a library that
+    covered the missing symbol, which hid the bug. libdsfast now takes itself out of `LD_PRELOAD` as soon as it is
+    loaded in DraStic (other entries stay), so the programs DraStic starts run without it.
 
 The launcher (`launch.sh`) also:
 - sets the CPU clock by model: 1800 MHz on the Mini Plus, 1600 MHz on the Mini v2/v3/v4 and Flip, and puts it back
@@ -141,7 +149,8 @@ The launcher (`launch.sh`) also:
   settings keep using the general layout in `settings.json`, exactly as before.
 
 The library acts only inside the `drastic` executable and only if it is the exact DraStic r2.5.0.4 build
-(it checks the code at the patched addresses); otherwise it does nothing.
+(it checks the code at the patched addresses); otherwise it does nothing. Programs that DraStic starts do not load
+it (RC1).
 
 ## Build
 

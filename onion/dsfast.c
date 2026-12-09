@@ -818,7 +818,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast beta5.6\n");
+    log_printf(f, "libdsfast 1.0-rc1\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
@@ -2645,6 +2645,50 @@ static void ar_write(void *f)
                ar_n_cpu_forced, ar_cpu_on ? "" : " (off: DSFAST_ASYNCCPU=0)");
 }
 
+/* Programs started by DraStic (the SDL layer runs fbset at start to choose its screen layout) inherit LD_PRELOAD and
+   would load this library too. Its ioctl/usleep/pthread_create wrappers look up the real functions with dlsym, and
+   a program without libdl (busybox fbset, ls) then stops with "undefined symbol: dlsym": fbset printed nothing, the
+   SDL layer took the 640x480 layout on a 752x560 screen and the picture came out squashed (Mini v4 on Onion,
+   launched from the main menu; from the Game Switcher LD_PRELOAD also had libpadsp.so, which brings libdl). So
+   libdsfast takes itself out of LD_PRELOAD as soon as it is loaded in drastic; other entries stay. */
+extern int setenv(const char *name, const char *value, int overwrite);
+extern int unsetenv(const char *name);
+static char preload_rest[1024];
+static void drop_preload(void)
+{
+    static const char me[] = "libdsfast.so";
+    const char *p = getenv("LD_PRELOAD");
+    u32 o = 0, i;
+    if (!p)
+        return;
+    while (*p) {
+        const char *t = p;
+        u32 len;
+        while (*p && *p != ':' && *p != ' ')
+            p++;
+        len = (u32)(p - t);
+        if (len) {
+            int ours = len >= sizeof(me) - 1;
+            for (i = 0; ours && i < sizeof(me) - 1; i++)
+                if (t[len - (sizeof(me) - 1) + i] != me[i])
+                    ours = 0;
+            if (!ours && o + len + 2 < sizeof(preload_rest)) {
+                if (o)
+                    preload_rest[o++] = ':';
+                for (i = 0; i < len; i++)
+                    preload_rest[o++] = t[i];
+            }
+        }
+        while (*p == ':' || *p == ' ')
+            p++;
+    }
+    preload_rest[o] = 0;
+    if (o)
+        setenv("LD_PRELOAD", preload_rest, 1);
+    else
+        unsetenv("LD_PRELOAD");
+}
+
 __attribute__((constructor)) static void dsfast_init(void)
 {
     char exe[256];
@@ -2656,6 +2700,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     if (exe[n - 8] != '/' || exe[n - 7] != 'd' || exe[n - 6] != 'r' || exe[n - 5] != 'a' || exe[n - 4] != 's' ||
         exe[n - 3] != 't' || exe[n - 2] != 'i' || exe[n - 1] != 'c')
         return;
+    drop_preload();
     /* and only with the DraStic build these addresses belong to (first word of system_frame_sync) */
     if (*(u32 *)FN_SYSTEM_FRAME_SYNC != 0xe16d42f4u)
         return;
