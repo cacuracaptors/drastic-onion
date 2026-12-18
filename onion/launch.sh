@@ -141,10 +141,20 @@ game=$(basename "$1")
 game=${game%.*}
 gcfg="config/$game.cfg"
 glay="config/$game.layout"
+# The general layout is kept in config/.dsfast_layout while a game's own layout is in settings.json. If it is
+# still there, the device went off during that game: the general layout goes back first.
+glob=config/.dsfast_layout
+if [ -f "$glob" ]; then
+    read omode oalt < "$glob"
+    case "$omode" in [0-9] | 1[0-5]) sed -i "s/\"mode\":[0-9]*/\"mode\":$omode/" $settings ;; esac
+    case "$oalt" in [0-9] | 1[0-5]) sed -i "s/\"alt\":[0-9]*/\"alt\":$oalt/" $settings ;; esac
+    rm -f "$glob"
+fi
 gmode=$(grep -o '"mode":[0-9]*' $settings | cut -d: -f2)
 galt=$(grep -o '"alt":[0-9]*' $settings | cut -d: -f2)
 if [ -f "$gcfg" ] && [ -f "$glay" ]; then
     read lmode lalt < "$glay"
+    [ -n "$gmode" ] && echo "$gmode $galt" > "$glob" && sync
     case "$lmode" in [0-9] | 1[0-5]) sed -i "s/\"mode\":[0-9]*/\"mode\":$lmode/" $settings ;; esac
     case "$lalt" in [0-9] | 1[0-5]) sed -i "s/\"alt\":[0-9]*/\"alt\":$lalt/" $settings ;; esac
 fi
@@ -159,6 +169,7 @@ if [ -f "$gcfg" ] && [ -n "$gmode" ]; then
     sed -i "s/\"mode\":[0-9]*/\"mode\":$gmode/" $settings
     [ -n "$galt" ] && sed -i "s/\"alt\":[0-9]*/\"alt\":$galt/" $settings
     sync
+    rm -f "$glob"
 fi
 restore_system
 trap - EXIT INT TERM

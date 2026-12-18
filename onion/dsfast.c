@@ -2701,8 +2701,16 @@ __attribute__((constructor)) static void dsfast_init(void)
         exe[n - 3] != 't' || exe[n - 2] != 'i' || exe[n - 1] != 'c')
         return;
     drop_preload();
-    /* and only with the DraStic build these addresses belong to (first word of system_frame_sync) */
-    if (*(u32 *)FN_SYSTEM_FRAME_SYNC != 0xe16d42f4u)
+    /* and only with the DraStic build these addresses belong to. The first word of system_frame_sync
+       (strd r4, r5, [sp, #-36]!, a common function start) appears 413 times in r2.5.0.4, so the first two words of the functions
+       patched without a check of their own are compared too (render_scanline, video_3d_start_rendering,
+       video_3d_finish_rendering: their trampolines copy those two words). */
+    if (*(u32 *)FN_SYSTEM_FRAME_SYNC != 0xe16d42f4u || *(u32 *)(FN_SYSTEM_FRAME_SYNC + 4) != 0xe30a4e50u ||
+        *(u32 *)FN_RENDER_SCANLINE != 0xe16d42f4u || *(u32 *)(FN_RENDER_SCANLINE + 4) != 0xe3025008u ||
+        *(u32 *)FN_VIDEO_3D_START_RENDERING != 0xe16d42f0u ||
+        *(u32 *)(FN_VIDEO_3D_START_RENDERING + 4) != 0xe1a04000u ||
+        *(u32 *)FN_VIDEO_3D_FINISH_RENDERING != 0xe16d41f8u ||
+        *(u32 *)(FN_VIDEO_3D_FINISH_RENDERING + 4) != 0xe30943b8u)
         return;
     active = 1;
     set_core(CORE0);   /* the emulation; threads it creates are placed in pthread_create */
