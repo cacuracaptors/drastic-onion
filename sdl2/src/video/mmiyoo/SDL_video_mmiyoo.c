@@ -1426,8 +1426,8 @@ static int process_screen(void)
         (cur_volume != nds.volume))
     {
         if (cur_fb_w != FB_W) {
-            show_info_cnt = 150;
-            sprintf(show_info_buf, " %d x %d ", FB_W, FB_H);
+            /* the screen size (" 640 x 480 ") is no longer shown in the corner each time a game starts
+               (suggested by Successful-Engine-11): FB_W only changes when the layer starts */
         }
         else if (cur_volume != nds.volume) {
             show_info_cnt = 50;
