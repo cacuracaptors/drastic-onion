@@ -579,6 +579,8 @@ static void count_work(u32 w)
 static void nice_follow(void);
 static int ac_on;                  /* section 23 */
 static void ac_frame(s64 work_us);
+static u32 cpu_mhz(void);
+static u32 mhz_menu;    /* section 15: the clock seen after the last menu (or load); 0 until one */
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
@@ -588,6 +590,8 @@ void dsfast_system_frame_sync(void *sys)
     s64 work_us = sync_end_us ? t - sync_end_us : 0;
     int counted = sync_end_us && work_us < 200000;   /* not after a menu or a load */
     copy_setup_late();
+    if (sync_end_us && !counted && !ac_on)
+        mhz_menu = cpu_mhz();    /* the menu's CPU value is set in the chip when it closes: one read per menu */
     if (counted)
         count_work((u32)work_us);
     frame_ready();
@@ -800,7 +804,9 @@ static u32 ac_menu_top(void);
 static u32 ac_top_start;
 static void settings_save(void)
 {
-    u32 now = cpu_mhz(), was = mhz_start;
+    /* the clock read right after the last menu, not at exit: something else (a script closing, the system) may
+       change the chip's clock while DraStic exits, and that must not become the player's choice */
+    u32 now = mhz_menu ? mhz_menu : mhz_start, was = mhz_start;
     if (ac_on) {      /* section 23: the clock moves by itself; the CPU value of the menu is its top */
         now = ac_menu_top();
         was = ac_top_start;
