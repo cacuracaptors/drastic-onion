@@ -71,8 +71,13 @@ cd $mydir
 
 # First start with libdsfast: DraStic's 3D thread on, automatic frameskip allowing at most 1 frame in a row
 # (frames are only skipped in the heaviest moments, to avoid slowdowns). Done once, so later changes made in
-# DraStic's menu are kept.
+# DraStic's menu are kept. Done again if the settings are back to the ones the OnionOS/RedOnion package ships
+# (3D thread off, automatic frameskip 2): an update of the system puts that drastic.cfg back.
 cfg=config/drastic.cfg
+if [ -f $cfg ] && grep -q "^threaded_3d = 0" $cfg && grep -q "^frameskip_type = 2" $cfg &&
+    grep -q "^frameskip_value = 2" $cfg; then
+    rm -f config/.dsfast_defaults
+fi
 if [ -f $cfg ] && [ ! -f config/.dsfast_defaults ]; then
     sed -i 's/^frameskip_type = .*/frameskip_type = 2/; s/^frameskip_value = .*/frameskip_value = 1/; s/^threaded_3d = .*/threaded_3d = 1/' $cfg &&
         touch config/.dsfast_defaults

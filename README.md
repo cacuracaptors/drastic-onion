@@ -30,6 +30,10 @@ device model, real CPU clock, emulation time per frame and frames skipped).
      high resolution with swapped screens fixed)
 3. Play. Saves, save states, layouts and settings are kept.
 
+**After updating OnionOS or RedOnion, unzip this package again.** A system update puts back the original DraStic
+launcher, sound library and settings, and libdsfast stops being used (DraStic runs as before, slower). Reinstalling
+brings it back, and the launcher sets DraStic's 3D thread and frameskip again when it finds the system's settings.
+
 To go back, reinstall the Onion package (it puts back the original `launch.sh`, `libSDL2-2.0.so.0` and
 `libasound.so.2`) and delete `Emu/NDS/libs/libdsfast.so`.
 
