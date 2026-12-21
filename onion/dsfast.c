@@ -583,8 +583,10 @@ void dsfast_system_frame_sync(void *sys)
     s64 work_us = sync_end_us ? t - sync_end_us : 0;
     int counted = sync_end_us && work_us < 200000;   /* not after a menu or a load */
     copy_setup_late();
-    if (sync_end_us && !counted)
+    static s64 prev_t;
+    if (prev_t && t - prev_t > 200000)   /* a menu or a load, wherever the emulation thread waited for it */
         mhz_menu = cpu_mhz();    /* the menu's CPU value is set in the chip when it closes: one read per menu */
+    prev_t = t;
     if (counted)
         count_work((u32)work_us);
     frame_ready();
