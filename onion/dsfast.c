@@ -181,6 +181,8 @@ int usleep(unsigned int us)
 
 /* refresh period measured by the flip thread, in 1/256 us; 0 until known */
 static volatile u32 vsync_q8;
+static s32 fs_spare_us;          /* section 23 */
+static int fs_spare_ok;
 static int gl_mode;
 static volatile u32 gl_calls, gl_verts, gl_bad, gl_badv;
 static u32 split_n, split_on;   /* 11: 3D frames, frames split (for dsfast.log) */
@@ -472,6 +474,8 @@ dry: /* the sound buffer ran dry: back to the timer, realigned with now */
 
 timer:
     delta = (s32)((u32)tgt - (u32)now);
+    fs_spare_us = delta / 3;   /* section 23: time to spare at the end of this frame (< 0: behind) */
+    fs_spare_ok = 1;
     late = 0;
     if (delta > 300000) {
         /* Guard against >100 ms target skew (e.g. long pause or clock jump): resync instead of spinning */
@@ -501,6 +505,7 @@ timer:
 
 audio_paced:
     delta = (s32)((u32)tgt - (u32)now);
+    fs_spare_ok = 0;
     late = 1;
 
 frameskip:
@@ -572,6 +577,8 @@ static void count_work(u32 w)
 }
 
 static void nice_follow(void);
+static int ac_on;                  /* section 23 */
+static void ac_frame(s64 work_us);
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
@@ -585,9 +592,12 @@ void dsfast_system_frame_sync(void *sys)
         count_work((u32)work_us);
     frame_ready();
     sync_count++;
+    fs_spare_ok = 0;
     frame_sync(sys, work_us);
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
+    if (ac_on)
+        ac_frame(counted ? work_us : -1);
     if (prof_on)
         prof_frame((u32)(t - sync_end_us), counted, !F(sys, SKIP_NEXT));
     sync_end_us = mono_us();
@@ -786,10 +796,16 @@ static u32 mhz_start;
 #define CPU_FILE "config/.dsfast_cpuclock"
 #define TOUCH_FILE "config/.dsfast_touchpad"
 static int *sdl_nds;             /* libSDL2 v1.8 'nds' struct (section 8) */
+static u32 ac_menu_top(void);
+static u32 ac_top_start;
 static void settings_save(void)
 {
-    u32 now = cpu_mhz();
-    if (mhz_start && now >= 400 && now <= 2400 && (now > mhz_start + 25 || now + 25 < mhz_start)) {
+    u32 now = cpu_mhz(), was = mhz_start;
+    if (ac_on) {      /* section 23: the clock moves by itself; the CPU value of the menu is its top */
+        now = ac_menu_top();
+        was = ac_top_start;
+    }
+    if (was && now >= 400 && now <= 2400 && (now > was + 25 || now + 25 < was)) {
         void *f = log_fopen(CPU_FILE, "w");
         if (f) {
             log_printf(f, "%u\n", (now + 25) / 50 * 50);   /* the menu moves in steps of 50 MHz */
@@ -808,6 +824,7 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
+static void ac_write(void *f);
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -844,6 +861,7 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
+    ac_write(f);
     if (split_n)
         log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",
@@ -2689,6 +2707,169 @@ static void drop_preload(void)
         unsetenv("LD_PRELOAD");
 }
 
+/* ------------------------------------------------------------------ 23. automatic CPU clock */
+
+/* The clock follows the game: it starts at the top (the clock launch.sh set: 1800 MHz on the Mini Plus, 1600 on the
+   others, or the CPU value chosen in DraStic's menu, which is now the top), and every 3 s with no frame behind
+   schedule it comes down 100 MHz, at most to 1200, if every frame of those 3 s would still end at least 2.5 ms before
+   its deadline at the lower clock (its emulation time scaled by the clocks). A frame that ends more than 2 ms behind
+   goes straight back to the top in the same frame (no climbing step by step), before the frameskip (6 ms) would act:
+   at most one frame a little late. A frame behind soon after a step down (< 5 s) doubles the wait before the next
+   one (up to 48 s), so it does not go up and down. The PLL is set here the way OnionOS's cpuclock does it (same
+   registers and sequence, as in the PS1 PGXP app: ~0.12-0.25 ms), only between clocks with the same post divider
+   (800-2000 MHz). A clock set from DraStic's menu while playing (the PLL is not the one written here) becomes the new
+   top. The first 2 s after start or a load are not counted. DSFAST_AUTOCLOCK=0: the clock stays fixed, as before. */
+static volatile unsigned short *ac_pll;
+static u32 ac_top, ac_cur, ac_lpf, ac_need = 180, ac_win, ac_since_down = 1u << 30, ac_skip = 120;
+static s32 ac_min_m;
+static int ac_win_bad;
+static u32 ac_ups, ac_downs, ac_menu, ac_fail, ac_sw_max, ac_sw_sum, ac_sw_n, ac_frames[8];
+#define AC_LO 1200
+
+static u32 ac_read_lpf(void) { return (u32)ac_pll[0x2A4] | (u32)ac_pll[0x2A6] << 16; }
+static u32 ac_lpf_of(u32 mhz) { return (u32)(432000000ull * 524288ull / (mhz * 1000000u / 16u)); }
+static u32 ac_mhz_of(u32 lpf) { return lpf >> 6 ? 226492416u / (lpf >> 6) / 2 / 2 : 0; }   /* post divider 2 */
+
+static int ac_set(u32 mhz)
+{
+    u32 lpf = ac_lpf_of(mhz);
+    s64 t0 = mono_us(), t;
+    if ((ac_pll[0x232] & 0xf) != 1)          /* post divider must still be 2 */
+        return -1;
+    ac_pll[0x2A8] = 0;
+    ac_pll[0x2AE] = 0x000F;
+    ac_pll[0x2A4] = lpf & 0xffff;
+    ac_pll[0x2A6] = lpf >> 16;
+    ac_pll[0x2B0] = 1;
+    ac_pll[0x2B2] |= 0x1000;
+    ac_pll[0x2A8] = 1;
+    while (!(ac_pll[0x2BA] & 1)) {
+        if (mono_us() - t0 > 20000)
+            return -1;
+    }
+    ac_pll[0x2A0] = lpf & 0xffff;
+    ac_pll[0x2A2] = lpf >> 16;
+    t = mono_us() - t0;
+    if ((u32)t > ac_sw_max)
+        ac_sw_max = (u32)t;
+    ac_sw_sum += (u32)t;
+    ac_sw_n++;
+    ac_lpf = ac_read_lpf();
+    ac_cur = mhz;
+    return 0;
+}
+static void ac_go(u32 mhz)
+{
+    if (ac_set(mhz) != 0 && ++ac_fail >= 3)
+        ac_on = 0;                           /* give up: the clock stays where it is */
+    ac_win = 0;
+    ac_win_bad = 0;
+    ac_min_m = 0x7fffffff;
+}
+static u32 ac_menu_top(void) { return ac_top; }
+
+static void ac_setup(void)
+{
+    const char *e = getenv("DSFAST_AUTOCLOCK"), *asked = getenv("DSFAST_MHZ_ASKED");
+    int fd;
+    u32 a = 0;
+    void *m;
+    if (e && e[0] == '0')
+        return;
+    while (asked && *asked >= '0' && *asked <= '9')
+        a = a * 10 + (u32)(*asked++ - '0');
+    if (a < AC_LO + 100 || a > 2000)         /* no clock from launch.sh (or too low to move): fixed, as before */
+        return;
+    fd = open("/dev/mem", 2 | 0x101000);     /* O_RDWR | O_SYNC */
+    if (fd < 0)
+        return;
+    m = mmap(0, 4096, 3, 1, fd, 0x1f206000); /* PROT_READ | PROT_WRITE, MAP_SHARED: the CPU PLL */
+    close(fd);
+    if (m == (void *)-1)
+        return;
+    ac_pll = (volatile unsigned short *)m;
+    if ((ac_pll[0x232] & 0xf) != 1)
+        return;
+    ac_top = ac_top_start = a;
+    ac_cur = a;
+    ac_lpf = ac_read_lpf();
+    ac_min_m = 0x7fffffff;
+    ac_on = 1;
+}
+
+static void ac_frame(s64 work_us)
+{
+    u32 lpf = ac_read_lpf();
+    if (lpf > ac_lpf + 8 || lpf + 8 < ac_lpf) {   /* a clock set from DraStic's menu: the new top */
+        u32 mhz = (ac_mhz_of(lpf) + 25) / 50 * 50;
+        ac_lpf = lpf;
+        ac_menu++;
+        if (mhz < AC_LO + 100 || mhz > 2000) {
+            ac_on = 0;                        /* a clock it cannot move: leave it to the player */
+            return;
+        }
+        ac_top = ac_cur = mhz;
+        ac_skip = 60;
+    }
+    if (work_us < 0 || ac_skip) {           /* after start, a load or the menu */
+        if (ac_skip)
+            ac_skip--;
+        ac_win = 0;
+        ac_win_bad = 0;
+        ac_min_m = 0x7fffffff;
+        return;
+    }
+    ac_frames[ac_cur >= 1900 ? 7 : ac_cur >= AC_LO ? (ac_cur - AC_LO) / 100 : 0]++;
+    ac_since_down++;
+    if (fs_spare_ok && fs_spare_us < -2000) {  /* behind: straight back to the top */
+        if (ac_since_down < 300 && ac_need < 2880)
+            ac_need *= 2;
+        ac_since_down = 1u << 30;
+        if (ac_cur < ac_top) {
+            ac_go(ac_top);
+            ac_ups++;
+        } else {
+            ac_win = 0;
+            ac_win_bad = 0;
+            ac_min_m = 0x7fffffff;
+        }
+        return;
+    }
+    if (!fs_spare_ok)
+        ac_win_bad = 1;                      /* paced by the sound buffer: no deadline to judge by */
+    else {
+        /* time that would be left at the clock 100 MHz lower: the frame's work grows by cur / (cur - 100) */
+        s32 m = fs_spare_us - (s32)((u64)work_us * 100 / (ac_cur - 100));
+        if (m < ac_min_m)
+            ac_min_m = m;
+    }
+    if (++ac_win >= ac_need) {
+        if (!ac_win_bad && ac_cur - 100 >= AC_LO && ac_min_m > 2500) {
+            ac_go(ac_cur - 100);
+            ac_downs++;
+            ac_since_down = 0;
+        } else {
+            ac_win = 0;
+            ac_win_bad = 0;
+            ac_min_m = 0x7fffffff;
+        }
+    }
+}
+
+static void ac_write(void *f)
+{
+    u32 i;
+    if (!ac_top)
+        return;
+    log_printf(f, "automatic clock (top %u MHz%s): down %u, back to the top %u, set from the menu %u, PLL failed %u; "
+               "PLL change average %u us, worst %u us; frames at 1200/1300/1400/1500/1600/1700/1800+ MHz:", ac_top,
+               ac_on ? "" : ", stopped", ac_downs, ac_ups, ac_menu, ac_fail, ac_sw_n ? ac_sw_sum / ac_sw_n : 0,
+               ac_sw_max);
+    for (i = 0; i < 7; i++)
+        log_printf(f, " %u", ac_frames[i] + (i == 6 ? ac_frames[7] : 0));
+    log_printf(f, "\n");
+}
+
 __attribute__((constructor)) static void dsfast_init(void)
 {
     char exe[256];
@@ -2731,6 +2912,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     gl_setup();
     samp_setup();
     asyncrom_setup();
+    ac_setup();
     blur_setup();
     mhz_start = cpu_mhz();
 }

@@ -93,14 +93,15 @@ esac
 
 orig_gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2> /dev/null)
 if [ "$CUST_CPUCLOCK" == "1" ]; then
-    # Mini Plus (354) runs at 1800 MHz; Mini v2/v3/v4 (283) and Flip (285): 1600.
+    # Top of the automatic clock (libdsfast section 23): Mini Plus (354) 1800 MHz; Mini v2/v3/v4 (283) and Flip
+    # (285) 1600. The CPU value chosen in the menu replaces it; the menu reaches 1800 on every model (maxcpu is 1600
+    # in Onion's settings.json), so a player can try 1800 on the others too.
     if [ "$(cat /tmp/deviceModel 2> /dev/null)" = "354" ]; then
         mhz=1800
-        # the menu's CPU option stops at maxcpu (1600 in Onion's settings.json): let it reach 1800 here
-        sed -i 's/"maxcpu":1[0-7][0-9][0-9],/"maxcpu":1800,/' $settings
     else
         mhz=1600
     fi
+    sed -i 's/"maxcpu":1[0-7][0-9][0-9],/"maxcpu":1800,/' $settings
     # the clock chosen in the menu (CPU), kept by libdsfast in config/.dsfast_cpuclock
     saved=$(cat config/.dsfast_cpuclock 2> /dev/null)
     case "$saved" in
