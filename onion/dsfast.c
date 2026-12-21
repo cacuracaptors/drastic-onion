@@ -572,6 +572,8 @@ static void count_work(u32 w)
 }
 
 static void nice_follow(void);
+static u32 cpu_mhz(void);
+static u32 mhz_menu;    /* section 15: the clock seen after the last menu (or load); 0 until one */
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
@@ -581,6 +583,8 @@ void dsfast_system_frame_sync(void *sys)
     s64 work_us = sync_end_us ? t - sync_end_us : 0;
     int counted = sync_end_us && work_us < 200000;   /* not after a menu or a load */
     copy_setup_late();
+    if (sync_end_us && !counted)
+        mhz_menu = cpu_mhz();    /* the menu's CPU value is set in the chip when it closes: one read per menu */
     if (counted)
         count_work((u32)work_us);
     frame_ready();
@@ -788,7 +792,9 @@ static u32 mhz_start;
 static int *sdl_nds;             /* libSDL2 v1.8 'nds' struct (section 8) */
 static void settings_save(void)
 {
-    u32 now = cpu_mhz();
+    /* the clock read right after the last menu, not at exit: something else (a script closing, the system) may
+       change the chip's clock while DraStic exits, and that must not become the player's choice */
+    u32 now = mhz_menu ? mhz_menu : mhz_start;
     if (mhz_start && now >= 400 && now <= 2400 && (now > mhz_start + 25 || now + 25 < mhz_start)) {
         void *f = log_fopen(CPU_FILE, "w");
         if (f) {
