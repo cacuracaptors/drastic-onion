@@ -881,8 +881,9 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
-static int vrv_mode;                  /* 21. (vramviews.h) TEST: off unless asked */
-static u32 vrv_n, vrv_same, vrv_bad, vrv_us, vrv_out, vrv_view[32], vrv_vsame[32];
+static int vrv_mode = 1;              /* 21. (vramviews.h) */
+static u32 vrv_n, vrv_done, vrv_obj, vrv_chk, vrv_bad;
+static u8 *vrv_eb;
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_why[8];
@@ -922,14 +923,9 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
-    if (vrv_mode) {
-        int q;
-        log_printf(f, "video memory views: mode %d, pages %u, already so %u (wrong %u), others %u, %u us in all\n",
-                   vrv_mode, vrv_n, vrv_same, vrv_bad, vrv_out, vrv_us);
-        for (q = 0; q < 32; q++)
-            if (vrv_view[q])
-                log_printf(f, "  view %d: %u pages, already so %u\n", q, vrv_view[q], vrv_vsame[q]);
-    }
+    if (vrv_mode && (vrv_n | vrv_obj))
+        log_printf(f, "engine B hidden: video memory pages left for later %u, mapped after all %u, sprite orders left %u; checked %u, different %u\n",
+                   vrv_n, vrv_done, vrv_obj, vrv_chk, vrv_bad);
     if (l2x_full | l2x_mix | l2x_fall | l2x_other) {
         log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u\n",
                    l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad);
@@ -1310,6 +1306,8 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
     /* v2d +0x1c: this engine's output; cap: capture settings (engine A only), +0x2d capture on */
     if (hidden >= 0 && *(void **)(v2d + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d]))
         return;
+    if (v2d[0x97] && vrv_mode && (vrv_any || vrv_mode == 2))
+        vrv_before_draw(line);         /* 21. */
     if (prof_on) {
         s64 t = mono_us();
         ((void (*)(u8 *, u8 *, u32, u8 *))(void *)hide_tramp)(v2d, dst, line, cap);
