@@ -1921,6 +1921,10 @@ static int f3d_draw_0e_neon(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, 
 
 
 #include "f3d_v5.h"
+#define F3D_NAME f3d_draw_v8
+#include "f3d_v8.h"
+/* TEST: DSFAST_F3DV=5 draws with v5 (v8 is the default) */
+static int (*f3d_draw)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *) = f3d_draw_v8;
 
 
 /* mode 8: record the 0x0a/0x0e calls (inputs, rows before, DraStic's rows after) for the offline bench */
@@ -1965,6 +1969,12 @@ static void f3d_dump_call(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
     __sync_lock_release(&f3d_dlock);
 }
 
+/* one count per polygon and bin, written by both cores on the same cache line: only in a build with -DDSFAST_STATS */
+#ifdef DSFAST_STATS
+#define F3D_COUNT(x) ((void)(x))
+#else
+#define F3D_COUNT(x) ((void)0)
+#endif
 static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf, u32 pixels, u32 flags, u32 a8, u32 a9)
 {
     u32 f5 = flags & 31;
@@ -1978,7 +1988,7 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         for (r = 0; r < height; r++)
             px += *(unsigned short *)(edge + 1584 + r * 4);
         if (f3d_mode >= 6) {
-            if ((f3d_mode == 6 ? f3d_draw_v5(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
+            if ((f3d_mode == 6 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
                                : f3d_draw_0e_neon(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)))) &&
                 (*(u32 *)(poly + 4) & 0x8000))
                 *(u32 *)(rt + 0x24000 + 0xc) = 1;
@@ -2002,20 +2012,17 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         return;
     }
     if (!cs || (why = f3d_check(rt, poly))) {
-        if (cs)
-            f3d_why[why & 7]++;
-        else
-            f3d_other++;
+        F3D_COUNT(cs ? f3d_why[why & 7]++ : f3d_other++);
         ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
     if (f3d_mode == 1 || f3d_mode == 3) {
-        if ((f3d_mode == 3 ? f3d_draw_v5(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
+        if ((f3d_mode == 3 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
                            : f3d_draw_0e(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)))) &&
             (*(u32 *)(poly + 4) & 0x8000))
             *(u32 *)(rt + 0x24000 + 0xc) = 1;
-        f3d_fast++;
-        if (alpha) f3d_acnt[(flags & 31) == 0x0b]++;
+        F3D_COUNT(f3d_fast++);
+        F3D_COUNT(alpha ? f3d_acnt[(flags & 31) == 0x0b]++ : 0);
         return;
     }
     {   /* check: ours into a copy of the rows, then the original, then compare whole rows */
@@ -2032,7 +2039,7 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         memcpy(d, rd, bytes);
         memcpy(ic, ids, height << 9);
         if (f3d_mode == 4)
-            f3d_draw_v5(rt, edge, poly, height, c, d, gour, alpha, ic);
+            f3d_draw(rt, edge, poly, height, c, d, gour, alpha, ic);
         else
             f3d_draw_0e(rt, edge, poly, height, c, d);
         ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
@@ -2306,6 +2313,7 @@ static void f3d_setup(void)
     if (!e || (*e < '1' || *e > '8') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
+    { char *k = getenv("DSFAST_F3DV"); if (k && *k == '5') f3d_draw = f3d_draw_v5; }
     f3d_timed = f3d_mode >= 5 && f3d_mode <= 7;
     { char *k = getenv("DSFAST_F3DCASES"); if (k) { f3d_cases = 0; for (; *k; k++) f3d_cases |= *k == 'e' ? 1 : *k == 'a' ? 2 : *k == 'f' ? 4 : *k == 'b' ? 8 : 0; } }
     if (f3d_mode == 8) {   /* DSFAST_F3DDUMP: how many calls to record, in thousands */
@@ -2332,6 +2340,7 @@ static void f3d_write(void)
     }
     if (!f3d_mode || !(f = log_fopen("/mnt/SDCARD/Emu/NDS/dsfast_fast3d.txt", "w")))
         return;
+    log_printf(f, "draw: %s\n", f3d_draw == f3d_draw_v5 ? "v5" : "v8");
     log_printf(f, "mode %d: case 0e drawn here %u (checked %u calls, %u rows, %u differing words), "
                "0e left to DraStic: decal/toon/shadow %u, edge marking %u, no texture %u, odd size %u; other flags %u\n",
                f3d_mode, f3d_fast, f3d_vcalls, f3d_vrows, f3d_vbad, f3d_why[1], f3d_why[2], f3d_why[3], f3d_why[4], f3d_other);
