@@ -96,24 +96,6 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         u32 *cp = color + x0, *dp = depth + x0, k;
         if (!n)
             continue;
-#ifdef F3D_HIDROW
-        /* v10: the whole row behind what is drawn already? w goes from w0 to w0 + dw without turning, so its nearest pixel is an
-           end. 3 pixels are looked at first (a visible row nearly always stops there), then all of them. */
-        if (!eq) {
-            u32 wn = (u32)(dw < 0 ? w0 + dw : w0);
-            if ((dp[n >> 1] & 0xffffff) <= wn && (dp[0] & 0xffffff) <= wn && (dp[n - 1] & 0xffffff) <= wn) {
-                uint32x4_t vis = vdupq_n_u32(0), vwn = vdupq_n_u32(wn);
-                uint32x2_t vv;
-                for (k = 0; k + 4 <= n; k += 4)
-                    vis = vorrq_u32(vis, vcgtq_u32(vandq_u32(vld1q_u32(dp + k), m24), vwn));
-                if (n >= 4)
-                    vis = vorrq_u32(vis, vcgtq_u32(vandq_u32(vld1q_u32(dp + n - 4), m24), vwn));
-                vv = vorr_u32(vget_low_u32(vis), vget_high_u32(vis));
-                if (n <= 3 || !(vget_lane_u32(vv, 0) | vget_lane_u32(vv, 1)))
-                    continue;
-            }
-        }
-#endif
 #ifdef F3D_PERSP
         {
         u32 wl = (u32)(dw < 0 ? w0 + dw : w0), ad = (u32)(dw < 0 ? -dw : dw);

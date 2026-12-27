@@ -18,16 +18,14 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #include "../f3d_v8.h"
 #undef F3D_NAME
 #undef F3D_PERSP
-#define F3D_NAME f3d_draw_v10
-#define F3D_PERSP 5
-#define F3D_HIDROW
+#define F3D_NAME f3d_draw_v9l
+#define F3D_PERSP 9
 #include "../f3d_v8.h"
 typedef int (*draw_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 static u32 cd, dd; static double mz;
 static s64 now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (s64)t.tv_sec * 1000000000LL + t.tv_nsec; }
 struct rec { u32 hd[16]; u8 *edge, *tex, *pal, *cb, *db, *ca, *da; u8 poly[32]; u8 tc[64]; };
 #define NV 4
-
 #define N16(p, o) (*(u16 *)((p) + (o)))
 int main(int argc, char **argv)
 {
@@ -35,8 +33,8 @@ int main(int argc, char **argv)
     u32 maxc = argc > 2 ? atoi(argv[2]) : 800, reps = argc > 3 ? atoi(argv[3]) : 7, n = 0, i, v, rep, k;
     struct rec *R = malloc(sizeof(struct rec) * maxc);
     u8 *rt = calloc(1, 0x30000), *vb = calloc(1, 0x34e000), *c = malloc(33 << 11), *d = malloc(33 << 11), *ids = calloc(1, 33 << 9);
-    draw_fn fn[NV] = { f3d_draw_v5, f3d_draw_v8, f3d_draw_v9, f3d_draw_v10 };
-    const char *nm[NV] = { "v5", "v8", "v9", "v10" };
+    draw_fn fn[NV] = { f3d_draw_v5, f3d_draw_v8, f3d_draw_v9, f3d_draw_v9l };
+    const char *nm[NV] = { "v5", "v8", "v9", "v9 n>8" };
     s64 best[NV][2]; u32 bad[NV] = { 0 }; u64 px[2] = { 0 }; u32 calls[2] = { 0 };
     static u8 *tx[64]; static u32 tsz[64], tn;
     if (!f) { perror("dump"); return 1; }
