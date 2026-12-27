@@ -2454,7 +2454,21 @@ __asm__(
 #define FN_RESET_GAMECARD 0x080914a8u
 #define FN_GAMECARD_CLOSE 0x0809127cu
 #ifndef AR_TEST_HOLD
-#define AR_TEST_HOLD 0   /* TEST builds: 1 holds every card DMA for 250 ms */
+#define AR_TEST_HOLD 0   /* TEST builds: 1 = once /tmp/ar_hold exists, the next card DMA is held until the exit (/tmp/ar_held) */
+#endif
+static int ar_test_held;
+#if AR_TEST_HOLD
+static int ar_test_now(void)
+{
+    if (!ar_test_held && sys3(33, (long)"/tmp/ar_hold", 0, 0) == 0) {
+        ar_test_held = 1;
+        sys3(5, (long)"/tmp/ar_held", 0101, 0666);
+    }
+    return ar_test_held;
+}
+#define AR_TEST_NOW() ar_test_now()
+#else
+#define AR_TEST_NOW() 0
 #endif
 static u32 ar_t_cmd[4], ar_t_dma[4], ar_t_line[4], ar_t_store[4], ar_t_load[4], ar_t_reset[4], ar_t_close[4]
     __attribute__((aligned(16)));
@@ -2523,7 +2537,7 @@ static u32 dsfast_dma_transfer_gamecard(void *dma, void *chan, u8 *card)
     u32 addr = *(u32 *)(card + 2220), len = *(u32 *)(card + 2224) * 4;
     if (ar_pending)                          /* (not expected: the card is busy) */
         ar_finish();
-    if (!data || addr >= size || len == 0 || len > size - addr || (!AR_TEST_HOLD && ar_resident(data + addr, data + addr + len))) {
+    if (!data || addr >= size || len == 0 || len > size - addr || (!AR_TEST_NOW() && ar_resident(data + addr, data + addr + len))) {
         ar_n_direct++;
         return ((u32 (*)(void *, void *, void *))(void *)ar_t_dma)(dma, chan, card);
     }
@@ -2585,7 +2599,7 @@ static void dsfast_gamecard_command(void *card, u32 value)
 }
 static void dsfast_event_scanline_start(void *sys, void *arg)
 {
-    if (ar_pending && ((!AR_TEST_HOLD && ar_done == ar_job) || mono_us() - ar_t0 > 250000)) {
+    if (ar_pending && !ar_test_held && (ar_done == ar_job || mono_us() - ar_t0 > 250000)) {
         if (ar_done != ar_job)
             ar_n_forced++;
         ar_finish();
