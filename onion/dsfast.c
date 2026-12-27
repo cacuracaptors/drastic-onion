@@ -1300,6 +1300,7 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 #define FN_VIDEO_3D_START_RENDERING 0x08078a94u
 static u32 hide3d_tramp[4] __attribute__((aligned(16)));
 static u32 hide3d_streak;
+static void bins_sort(void);
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     int hidden = hidden_screen();
@@ -1312,6 +1313,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
 #ifdef DSFAST_WAITS
     wt_3d_start();
 #endif
+    bins_sort();
     ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, arg);
 }
 /* ------------------------------------------------------------------ 11. 3D split over both cores when needed
@@ -1324,14 +1326,19 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
 static u32 split_tramp[4] __attribute__((aligned(16)));
 static u32 split_hist;
 static u32 batch3d_max = 3;
+static volatile int main_waits;                 /* section 18: the emulation is waiting for the 3D */
+static void helper_wake(void);
 static void split_finish_rendering(void *v3d)
 {
     s64 t0 = mono_us();
     u32 h, c, x;
+    main_waits = 1;
+    helper_wake();
 #ifdef DSFAST_WAITS
     wt_fin_begin(t0);
 #endif
     ((void (*)(void *))(void *)split_tramp)(v3d);
+    main_waits = 0;
 #ifdef DSFAST_WAITS
     wt_fin_end();
 #endif
@@ -1465,6 +1472,35 @@ extern volatile u32 dsfast_next_bin;
 extern void dsfast_prep_bins_4x(void);
 static int steal3d_on;
 static u32 steal_tramp[4] __attribute__((aligned(16)));
+/* The bins (32 lines each) go out from the heaviest to the lightest, by the time each one took in the 3D frame before:
+   in the order of the screen the last one was often a heavy one, and one core drew it alone while the other waited
+   (measured in Mario Kart DS: 3 ms per frame in the frames over 20 ms).
+   And the helper on core 0 draws only while the emulation waits for the 3D: before, the scheduler gave it slices of
+   5 ms in the middle of the emulation's own work, now and then for nothing (GTA: 1 heavy frame in 8). */
+static u8 bin_order[12] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+static u32 bin_us[12];
+static volatile u32 bins_done;
+static volatile int helper_seq;
+static int no_binsort, no_gate;
+static void helper_wake(void)
+{
+    __atomic_fetch_add(&helper_seq, 1, __ATOMIC_SEQ_CST);
+    futex(&helper_seq, 1 | 128, 1, 0);           /* FUTEX_WAKE_PRIVATE */
+}
+static void bins_sort(void)                      /* emulation thread, before a new 3D frame; the last one is over */
+{
+    int i, j;
+    if (no_binsort || bins_done != 12)
+        return;
+    for (i = 1; i < 12; i++) {                   /* nearly in order already: 12 to 30 steps */
+        u8 b = bin_order[i];
+        for (j = i; j > 0 && bin_us[bin_order[j - 1]] < bin_us[b]; j--)
+            bin_order[j] = bin_order[j - 1];
+        bin_order[j] = b;
+    }
+    bins_done = 0;
+}
+static u32 thread_us(void) { struct timespec ts; clock_gettime(3, &ts); return (u32)ts.tv_sec * 1000000u + (u32)ts.tv_nsec / 1000; }
 
 static void dsfast_render_bins_4x(u8 *rt)
 {
@@ -1486,9 +1522,22 @@ static void dsfast_render_bins_4x(u8 *rt)
     }
     rt[0x240ab] = 12; /* __aeabi_idiv(12, 12) == 1 bin per call */
     for (;;) {
-        u32 bin = __atomic_fetch_add(&dsfast_next_bin, 1, __ATOMIC_RELAXED);
+        u32 bin, c;
+        if (orig_base && !no_gate) {             /* the helper */
+            for (;;) {
+                int seq = helper_seq;
+                struct timespec ts = { 0, 20000000 };
+                __sync_synchronize();
+                if (main_waits || dsfast_next_bin >= 12)
+                    break;
+                futex(&helper_seq, 0 | 128, seq, &ts);   /* FUTEX_WAIT_PRIVATE */
+            }
+        }
+        bin = __atomic_fetch_add(&dsfast_next_bin, 1, __ATOMIC_RELAXED);
         if (bin >= 12)
             break;
+        bin = bin_order[bin];
+        c = thread_us();
         rt[0x240aa] = (u8)bin;
 #ifdef DSFAST_WAITS
         { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
@@ -1497,16 +1546,24 @@ static void dsfast_render_bins_4x(u8 *rt)
 #ifdef DSFAST_WAITS
         wt_bin(orig_base != 0, w0, c0, 1); }
 #endif
+        bin_us[bin] = thread_us() - c;
+        __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);
     }
     rt[0x240aa] = orig_base;
     rt[0x240ab] = orig_inter;
+    if (!orig_base && !no_gate)
+        helper_wake();                           /* no bins left: the helper may leave */
     if (prof_on)
         __sync_fetch_and_add(&pf_3d, (u32)(mono_us() - t));
 }
 
 static void steal3d_setup(void)
 {
-    const char *off = getenv("DSFAST_NO_STEAL");
+    const char *off = getenv("DSFAST_NO_STEAL"), *k = getenv("DSFAST_BINS");   /* TEST: DSFAST_BINS=0 none, 1 order, 2 gate */
+    if (k && *k >= '0' && *k <= '2') {
+        no_binsort = *k != '1';
+        no_gate = *k != '2';
+    }
     if (off && off[0] == '1')
         return;
     if (*(u32 *)FN_UPDATE_FRAME_3D_4X_PREP != 0xe5943004u ||
