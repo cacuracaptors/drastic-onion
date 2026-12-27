@@ -1923,7 +1923,11 @@ static int f3d_draw_0e_neon(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, 
 #include "f3d_v5.h"
 #define F3D_NAME f3d_draw_v8
 #include "f3d_v8.h"
-/* TEST: DSFAST_F3DV=5 draws with v5 (v8 is the default) */
+#undef F3D_NAME
+#define F3D_NAME f3d_draw_v9
+#define F3D_PERSP 5
+#include "f3d_v8.h"
+/* TEST: DSFAST_F3DV=5 draws with v5, =9 with v9 (v8 is the default) */
 static int (*f3d_draw)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *) = f3d_draw_v8;
 
 
@@ -2313,7 +2317,7 @@ static void f3d_setup(void)
     if (!e || (*e < '1' || *e > '8') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
-    { char *k = getenv("DSFAST_F3DV"); if (k && *k == '5') f3d_draw = f3d_draw_v5; }
+    { char *k = getenv("DSFAST_F3DV"); f3d_v8_init(); if (k && *k == '5') f3d_draw = f3d_draw_v5; if (k && *k == '9') f3d_draw = f3d_draw_v9; }
     f3d_timed = f3d_mode >= 5 && f3d_mode <= 7;
     { char *k = getenv("DSFAST_F3DCASES"); if (k) { f3d_cases = 0; for (; *k; k++) f3d_cases |= *k == 'e' ? 1 : *k == 'a' ? 2 : *k == 'f' ? 4 : *k == 'b' ? 8 : 0; } }
     if (f3d_mode == 8) {   /* DSFAST_F3DDUMP: how many calls to record, in thousands */
@@ -2340,7 +2344,7 @@ static void f3d_write(void)
     }
     if (!f3d_mode || !(f = log_fopen("/mnt/SDCARD/Emu/NDS/dsfast_fast3d.txt", "w")))
         return;
-    log_printf(f, "draw: %s\n", f3d_draw == f3d_draw_v5 ? "v5" : "v8");
+    log_printf(f, "draw: %s\n", f3d_draw == f3d_draw_v5 ? "v5" : f3d_draw == f3d_draw_v9 ? "v9" : "v8");
     log_printf(f, "mode %d: case 0e drawn here %u (checked %u calls, %u rows, %u differing words), "
                "0e left to DraStic: decal/toon/shadow %u, edge marking %u, no texture %u, odd size %u; other flags %u\n",
                f3d_mode, f3d_fast, f3d_vcalls, f3d_vrows, f3d_vbad, f3d_why[1], f3d_why[2], f3d_why[3], f3d_why[4], f3d_other);

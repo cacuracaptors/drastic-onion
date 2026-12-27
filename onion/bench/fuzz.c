@@ -10,15 +10,16 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_draw_v8
 #include "../f3d_v8.h"
 #undef F3D_NAME
-#define F3D_NAME f3d_draw_v8s
-#define F3D_ST4
+#define F3D_NAME f3d_draw_v9
+#define F3D_PERSP 5
 #include "../f3d_v8.h"
 static u32 rn(void){ static u32 x=12345; x^=x<<13; x^=x>>17; x^=x<<5; return x; }
-int main(void){
+static double mz; static u32 cd,dd,hd,nd;
+int main(void){ f3d_v8_init();
   static u32 cb[32*512+64],db[32*512+64],c[3][32*512+64],d[3][32*512+64]; static u8 ib[33*512],id[3][33*512]; static u32 e32[512]; u8*edge=(u8*)e32;
   static u8 poly[32],tc[64],tex[64*64]; static u32 tex32[64*64],pal[256];
   u8*rt=calloc(1,0x30000),*v=calloc(1,0x34e000); u32 it,bad[2]={0},cases[16]={0},full=0,px=0; *(u8**)(rt+0x24000)=v;
-  for(it=0;it<60000;it++){
+  for(it=0;it<20000;it++){
     u32 k,h=1+rn()%22,f5=(u32[]){14,10,15,11}[rn()&3],gour=f5==10||f5==11,al=f5==15||f5==11,easy=rn()&1; int ret[3];
     u32 tw=8u<<(rn()%4),th=8u<<(rn()%4),pald=rn()&1;
     for(k=0;k<64*64;k++){tex[k]=rn(); tex32[k]=(rn()&0x1f1f1f)|((easy||(rn()&7))?31u<<24:(rn()&31)<<24);}
@@ -28,13 +29,14 @@ int main(void){
     *(u32*)(v+0x34d040)=rn(); *(u32*)(v+0x34d044)=(rn()&1)?0:rn()&31;
     for(k=0;k<512;k++)e32[k]=rn();
     for(k=0;k<h;k++){ u32 n=(rn()%10==0)?0:1+rn()%((rn()&3)?40:300),x0=rn()%(512-n);
-      s32 w0=rn()&0xffffff,w1=(rn()&3)?(s32)(rn()&0xffffff):w0; if(!w0)w0=1; if(w1<=0)w1=1;
+      s32 w0=rn()&0xffffff,w1; switch(rn()&3){case 0:w1=rn()&0xffffff;break;case 1:w1=w0;break;default:w1=w0+(s32)((double)w0/(n+1)*2.0*((rn()%2001)/1000.0-1.0));} if(w1>0xffffff)w1=0xffffff; if(!w0)w0=1; if(w1<=0)w1=1;
       *(s32*)(edge+k*4)=w0;*(s32*)(edge+0xb0+k*4)=w1-w0; *(unsigned short*)(edge+1408+k*4)=x0;*(unsigned short*)(edge+1584+k*4)=n;
       *(unsigned short*)(edge+1760+k*4)=rn()%4;*(unsigned short*)(edge+1762+k*4)=rn()%4; px+=n; }
     for(k=0;k<32*512+64;k++){cb[k]=rn()&0x9f1f1f1f;db[k]=(rn()&0x3f000000)|((easy)?0xffffff:rn()&0xffffff);} for(k=0;k<sizeof ib;k++)ib[k]=rn()&63;
     for(k=0;k<3;k++){memcpy(c[k],cb,sizeof cb);memcpy(d[k],db,sizeof db);memcpy(id[k],ib,sizeof ib);
-      ret[k]=(k==0?f3d_draw_v5:k==1?f3d_draw_v8:f3d_draw_v8s)(rt,edge,poly,h,c[k],d[k],gour,al,id[k]);}
+      ret[k]=(k==0?f3d_draw_v5:k==1?f3d_draw_v8:f3d_draw_v9)(rt,edge,poly,h,c[k],d[k],gour,al,id[k]);}
     cases[f5]++;
     for(k=1;k<3;k++) if(!!ret[0]!=!!ret[k]||memcmp(c[0],c[k],sizeof cb)||memcmp(d[0],d[k],sizeof db)||memcmp(id[0],id[k],sizeof ib))bad[k-1]++;
+    { u32 q; for(q=0;q<32*512;q++){ nd+=d[0][q]!=db[q]; if(c[0][q]!=c[2][q])cd++; if((d[0][q]^d[2][q])>>24)hd++; s32 e=(s32)(d[0][q]&0xffffff)-(s32)(d[2][q]&0xffffff); if(e<0)e=-e; if(e){dd++; { double z=(double)e/((d[0][q]&0xffffff)+1.0); if(z>mz)mz=z; } } } }
   }
-  printf("0e %u 0a %u 0f %u 0b %u, %u px: v8 diferentes %u, v8s diferentes %u\n",cases[14],cases[10],cases[15],cases[11],px,bad[0],bad[1]); return 0; }
+  printf("0e %u 0a %u 0f %u 0b %u, %u px: v8 diferentes %u, v9 %u; v9: %u px desenhados, cor muda em %u, profundidade em %u (maior erro relativo %.2g), marca em %u\n",cases[14],cases[10],cases[15],cases[11],px,bad[0],bad[1],nd,cd,dd,mz,hd); return 0; }

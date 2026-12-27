@@ -1,4 +1,4 @@
-/* bench3: v5, v8 and v8 with vst4 on calls recorded in-game (DSFAST_FAST3D=8 -> f3d_dump.bin); each one is compared with
+/* bench3: v5, v8 and v9 (cheap perspective) on calls recorded in-game (DSFAST_FAST3D=8 -> f3d_dump.bin); each one is compared with
    DraStic's own rows and timed (best of R, the variants alternating). Usage: bench3 dump.bin [maxcalls] [reps] */
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +13,19 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_draw_v8
 #include "../f3d_v8.h"
 #undef F3D_NAME
-#define F3D_NAME f3d_draw_v8s
-#define F3D_ST4
+#define F3D_NAME f3d_draw_v9
+#define F3D_PERSP 5
+#include "../f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_PERSP
+#define F3D_NAME f3d_draw_v9l
+#define F3D_PERSP 9
 #include "../f3d_v8.h"
 typedef int (*draw_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
+static u32 cd, dd; static double mz;
 static s64 now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (s64)t.tv_sec * 1000000000LL + t.tv_nsec; }
 struct rec { u32 hd[16]; u8 *edge, *tex, *pal, *cb, *db, *ca, *da; u8 poly[32]; u8 tc[64]; };
+#define NV 4
 #define N16(p, o) (*(u16 *)((p) + (o)))
 int main(int argc, char **argv)
 {
@@ -26,9 +33,9 @@ int main(int argc, char **argv)
     u32 maxc = argc > 2 ? atoi(argv[2]) : 800, reps = argc > 3 ? atoi(argv[3]) : 7, n = 0, i, v, rep, k;
     struct rec *R = malloc(sizeof(struct rec) * maxc);
     u8 *rt = calloc(1, 0x30000), *vb = calloc(1, 0x34e000), *c = malloc(33 << 11), *d = malloc(33 << 11), *ids = calloc(1, 33 << 9);
-    draw_fn fn[3] = { f3d_draw_v5, f3d_draw_v8, f3d_draw_v8s };
-    const char *nm[3] = { "v5", "v8", "v8 vst4" };
-    s64 best[3][2]; u32 bad[3] = { 0 }; u64 px[2] = { 0 }; u32 calls[2] = { 0 };
+    draw_fn fn[NV] = { f3d_draw_v5, f3d_draw_v8, f3d_draw_v9, f3d_draw_v9l };
+    const char *nm[NV] = { "v5", "v8", "v9", "v9 n>8" };
+    s64 best[NV][2]; u32 bad[NV] = { 0 }; u64 px[2] = { 0 }; u32 calls[2] = { 0 };
     static u8 *tx[64]; static u32 tsz[64], tn;
     if (!f) { perror("dump"); return 1; }
     *(u8 **)(rt + 0x24000) = vb;
@@ -51,10 +58,11 @@ int main(int argc, char **argv)
         for (k = 0; k < r->hd[2]; k++) px[f5 == 0x0a] += N16(r->edge, 1584 + k * 4);
         n++;
     }
+    f3d_v8_init();
     printf("%u calls: 0e %u (%llu px), 0a %u (%llu px)\n", n, calls[0], px[0], calls[1], px[1]);
-    for (v = 0; v < 3; v++) best[v][0] = best[v][1] = 1LL << 62;
+    for (v = 0; v < NV; v++) best[v][0] = best[v][1] = 1LL << 62;
     for (rep = 0; rep < reps; rep++)
-        for (v = 0; v < 3; v++) {
+        for (v = 0; v < NV; v++) {
             s64 tot[2] = { 0 }, t0;
             for (i = 0; i < n; i++) {
                 struct rec *r = &R[i]; u32 rb = r->hd[2] << 11, g = (r->hd[1] & 31) == 0x0a;
@@ -63,11 +71,12 @@ int main(int argc, char **argv)
                 t0 = now_ns();
                 fn[v](rt, r->edge, r->poly, r->hd[2], (u32 *)c, (u32 *)d, g, 0, ids);
                 tot[g] += now_ns() - t0;
-                if (!rep && (memcmp(c, r->ca, rb) || memcmp(d, r->da, rb))) bad[v]++;
+                if (!rep && (memcmp(c, r->ca, rb) || memcmp(d, r->da, rb))) { u32 q; bad[v]++; for (q = 0; q < rb / 4; q++) { s32 e = (s32)(((u32 *)d)[q] & 0xffffff) - (s32)(((u32 *)r->da)[q] & 0xffffff); if (e < 0) e = -e; if (((u32 *)c)[q] != ((u32 *)r->ca)[q]) cd++; if (e) { dd++; if ((double)e / (((u32 *)r->da)[q] & 0xffffff) > mz) mz = (double)e / (((u32 *)r->da)[q] & 0xffffff); } } }
             }
             for (k = 0; k < 2; k++) if (tot[k] < best[v][k]) best[v][k] = tot[k];
         }
-    for (v = 0; v < 3; v++)
+    printf("v9 (both): colour changes in %u pixels, depth in %u, largest depth change %.2g of the depth\n", cd, dd, mz);
+    for (v = 0; v < NV; v++)
         printf("%-8s 0e %6.2f ms %5.1f ns/px | 0a %6.2f ms %5.1f ns/px | total %6.2f ms (%+.1f%%) | calls different from DraStic %u\n", nm[v],
                best[v][0] / 1e6, px[0] ? (double)best[v][0] / px[0] : 0, best[v][1] / 1e6, px[1] ? (double)best[v][1] / px[1] : 0,
                (best[v][0] + best[v][1]) / 1e6, 100.0 * (best[v][0] + best[v][1]) / (double)(best[0][0] + best[0][1]) - 100, bad[v]);
