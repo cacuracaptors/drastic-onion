@@ -9,9 +9,7 @@ typedef long long s64;
 typedef unsigned long long u64;
 #define HIDDEN __attribute__((visibility("hidden")))
 HIDDEN int f3d_skip;
-#ifdef F3D_PXCOUNT
-HIDDEN volatile u32 f3d_cnt[4];
-#endif
+HIDDEN volatile u32 f3d_cnt[4];   /* TEST: filled only with -DF3D_PXCOUNT, read by waits.h */
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
 #include "f3d_v5.h"
 #define F3D_NAME f3d_draw_v8
