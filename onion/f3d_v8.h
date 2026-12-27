@@ -172,6 +172,15 @@ done_1a:
             for (i = (hi <= n ? n - hi : n); i < n; i++)
                 dv[i] = (dv[i] & 0xffffff) | 0x40000000 | pid;
         }
+#ifdef F3D_PXCOUNT   /* TEST: pixels asked for, pixels nearer than what was there (opaque, translucent) */
+        {
+            u32 q, ps = 0;
+            for (q = 0; q < n; q++)
+                ps += msk[q] != 0;
+            __sync_fetch_and_add(&f3d_cnt[0], n);
+            __sync_fetch_and_add(&f3d_cnt[alpha ? 2 : 1], ps);
+        }
+#endif
         {
             uint32x2_t mm = vorr_u32(vget_low_u32(rowany), vget_high_u32(rowany));
             if (!(vget_lane_u32(mm, 0) | vget_lane_u32(mm, 1)))

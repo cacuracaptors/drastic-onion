@@ -1545,6 +1545,7 @@ static void dsfast_render_bins_4x(u8 *rt)
         orig(rt);
 #ifdef DSFAST_WAITS
         wt_bin(orig_base != 0, w0, c0, 1); }
+        wt_covered(rt);
 #endif
         bin_us[bin] = thread_us() - c;
         __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);

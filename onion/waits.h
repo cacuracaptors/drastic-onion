@@ -4,7 +4,8 @@ extern int pthread_cond_signal(pcond_t *c);
 extern int pthread_cond_broadcast(pcond_t *c);
 #define WT_N 4600
 enum { WB, WE, W_CPU, W_PCPU, W_3DW, W_3DLAT, W_2DW, W_2DLAT, W_FLT, W_CSW, W_3S, W_B0, W_B1, W_C1W, W_C1C, W_C0W, W_C0C, W_NB,
-       W_HOLD, W_HLAT, W_F0, W_F1, W_OTHW, W_MAXB, W_FL };
+       W_HOLD, W_HLAT, W_F0, W_F1, W_OTHW, W_MAXB, W_FL,
+       W_PXT, W_PXO, W_PXA, W_COV };
 static u32 wt_r[WT_N][32], wt_n;
 static s64 wt_t0;
 static int wt_main;
@@ -46,9 +47,12 @@ static void wt_frame_end(s64 t)
     r[W_CSW] = (u[3] - wt_u0[3]) << 16 | ((u[2] - wt_u0[2]) & 0xffff);   /* involuntary, voluntary */
     wt_n++;
 }
+extern volatile u32 f3d_cnt[4] __attribute__((visibility("hidden")));
+static volatile u32 wt_cov;
 static void wt_3d_start(void)
 {
     __builtin_memset((void *)&wt3, 0, sizeof wt3);   /* the 3D of the frame before is over (finish came first) */
+    f3d_cnt[0] = f3d_cnt[1] = f3d_cnt[2] = wt_cov = 0;
     wt3.s = wt_now();
 }
 static void wt_bin(int core0, s64 w0, u32 c0, u32 n)
@@ -65,6 +69,13 @@ static void wt_bin(int core0, s64 w0, u32 c0, u32 n)
     if (i || t > wt3.b1)
         wt3.b1 = t;
 }
+static void wt_covered(u8 *rt)               /* pixels of the bin with something drawn */
+{
+    u32 *d = (u32 *)(rt + 0x10000), k, n = 0;
+    for (k = 0; k < 32 * 512; k++)
+        n += (d[k] & 0xffffff) != 0xffffff;
+    __sync_fetch_and_add(&wt_cov, n);
+}
 static u32 wt_f0;
 static void wt_fin_begin(s64 t) { wt_f0 = (u32)(t - wt_t0); }
 static void wt_fin_end(void)
@@ -77,6 +88,7 @@ static void wt_fin_end(void)
     r[W_NB] = wt3.n[0] << 16 | wt3.n[1];
     r[W_HOLD] = wt3.hold; r[W_HLAT] = wt3.hlat;
     r[W_F0] = wt_f0; r[W_F1] = wt_now(); r[W_MAXB] = wt3.maxb; r[W_FL]++;
+    r[W_PXT] = f3d_cnt[0]; r[W_PXO] = f3d_cnt[1]; r[W_PXA] = f3d_cnt[2]; r[W_COV] = wt_cov;
 }
 static void wt_mark(pcond_t *c)
 {
