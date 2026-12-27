@@ -13,6 +13,10 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_draw_v9
 #define F3D_PERSP 5
 #include "../f3d_v8.h"
+#undef F3D_NAME
+#define F3D_NAME f3d_draw_v10
+#define F3D_HIDROW
+#include "../f3d_v8.h"
 static u32 rn(void){ static u32 x=12345; x^=x<<13; x^=x>>17; x^=x<<5; return x; }
 static double mz; static u32 cd,dd,hd,nd;
 int main(void){ f3d_v8_init();

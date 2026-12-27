@@ -18,9 +18,13 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_draw_v9
 #define F3D_PERSP 5
 #include "f3d_v8.h"
+#undef F3D_NAME
+#define F3D_NAME f3d_draw_v10
+#define F3D_HIDROW
+#include "f3d_v8.h"
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 HIDDEN f3d_fn f3d_pick(int v)
 {
     f3d_v8_init();
-    return v == 5 ? f3d_draw_v5 : v == 8 ? f3d_draw_v8 : f3d_draw_v9;
+    return v == 5 ? f3d_draw_v5 : v == 8 ? f3d_draw_v8 : v == 10 ? f3d_draw_v10 : f3d_draw_v9;
 }
