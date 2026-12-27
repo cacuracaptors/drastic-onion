@@ -460,22 +460,30 @@ dsfast_edge_mark_4x:
     vld1.32 {d8-d11}, [r2 :128]!
     vshr.u8 q0, q4, #3
     vshr.u8 q1, q5, #3
+    vbif    d22, d0, d7
+    vbif    d23, d1, d7
+    vbif    d30, d2, d7
+    vbif    d31, d3, d7
+    vmin.u8 q0, q0, q1              /* 0 where a pixel is an edge: most groups of 32 have none */
+    vpmin.u8 d0, d0, d1
+    vpmin.u8 d0, d0, d0
+    vceq.i8 d0, d0, #0
+    vmov.32 r3, d0[0]
+    cmp     r3, #0
+    beq     .Lem_none
     vtbx.8  d16, {d4}, d8
     vtbx.8  d18, {d5}, d8
     vtbx.8  d20, {d6}, d8
-    vbif    d22, d0, d7
     vtbx.8  d17, {d4}, d9
     vtbx.8  d19, {d5}, d9
     vtbx.8  d21, {d6}, d9
-    vbif    d23, d1, d7
     vtbx.8  d24, {d4}, d10
     vtbx.8  d26, {d5}, d10
     vtbx.8  d28, {d6}, d10
-    vbif    d30, d2, d7
     vtbx.8  d25, {d4}, d11
     vtbx.8  d27, {d5}, d11
     vtbx.8  d29, {d6}, d11
-    vbif    d31, d3, d7
+.Lem_none:
     vuzp.8  d16, d17
     vuzp.8  d24, d25
     vuzp.8  d18, d19
@@ -596,6 +604,13 @@ dsfast_edge_identify_4x:
     pld     [r3, #192]
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
+    /* only pixels flagged by the edge marking (0x40) can become edges: most groups of 16 have none */
+    vand    q12, q3, q6
+    vorr    d24, d24, d25
+    vpmax.u8 d24, d24, d24
+    vmov.32 r5, d24[0]
+    cmp     r5, #0
+    beq     .Lei_none
     vld4.8  {d16, d18, d20, d22}, [ip]!
     vld4.8  {d17, d19, d21, d23}, [ip]!
     vand    q3, q3, q5
@@ -667,6 +682,8 @@ dsfast_edge_identify_4x:
     vst1.32 {d6-d7}, [r0 :128]!
     subs    r4, r4, #16
     bne     .Lei_loop
+.Lei_last:
+    add     r5, sp, #76
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
     vld4.8  {d16, d18, d20, d22}, [ip]!
@@ -743,6 +760,16 @@ dsfast_edge_identify_4x:
     vst1.32 {d6-d7}, [r0 :128]!
     vpop    {d8-d15}
     pop     {r4, r5, pc}
+.Lei_none:
+    vmov.i8 q7, #255
+    add     ip, ip, #64
+    add     lr, lr, #64
+    add     r1, r1, #64
+    add     r3, r3, #64
+    vst1.32 {d14-d15}, [r0 :128]!
+    subs    r4, r4, #16
+    bne     .Lei_loop
+    b       .Lei_last
     .size dsfast_edge_identify_4x, .-dsfast_edge_identify_4x
 
     .section .note.GNU-stack,"",%progbits
