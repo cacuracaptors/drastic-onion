@@ -883,7 +883,7 @@ static void settings_save(void)
 static void ar_write(void *f);
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
-static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad;
+static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_why[8];
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -920,9 +920,12 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
-    if (l2x_full | l2x_mix | l2x_fall | l2x_other)
+    if (l2x_full | l2x_mix | l2x_fall | l2x_other) {
         log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u\n",
                    l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad);
+        log_printf(f, "high-res lines left out because of: engine %u, scroll %u, bitmap %u, effects %u, brightness %u, capture %u, state %u\n",
+                   l2x_why[1], l2x_why[2], l2x_why[3], l2x_why[4], l2x_why[5], l2x_why[6], l2x_why[7]);
+    }
     if (split_n)
         log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",

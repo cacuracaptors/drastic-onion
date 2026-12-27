@@ -13,75 +13,20 @@
 #define FN_CONV_32_2X 0x080bf1c4u
 static u8 *l2x_dst;                              /* where this line of engine A goes */
 static u8 *volatile l2x_done0, *volatile l2x_done1;   /* the 2 screen lines already written: not converted again */
-static u32 l2x_t[256] __attribute__((aligned(16)));
-static u32 l2x_m[256] __attribute__((aligned(16)));
+static u8 l2x_m[256] __attribute__((aligned(16)));
 static u8 l2x_pl[768] __attribute__((aligned(16)));
 static u32 l2x_ref[1024] __attribute__((aligned(16)));
 static int l2x_ref_on;
 
-#define L2X_CONV(v) vorrq_u32(vshrq_n_u32(vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(v))), 6), ff)
-/* everything 3D and opaque; 0 = some pixel was not (the caller draws the line again) */
-static int l2x_all(u32 *d, const u32 *a)
-{
-    const uint32x4_t ff = vdupq_n_u32(0xff000000u), k = vdupq_n_u32(0x1f000000u);
-    const u32 *b = a + 256;
-    uint32x4_t acc = vdupq_n_u32(0);
-    uint32x2_t r;
-    int n = 32;
-    do {
-        uint32x4_t a0 = vld1q_u32(a), a1 = vld1q_u32(a + 4), b0 = vld1q_u32(b), b1 = vld1q_u32(b + 4);
-        uint32x4x2_t o;
-        __builtin_prefetch(a + 48);
-        __builtin_prefetch(b + 48);
-        acc = vorrq_u32(acc, veorq_u32(a0, k));
-        acc = vorrq_u32(acc, veorq_u32(a1, k));
-        acc = vorrq_u32(acc, veorq_u32(b0, k));
-        acc = vorrq_u32(acc, veorq_u32(b1, k));
-        o.val[0] = L2X_CONV(a0);
-        o.val[1] = L2X_CONV(b0);
-        vst2q_u32(d, o);
-        o.val[0] = L2X_CONV(a1);
-        o.val[1] = L2X_CONV(b1);
-        vst2q_u32(d + 8, o);
-        a += 8;
-        b += 8;
-        d += 16;
-    } while (--n);
-    r = vorr_u32(vget_low_u32(acc), vget_high_u32(acc));
-    return !((vget_lane_u32(r, 0) | vget_lane_u32(r, 1)) >> 24);
-}
-/* 3D where it shows (l2x_m) and is there, the 2D (l2x_t) elsewhere; 0 = translucent 3D found */
-static int l2x_mixed(u32 *d, const u32 *a)
-{
-    const uint32x4_t ff = vdupq_n_u32(0xff000000u), k = vdupq_n_u32(0x1f000000u);
-    const u32 *b = a + 256, *t = l2x_t, *m = l2x_m;
-    uint32x4_t bad = vdupq_n_u32(0);
-    uint32x2_t r;
-    int n = 64;
-    do {
-        uint32x4_t a0 = vld1q_u32(a), b0 = vld1q_u32(b), t0 = vld1q_u32(t), m0 = vld1q_u32(m);
-        uint32x4_t va = vtstq_u32(a0, ff), vb = vtstq_u32(b0, ff);
-        uint32x4x2_t o;
-        bad = vorrq_u32(bad, vbicq_u32(va, vceqq_u32(vandq_u32(a0, ff), k)));
-        bad = vorrq_u32(bad, vbicq_u32(vb, vceqq_u32(vandq_u32(b0, ff), k)));
-        o.val[0] = vbslq_u32(vandq_u32(va, m0), L2X_CONV(a0), t0);
-        o.val[1] = vbslq_u32(vandq_u32(vb, m0), L2X_CONV(b0), t0);
-        vst2q_u32(d, o);
-        a += 4;
-        b += 4;
-        t += 4;
-        m += 4;
-        d += 8;
-    } while (--n);
-    r = vorr_u32(vget_low_u32(bad), vget_high_u32(bad));
-    return !(vget_lane_u32(r, 0) | vget_lane_u32(r, 1));
-}
+/* the 2 loops: line2x_draw.h, compiled with the drawing (f3d_draw.c) */
+HIDDEN extern int dsfast_l2x_all(u8 *d, const u8 *a);
+HIDDEN extern int dsfast_l2x_mixed(u8 *d, const u8 *a, const u8 *t, const u8 *m);
 #define L2X_ENC ((void (*)(u8 *, u8 *, u8 *))0x080bec3cu)
 #define L2X_SEL ((void (*)(u8 *, u8 *, u8 *, void *, void *, void *, u32))0x080462b0u)
 /* sp: render_scanline_2d's frame; st: its aligned storage; v: the 2D engine. 1 = the line is done */
 int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
 {
-    static const u32 bit4[2][4] __attribute__((aligned(16))) = { { 1, 2, 4, 8 }, { 16, 32, 64, 128 } };
+    static const u8 bit8[16] __attribute__((aligned(16))) = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
     const u32 *p3 = (const u32 *)sp[36 / 4];
     u8 *cap = (u8 *)sp[60 / 4], *vis = st + 3488, *set = st + 4288;
     u32 br = *(unsigned short *)(v + 134), win = *(u32 *)(v + 112), pitch = (*(u32 *)(v + 32) >> 3) * 4;
@@ -94,9 +39,11 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
         l2x_fall++;
         return 0;
     }
-    if (sp[32 / 4] != 1 || sp[68 / 4] || sp[48 / 4] || sp[144 / 4] || sp[148 / 4] || (sp[28 / 4] & 15) ||
-        ((win >> 16) & 3) != 1 || (((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) ||
-        (cap && cap[0x2d] && sp[92 / 4] < cap[0x2c]) || ((int (*)(void))0x080a8a00u)() != 4) {
+    i = sp[32 / 4] != 1 ? 1 : sp[68 / 4] ? 2 : sp[48 / 4] || sp[144 / 4] || sp[148 / 4] ? 3 : (sp[28 / 4] & 15) ? 4 :
+        ((win >> 16) & 3) != 1 || (((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) ? 5 :
+        cap && cap[0x2d] && sp[92 / 4] < cap[0x2c] ? 6 : ((int (*)(void))0x080a8a00u)() != 4 ? 7 : 0;
+    if (i) {
+        l2x_why[i]++;
         l2x_other++;
         return 0;
     }
@@ -110,29 +57,27 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     L2X_ENC(v, vis, set);
     for (i = 0; i < 8; i++)
         full &= ((u32 *)set)[i];
-    if (full == ~0u && l2x_all(d0, p3) && l2x_all(d1, p3 + 512)) {
+    /* (the ends first: often a column at the edge of the screen has no 3D) */
+    if (full == ~0u && (p3[0] & p3[255] & p3[256] & p3[511] & p3[128]) >> 24 == 31 &&
+        dsfast_l2x_all((u8 *)d0, (const u8 *)p3) && dsfast_l2x_all((u8 *)d1, (const u8 *)(p3 + 512))) {
         l2x_full++;
         goto done;
     }
-    for (i = 0; i < 32; i++) {
-        uint32x4_t b = vdupq_n_u32(set[i]);
-        vst1q_u32(l2x_m + i * 8, vtstq_u32(b, vld1q_u32(bit4[0])));
-        vst1q_u32(l2x_m + i * 8 + 4, vtstq_u32(b, vld1q_u32(bit4[1])));
+    for (i = 0; i < 32; i += 2) {
+        uint8x16_t b = vcombine_u8(vdup_n_u8(set[i]), vdup_n_u8(set[i + 1]));
+        vst1q_u8(l2x_m + i * 8, vtstq_u8(b, vld1q_u8(bit8)));
     }
     /* the 2D without the 3D */
     for (i = 0; i < 8; i++)
         w[i] = 0;
     L2X_ENC(v, vis, set);
     L2X_SEL(v, l2x_pl, set, sp + 152 / 4, 0, 0, sp[140 / 4] & ~1u);
-    for (j = 0; j < 256; j += 16) {
-        uint8x16x4_t o;
-        o.val[0] = vshlq_n_u8(vld1q_u8(l2x_pl + 512 + j), 2);
-        o.val[1] = vshlq_n_u8(vld1q_u8(l2x_pl + 256 + j), 2);
-        o.val[2] = vshlq_n_u8(vld1q_u8(l2x_pl + j), 2);
-        o.val[3] = vdupq_n_u8(255);
-        vst4q_u8((u8 *)(l2x_t + j), o);
+    for (j = 0; j < 768; j += 32) {
+        vst1q_u8(l2x_pl + j, vshlq_n_u8(vld1q_u8(l2x_pl + j), 2));
+        vst1q_u8(l2x_pl + j + 16, vshlq_n_u8(vld1q_u8(l2x_pl + j + 16), 2));
     }
-    if (!l2x_mixed(d0, p3) || !l2x_mixed(d1, p3 + 512)) {
+    if (!dsfast_l2x_mixed((u8 *)d0, (const u8 *)p3, l2x_pl, l2x_m) ||
+        !dsfast_l2x_mixed((u8 *)d1, (const u8 *)(p3 + 512), l2x_pl, l2x_m)) {
         l2x_fall++;
         l2x_skip = 3;
         return 0;

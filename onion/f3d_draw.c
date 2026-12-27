@@ -28,3 +28,4 @@ HIDDEN f3d_fn f3d_pick(int v)
     f3d_v8_init();
     return v == 5 ? f3d_draw_v5 : v == 8 ? f3d_draw_v8 : v == 10 ? f3d_draw_v10 : f3d_draw_v9;
 }
+#include "line2x_draw.h"
