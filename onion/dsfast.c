@@ -881,6 +881,9 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
+/* 20. (line2x.h) */
+static int l2x_mode = 1;
+static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad;
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -917,6 +920,9 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
+    if (l2x_full | l2x_mix | l2x_fall | l2x_other)
+        log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u\n",
+                   l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad);
     if (split_n)
         log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",
@@ -1272,6 +1278,7 @@ static int hidden_screen(void)
         return 0;
     return -1;
 }
+#include "line2x.h"
 static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 {
     int hidden;
@@ -1281,6 +1288,10 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
     if (!v2d[0x97]) {
         hide_a = v2d;
         hide_a_cap = cap;
+        l2x_dst = dst;                 /* 20. */
+        l2x_done0 = l2x_done1 = 0;
+        if (line == 0)
+            l2x_skip = 0;
     }
     /* v2d +0x1c: this engine's output; cap: capture settings (engine A only), +0x2d capture on */
     if (hidden >= 0 && *(void **)(v2d + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d]))
@@ -1293,6 +1304,8 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
         return;
     }
     ((void (*)(u8 *, u8 *, u32, u8 *))(void *)hide_tramp)(v2d, dst, line, cap);
+    if (l2x_ref_on && !v2d[0x97])
+        l2x_check(v2d, dst);
 }
 /* The 3D of a frame is not started (video_3d_start_rendering, threaded 3D) while engine A has been on the
    hidden screen, without display capture, for 8 frames in a row: games with 3D on both screens move it
@@ -1410,6 +1423,7 @@ static void hide_setup(void)
     mprotect((void *)((u32)hide_tramp & ~4095u), 8192, 7);
     flush_icache(hide_tramp, hide_tramp + 4);
     patch(FN_RENDER_SCANLINE, (void *)hide_render_scanline);
+    l2x_init();
     hide3d_tramp[0] = *(u32 *)FN_VIDEO_3D_START_RENDERING;        /* strd r4, r5, [sp, #-32]! */
     hide3d_tramp[1] = *(u32 *)(FN_VIDEO_3D_START_RENDERING + 4);  /* mov r4, r0 */
     hide3d_tramp[2] = 0xe51ff004;
@@ -1649,7 +1663,6 @@ static void copy3d_setup(void)
 }
 
 /* ------------------------------------------------------------------ 19. bit-exact NEON + PLD 3D 4x & 2D kernels */
-#define HIDDEN __attribute__((visibility("hidden")))
 HIDDEN extern void dsfast_resolve_bin_4x(void);
 HIDDEN extern void dsfast_writeback_4x(void);
 HIDDEN extern void dsfast_load_depth_4x(void);
