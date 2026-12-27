@@ -881,6 +881,8 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
+static int vrv_mode;                  /* 21. (vramviews.h) TEST: off unless asked */
+static u32 vrv_n, vrv_same, vrv_bad, vrv_us, vrv_out, vrv_view[32], vrv_vsame[32];
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_why[8];
@@ -920,6 +922,14 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
+    if (vrv_mode) {
+        int q;
+        log_printf(f, "video memory views: mode %d, pages %u, already so %u (wrong %u), others %u, %u us in all\n",
+                   vrv_mode, vrv_n, vrv_same, vrv_bad, vrv_out, vrv_us);
+        for (q = 0; q < 32; q++)
+            if (vrv_view[q])
+                log_printf(f, "  view %d: %u pages, already so %u\n", q, vrv_view[q], vrv_vsame[q]);
+    }
     if (l2x_full | l2x_mix | l2x_fall | l2x_other) {
         log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u\n",
                    l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad);
@@ -1282,6 +1292,7 @@ static int hidden_screen(void)
     return -1;
 }
 #include "line2x.h"
+#include "vramviews.h"
 static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 {
     int hidden;
@@ -2949,6 +2960,7 @@ __attribute__((constructor)) static void dsfast_init(void)
         start_sec = ts.tv_sec;
     }
     hide_setup();
+    vrv_init();
     steal3d_setup();
     split_setup();
     copy3d_setup();
