@@ -2453,6 +2453,9 @@ __asm__(
 #define FN_GAMECARD_LOAD_SAVESTATE 0x080914d0u
 #define FN_RESET_GAMECARD 0x080914a8u
 #define FN_GAMECARD_CLOSE 0x0809127cu
+#ifndef AR_TEST_HOLD
+#define AR_TEST_HOLD 0   /* TEST builds: 1 holds every card DMA for 250 ms */
+#endif
 static u32 ar_t_cmd[4], ar_t_dma[4], ar_t_line[4], ar_t_store[4], ar_t_load[4], ar_t_reset[4], ar_t_close[4]
     __attribute__((aligned(16)));
 static int ar_on;
@@ -2520,7 +2523,7 @@ static u32 dsfast_dma_transfer_gamecard(void *dma, void *chan, u8 *card)
     u32 addr = *(u32 *)(card + 2220), len = *(u32 *)(card + 2224) * 4;
     if (ar_pending)                          /* (not expected: the card is busy) */
         ar_finish();
-    if (!data || addr >= size || len == 0 || len > size - addr || ar_resident(data + addr, data + addr + len)) {
+    if (!data || addr >= size || len == 0 || len > size - addr || (!AR_TEST_HOLD && ar_resident(data + addr, data + addr + len))) {
         ar_n_direct++;
         return ((u32 (*)(void *, void *, void *))(void *)ar_t_dma)(dma, chan, card);
     }
@@ -2582,7 +2585,7 @@ static void dsfast_gamecard_command(void *card, u32 value)
 }
 static void dsfast_event_scanline_start(void *sys, void *arg)
 {
-    if (ar_pending && (ar_done == ar_job || mono_us() - ar_t0 > 250000)) {
+    if (ar_pending && ((!AR_TEST_HOLD && ar_done == ar_job) || mono_us() - ar_t0 > 250000)) {
         if (ar_done != ar_job)
             ar_n_forced++;
         ar_finish();
@@ -2672,7 +2675,9 @@ static void asyncrom_setup(void)
     ar_hook(FN_GAMECARD_STORE_SAVESTATE, ar_t_store, (void *)dsfast_gamecard_store_savestate);
     ar_hook(FN_GAMECARD_LOAD_SAVESTATE, ar_t_load, (void *)dsfast_gamecard_load_savestate);
     ar_hook(FN_RESET_GAMECARD, ar_t_reset, (void *)dsfast_reset_gamecard);
+#ifndef AR_TEST_NOFIX
     ar_hook(FN_GAMECARD_CLOSE, ar_t_close, (void *)dsfast_gamecard_close);
+#endif
     pthread_create(&th, 0, ar_thread, 0);    /* placed on core 1 by pthread_create */
     ar_on = 1;
 }
