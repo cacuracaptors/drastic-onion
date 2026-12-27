@@ -2430,14 +2430,17 @@ __asm__(
    game card DMA wants is not in memory (mincore), the DMA is held (the card stays busy, as the game expects
    while it waits) and a thread on core 1 reads it from the SD card; the emulation goes on, and at the start of
    each scanline the DMA is done once the data is in memory. The thread also reads DSFAST_ROMAHEAD KB (64) past
-   it, the next blocks of the same file. Held at most 250 ms; done at once before a savestate or a new command. */
+   it, the next blocks of the same file. Held at most 250 ms; done at once before a savestate, a new command or the
+   game file being closed (at exit DraStic closes the file first and the SDL layer saves the state after that: a DMA
+   still held then used the closed file, crashed, and the state was lost). */
 #define FN_GAMECARD_COMMAND 0x08090a3cu
 #define FN_DMA_TRANSFER_GAMECARD 0x080193e8u
 #define FN_EVENT_SCANLINE_START 0x08017dacu
 #define FN_GAMECARD_STORE_SAVESTATE 0x080916b0u
 #define FN_GAMECARD_LOAD_SAVESTATE 0x080914d0u
 #define FN_RESET_GAMECARD 0x080914a8u
-static u32 ar_t_cmd[4], ar_t_dma[4], ar_t_line[4], ar_t_store[4], ar_t_load[4], ar_t_reset[4]
+#define FN_GAMECARD_CLOSE 0x0809127cu
+static u32 ar_t_cmd[4], ar_t_dma[4], ar_t_line[4], ar_t_store[4], ar_t_load[4], ar_t_reset[4], ar_t_close[4]
     __attribute__((aligned(16)));
 static int ar_on;
 static u32 ar_ahead = 64 * 1024;
@@ -2598,6 +2601,24 @@ static void dsfast_reset_gamecard(void *card)
     ar_cpu = 0;
     ((void (*)(void *))(void *)ar_t_reset)(card);
 }
+static void dsfast_gamecard_close(void *card)
+{
+    int i;
+    if (ar_pending)
+        ar_finish();
+    if (ar_cpu)
+        ar_cpu_release(1);
+    /* the file is about to be unmapped: give the thread an empty job and wait until it has let go of the last one */
+    ar_job_lo = ar_job_hi = ar_job_end = 0;
+    __sync_synchronize();
+    ar_job++;
+    futex(&ar_job, 1, 1, 0);                 /* FUTEX_WAKE */
+    for (i = 0; i < 500 && ar_done != ar_job; i++) {
+        long ts[2] = { 0, 1000000 };
+        sys3(162, (long)ts, 0, 0);           /* nanosleep, 1 ms (one 10 ms tick) */
+    }
+    ((void (*)(void *))(void *)ar_t_close)(card);
+}
 static void ar_hook(u32 fn, u32 *t, void *to)
 {
     t[0] = *(u32 *)fn;
@@ -2623,7 +2644,8 @@ static void asyncrom_setup(void)
         *(u32 *)FN_EVENT_SCANLINE_START != 0xe16d42f0u || *(u32 *)(FN_EVENT_SCANLINE_START + 4) != 0xe1d051b4u ||
         *(u32 *)FN_GAMECARD_STORE_SAVESTATE != 0xe52d4008u || *(u32 *)(FN_GAMECARD_STORE_SAVESTATE + 4) != 0xe591c010u ||
         *(u32 *)FN_GAMECARD_LOAD_SAVESTATE != 0xe16d41f0u || *(u32 *)(FN_GAMECARD_LOAD_SAVESTATE + 4) != 0xe1a04000u ||
-        *(u32 *)FN_RESET_GAMECARD != 0xf2c00010u || *(u32 *)(FN_RESET_GAMECARD + 4) != 0xe3a03000u)
+        *(u32 *)FN_RESET_GAMECARD != 0xf2c00010u || *(u32 *)(FN_RESET_GAMECARD + 4) != 0xe3a03000u ||
+        *(u32 *)FN_GAMECARD_CLOSE != 0xe16d41f8u || *(u32 *)(FN_GAMECARD_CLOSE + 4) != 0xe2805a02u)
         return;
     if (k && *k >= '0' && *k <= '9') {
         u32 kb = 0;
@@ -2637,6 +2659,7 @@ static void asyncrom_setup(void)
     ar_hook(FN_GAMECARD_STORE_SAVESTATE, ar_t_store, (void *)dsfast_gamecard_store_savestate);
     ar_hook(FN_GAMECARD_LOAD_SAVESTATE, ar_t_load, (void *)dsfast_gamecard_load_savestate);
     ar_hook(FN_RESET_GAMECARD, ar_t_reset, (void *)dsfast_reset_gamecard);
+    ar_hook(FN_GAMECARD_CLOSE, ar_t_close, (void *)dsfast_gamecard_close);
     pthread_create(&th, 0, ar_thread, 0);    /* placed on core 1 by pthread_create */
     ar_on = 1;
 }
