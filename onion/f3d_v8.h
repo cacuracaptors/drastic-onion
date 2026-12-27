@@ -96,6 +96,17 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         u32 *cp = color + x0, *dp = depth + x0, k;
         if (!n)
             continue;
+#if defined(F3D_PLD) && (F3D_PLD & 1)   /* the next row's depth (and colour) */
+        {
+            const u8 *q = (const u8 *)(dp + 512), *e = q + n * 4;
+            for (; q < e; q += 64) {
+                __builtin_prefetch(q);
+#if F3D_PLD & 8
+                __builtin_prefetch(q + ((u8 *)color - (u8 *)depth));
+#endif
+            }
+        }
+#endif
 #ifdef F3D_PERSP
         {
         u32 wl = (u32)(dw < 0 ? w0 + dw : w0), ad = (u32)(dw < 0 ? -dw : dw);
@@ -236,6 +247,13 @@ done_1a:
             vst1q_u32(adr + k + 4, vandq_u32(m1, vmlal_u16(vmovl_u16(vreinterpret_u16_s16(vget_high_s16(s))),
                                                             vreinterpret_u16_s16(vget_high_s16(tt)), vtw)));
         }
+#if defined(F3D_PLD) && (F3D_PLD & 6)   /* the texels, a little before pass 2 reads them */
+        {
+            u32 sh = paletted ? 0 : 2;
+            for (k = 0; k < n; k += (F3D_PLD & 2) ? 4 : 8)
+                __builtin_prefetch(data + (adr[k] << sh));
+        }
+#endif
         /* pass 2 */
         if (f3d_skip & 2) ;
         else if (paletted) {
