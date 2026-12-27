@@ -1268,11 +1268,14 @@ static int *sdl_dis_mode;        /* direct &nds.dis_mode when mmiyoo_get_dis_mod
 static int no_skipeb;
 static u32 hide_tramp[4] __attribute__((aligned(16)));   /* render_scanline's first 2 instructions + jump back */
 static u8 *volatile hide_a, *volatile hide_a_cap;   /* engine A (the one with 3D) and its capture settings */
+static int vrv_test;                  /* 21. DSFAST_VRV=2: nothing hidden for 64 frames out of 128 */
 static int hidden_screen(void)
 {
     u8 h0 = *(u8 *)(DS_SCREENS + 0x19);
     u8 h1 = *(u8 *)(DS_SCREENS + 28 + 0x19);
     int dm;
+    if (vrv_test)
+        return -1;
     if (!no_skipeb) {
         if (h0 && !h1)
             return 1;

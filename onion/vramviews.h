@@ -11,7 +11,7 @@
 #define FN_REORDER_OBJ  0x0804abd8u
 static u32 vrv_tramp[4] __attribute__((aligned(16))), vrv_rst_tramp[4] __attribute__((aligned(16))),
            vrv_obj_tramp[4] __attribute__((aligned(16)));
-static u32 vrv_off[256], vrv_last[256], vrv_todo[8], vrv_any;   /* 8 views of 32 pages */
+static u32 vrv_off[256], vrv_last[256], vrv_todo[8], vrv_any, vrv_frames;   /* 8 views of 32 pages */
 static u8 *vrv_mem;
 #define VRV_ORIG ((int (*)(u8 *, u32, u32, u32))(void *)vrv_tramp)
 #define VRV_B(v) (((v) & 4) && (v) < 16)   /* views 4-7 (BG) and 12-15 (sprites): engine B; 0-3 and 8-11: engine A */
@@ -62,7 +62,7 @@ static void vrv_before_draw(u32 line)
         u32 k, j, d, base = *(u32 *)(vrv_mem + 0xfc814), lin = *(u32 *)(vrv_mem + 0xfc810);
         for (k = 0; k < 256; k++)
             if (vrv_last[k]) {
-                const u32 *a = (const u32 *)(base + (((k >> 5 & 4) * 2 + 4 + (k >> 5 & 3)) * 32 + (k & 31) << 14));
+                const u32 *a = (const u32 *)(base + ((((k >> 5 & 4) * 2 + 4 + (k >> 5 & 3)) * 32 + (k & 31)) << 14));
                 const u32 *b = (const u32 *)(lin + vrv_last[k] - 1);
                 for (j = d = 0; j < 4096; j++)
                     d |= a[j] ^ b[j];
@@ -83,6 +83,8 @@ static void vrv_reorder(u8 *v2d)
 {
     if (v2d[0x97]) {
         vrv_eb = v2d;
+        if (vrv_mode == 2 && (u32)__builtin_return_address(0) == 0x08035d8cu)
+            vrv_test = vrv_frames++ >> 6 & 1;
         if ((u32)__builtin_return_address(0) == 0x08035d8cu && vrv_hidden(v2d)) {
             v2d[0x96] = 1;
             vrv_obj++;
