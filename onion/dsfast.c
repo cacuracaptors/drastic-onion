@@ -881,6 +881,7 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
+static void hid_write(void *f);
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -917,6 +918,7 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
+    hid_write(f);
     if (split_n)
         log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",
@@ -1502,6 +1504,8 @@ static void bins_sort(void)                      /* emulation thread, before a n
 }
 static u32 thread_us(void) { struct timespec ts; clock_gettime(3, &ts); return (u32)ts.tv_sec * 1000000u + (u32)ts.tv_nsec / 1000; }
 
+extern void *memcpy(void *d, const void *s, unsigned int n);
+#include "hidden.h"
 static void dsfast_render_bins_4x(u8 *rt)
 {
     void (*orig)(u8 *) = (void (*)(u8 *))(void *)steal_tramp;
@@ -1542,7 +1546,13 @@ static void dsfast_render_bins_4x(u8 *rt)
 #ifdef DSFAST_WAITS
         { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
 #endif
-        orig(rt);
+        if (hid_on == 2)
+            hid_check(rt, bin, orig);
+        else {
+            if (hid_on)
+                hid_begin(rt, bin);
+            orig(rt);
+        }
 #ifdef DSFAST_WAITS
         wt_bin(orig_base != 0, w0, c0, 1); }
         wt_covered(rt);
@@ -2934,6 +2944,8 @@ __attribute__((constructor)) static void dsfast_init(void)
     }
     hide_setup();
     steal3d_setup();
+    if (steal3d_on)
+        hid_setup();
     split_setup();
     copy3d_setup();
     neon3d_setup();
