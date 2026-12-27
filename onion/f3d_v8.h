@@ -269,6 +269,8 @@ done_1a:
             ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
             am = vand_u8(vcgt_u8(ao, varef), vld1_u8(msk + k));
             if (alpha) {
+                if (!vget_lane_u64(vreinterpret_u64_u8(am), 0))   /* none of the 8 drawn */
+                    continue;
                 if (pa == 31) {   /* (only then can a pixel be opaque) */
                     u64 all = vget_lane_u64(vreinterpret_u64_u8(vand_u8(am, vceq_u8(ao, v1f))), 0);
                     if (all == ~0ull) {
@@ -283,7 +285,7 @@ done_1a:
                 uint8x8x4_t C = vld4_u8((u8 *)(cp + k));
                 uint8x8_t da = vand_u8(C.val[3], v1f), oa = vmax_u8(ao, da), I = vld1_u8(ids + x0 + k), opq = vceq_u8(ao, v1f), m2, w8;
                 int16x8_t m16a, o16a, w16a;
-                uint32x4_t D0 = vld1q_u32(dp + k), D1 = vld1q_u32(dp + k + 4), N0 = vld1q_u32(dv + k), N1 = vld1q_u32(dv + k + 4), o0, o1, w0, w1;
+                uint32x4_t D0, D1, N0, N1, o0, o1, w0, w1;
                 any8 = vorr_u8(any8, am);
                 if (blend) {
                     uint8x8_t dz = vceq_u8(da, vz8), a1 = vbsl_u8(dz, v1f, ao), a2 = vbic_u8(vsub_u8(v1f, ao), dz);
@@ -300,6 +302,12 @@ done_1a:
                 C.val[3] = vbsl_u8(m2, oa, C.val[3]);
                 vst4_u8((u8 *)(cp + k), C);
                 vst1_u8(ids + x0 + k, vbsl_u8(vbic_u8(m2, opq), vpid8, I));
+                if (pa != 31 && !dbit)   /* no pixel can be opaque: the depth does not change */
+                    continue;
+                D0 = vld1q_u32(dp + k);
+                D1 = vld1q_u32(dp + k + 4);
+                N0 = vld1q_u32(dv + k);
+                N1 = vld1q_u32(dv + k + 4);
                 o16a = vmovl_s8(vreinterpret_s8_u8(opq));
                 o0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(o16a)));
                 o1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(o16a)));
