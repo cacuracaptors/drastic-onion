@@ -125,6 +125,9 @@ static s64 mono_us(void) { struct timespec ts; clock_gettime(1, &ts); return (s6
 
 /* ------------------------------------------------------------------ 3. video thread wake-up */
 
+#ifdef DSFAST_WAITS
+#include "waits.h"
+#endif
 static volatile int frame_seq;
 static long futex(volatile int *addr, int op, int val, struct timespec *ts)
 {
@@ -645,6 +648,9 @@ void dsfast_system_frame_sync(void *sys)
     prev_t = t;
     if (counted)
         count_work((u32)work_us);
+#ifdef DSFAST_WAITS
+    wt_frame_end(t);
+#endif
     frame_ready();
     sync_count++;
     frame_sync(sys, work_us);
@@ -653,6 +659,9 @@ void dsfast_system_frame_sync(void *sys)
     if (prof_on)
         prof_frame((u32)(t - sync_end_us), counted, !F(sys, SKIP_NEXT));
     sync_end_us = mono_us();
+#ifdef DSFAST_WAITS
+    wt_frame_begin(sync_end_us);
+#endif
 }
 
 /* ------------------------------------------------------------------ 2. page flip */
@@ -983,6 +992,9 @@ __attribute__((destructor)) static void dsfast_end(void)
     write_log();
     polyprof_write();
     f3d_write();
+#ifdef DSFAST_WAITS
+    wt_write();
+#endif
     samp_write();
     if (flip_state != 1)
         return;
@@ -1297,6 +1309,9 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
             return;
     } else
         hide3d_streak = 0;
+#ifdef DSFAST_WAITS
+    wt_3d_start();
+#endif
     ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, arg);
 }
 /* ------------------------------------------------------------------ 11. 3D split over both cores when needed
@@ -1313,7 +1328,13 @@ static void split_finish_rendering(void *v3d)
 {
     s64 t0 = mono_us();
     u32 h, c, x;
+#ifdef DSFAST_WAITS
+    wt_fin_begin(t0);
+#endif
     ((void (*)(void *))(void *)split_tramp)(v3d);
+#ifdef DSFAST_WAITS
+    wt_fin_end();
+#endif
     if (prof_on)
         pf_wait3d += (u32)(mono_us() - t0);
     h = (split_hist << 1) | (mono_us() - t0 > 1000);
@@ -1452,7 +1473,13 @@ static void dsfast_render_bins_4x(u8 *rt)
     u8 orig_inter = rt[0x240ab];
     s64 t = prof_on ? mono_us() : 0;
     if (orig_inter <= 1) {
+#ifdef DSFAST_WAITS
+        s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
+#endif
         orig(rt);
+#ifdef DSFAST_WAITS
+        wt_bin(0, w0, c0, 12);
+#endif
         if (prof_on)
             __sync_fetch_and_add(&pf_3d, (u32)(mono_us() - t));
         return;
@@ -1463,7 +1490,13 @@ static void dsfast_render_bins_4x(u8 *rt)
         if (bin >= 12)
             break;
         rt[0x240aa] = (u8)bin;
+#ifdef DSFAST_WAITS
+        { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
+#endif
         orig(rt);
+#ifdef DSFAST_WAITS
+        wt_bin(orig_base != 0, w0, c0, 1); }
+#endif
     }
     rt[0x240aa] = orig_base;
     rt[0x240ab] = orig_inter;
