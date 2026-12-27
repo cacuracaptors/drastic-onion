@@ -574,10 +574,48 @@ static void count_work(u32 w)
 static void nice_follow(void);
 static u32 cpu_mhz(void);
 static u32 mhz_menu;    /* section 15: the clock seen after the last menu (or load); 0 until one */
+
+/* Asked to close from outside (SIGTERM: the system, a script). The SDL layer closed DraStic right inside the signal
+   handler, on the emulation thread and wherever it was: DraStic's recompiled code keeps a register of the game in sp,
+   so the kernel sometimes had no valid stack for the handler (crash, automatic state lost), or wrote on the memory of
+   the game; and the state was saved in the middle of a block of code. Now the handler has a stack of its own and only
+   leaves a note; DraStic closes at the end of the frame. In a menu (no frames) it closes at once, as before. */
+extern int sigaction(int sig, const void *act, void *old);
+extern int sigaltstack(const void *ss, void *old);
+struct sigact { void *h; u32 mask[32]; int flags; void *restorer; };
+static void (*term_real)(int);
+static volatile int term_want;
+static void term_handler(int sig)
+{
+    if (!term_want && sync_end_us && mono_us() - sync_end_us < 300000)
+        term_want = 1;
+    else
+        term_real(sig);              /* (the SDL layer's handler runs only once) */
+}
+static void term_setup(void)
+{
+    static int done;
+    static u8 stk[256 * 1024] __attribute__((aligned(16)));
+    struct { void *sp; int flags; unsigned long size; } ss = { stk, 0, sizeof stk };
+    struct sigact sa;
+    if (done)
+        return;
+    done = 1;
+    if (sigaction(15, 0, &sa) != 0 || (u32)sa.h < 2 || sigaltstack(&ss, 0) != 0)
+        return;                      /* no handler: leave it as it is */
+    term_real = (void (*)(int))sa.h;
+    sa.h = (void *)term_handler;
+    sa.flags = 0x10000000 | 0x08000000;   /* SA_RESTART | SA_ONSTACK */
+    sigaction(15, &sa, 0);
+}
+
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
     g_sys = sys;
+    term_setup();
+    if (term_want)
+        term_real(15);
     vs_setup();
     nice_follow();
     s64 work_us = sync_end_us ? t - sync_end_us : 0;
@@ -2199,9 +2237,7 @@ static void gl_setup(void)
 
 /* ------------------------------------------------------------------ sampling profiler (DSFAST_SAMPLE=1) */
 /* SIGPROF (process CPU time): each tick records pc, lr and thread id of the running thread; written at exit */
-extern int sigaction(int sig, const void *act, void *old);
 extern int setitimer(int which, const void *nv, void *ov);
-extern int sigaltstack(const void *ss, void *old);
 extern long read(int fd, void *buf, unsigned long n);
 extern long write(int fd, const void *buf, unsigned long n);
 #define SAMPMAX 200000
