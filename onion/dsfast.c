@@ -1055,7 +1055,7 @@ static int use_nice = 1;
    0.3 ms per frame (MKDS). So each thread's tid is kept and nice_follow() switches between them and 0 (Beta 4)
    whenever high-resolution 3D is turned on or off. */
 static int nice_tid[4];                 /* 0 Main, 1 Engine B, 2 flip, 3 first 3D helper */
-static const signed char nice_hi[4] = { -5, -5, -8, 5 };
+static signed char nice_hi[4] = { -5, -5, -8, 5 };   /* the helper: -6 with section 18 on */
 static int nice_state = -1;
 static void nice_apply(int hi)
 {
@@ -1087,7 +1087,7 @@ static void *tramp_run(void *p)
     if (t.role >= 0) {
         nice_tid[t.role] = (int)sys3(224, 0, 0, 0);   /* gettid */
         if (use_nice)
-            sys3(97, 0, 0, nice_state > 0 ? t.nice : 0);
+            sys3(97, 0, 0, nice_state > 0 ? nice_hi[t.role] : 0);
     } else if (use_nice)
         sys3(97, 0, 0, 0);   /* clone() inherits Main's nice (-5 in high resolution): others stay at 0 */
     return t.fn(t.arg);
@@ -1582,6 +1582,10 @@ static void steal3d_setup(void)
     patch(FN_UPDATE_FRAME_3D_4X_PREP, (void *)dsfast_prep_bins_4x);
     patch(FN_VIDEO_3D_RENDER_BINS_4X, (void *)dsfast_render_bins_4x);
     steal3d_on = 1;
+    /* It only runs while the emulation waits, so it no longer has to be polite: at +5 the other 2D engine (or anything
+       else on core 0) kept it from drawing, or just from saying that it was done, for 3 to 6 ms with both cores waiting. */
+    if (!no_gate)
+        nice_hi[3] = -6;
 }
 
 static void prof_setup(void)
