@@ -592,6 +592,19 @@ static void term_handler(int sig)
     else
         term_real(sig);              /* (the SDL layer's handler runs only once) */
 }
+#ifdef TEST_SIG   /* TEST builds: SIGUSR2 = a harmless probe; counts how often a signal finds the game's value in sp */
+static u32 sig_n, sig_bad, sig_last;
+static void sig_probe(int sig, void *si, void *uc)
+{
+    u32 sp = ((u32 *)uc)[21];
+    (void)sig; (void)si;
+    sig_n++;
+    if (sp < 0xb0000000u || sp >= 0xc0000000u) {
+        sig_bad++;
+        sig_last = sp;
+    }
+}
+#endif
 static void term_setup(void)
 {
     static int done;
@@ -607,6 +620,11 @@ static void term_setup(void)
     sa.h = (void *)term_handler;
     sa.flags = 0x10000000 | 0x08000000;   /* SA_RESTART | SA_ONSTACK */
     sigaction(15, &sa, 0);
+#ifdef TEST_SIG
+    sa.h = (void *)sig_probe;
+    sa.flags |= 4;                        /* SA_SIGINFO */
+    sigaction(12, &sa, 0);
+#endif
 }
 
 void dsfast_system_frame_sync(void *sys)
@@ -2731,6 +2749,9 @@ static void asyncrom_setup(void)
 
 static void ar_write(void *f)
 {
+#ifdef TEST_SIG
+    log_printf(f, "signal probes: %u, with the game's value in sp %u (last %x); closed at the end of the frame %u\n", sig_n, sig_bad, sig_last, (u32)term_want);
+#endif
     if (!ar_on)
         return;
     log_printf(f, "ROM reads without stopping the emulation (%u KB ahead): card DMAs in memory %u, held %u (forced after 250 ms %u, "
