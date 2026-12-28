@@ -95,12 +95,12 @@ static void gt_sync(void)
         gt_until(0);
 }
 /* the complete commands of our queue are handed over; what is left goes to its beginning (process_geometry) */
-static void gt_push(void)
+static void gt_push(int here)           /* here: done now, by the emulation (waking the other core for a few costs more) */
 {
     u8 *cb = gt_s + GT_CMDS, *pb = gt_s + GT_PARS;
     u32 *q = (u32 *)(gt_s + GT_PTRS), n = q[0] - (u32)cb, np = q[1] - (u32)pb, rn = q[2] - q[0], rp = q[3] - q[1];
     if (n) {
-        if (n > sizeof gt_slots->cmd || np > sizeof gt_slots->par) {
+        if (here || n > sizeof gt_slots->cmd || np > sizeof gt_slots->par) {
             gt_until(0);
             gt_do(cb, n, (u32 *)pb, np);
         } else {
@@ -177,7 +177,7 @@ static u32 gt_q4(u8 *g, u32 a, u32 b, u32 c) { return ((gt_fn *)(void *)gt_t[4])
 static void gt_process(u8 *g)
 {
     if (gt_p && g == gt_p)
-        gt_push();
+        gt_push(0);
     else
         gt_orig(g);
 }
@@ -186,8 +186,8 @@ static u32 gt_gxstat(u8 *g, u32 a, u32 b, u32 c)
 {
     gt_reads++;
     if (gt_p) {
-        gt_push();
         gt_until(0);
+        gt_push(1);
     }
     return ((gt_fn *)(void *)gt_t[5])(g, a, b, c);
 }
@@ -199,8 +199,8 @@ static u32 gt_verts(u8 *g, u32 a, u32 b, u32 c) { gt_sync(); return ((gt_fn *)(v
 static void gt_frame(u8 *g)
 {
     if (gt_p) {
-        gt_push();
         gt_until(0);
+        gt_push(1);
         g[GT_HELD] = gt_s[GT_HELD];                 /* a command held back is put in the queue there: in ours */
         *(u32 *)(g + 0xe9ab4) = *(u32 *)(gt_s + 0xe9ab4);
         *(u32 *)(g + 0xe9ab8) = *(u32 *)(gt_s + 0xe9ab8);
