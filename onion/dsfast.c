@@ -1448,10 +1448,11 @@ static void alt_follow(void *sys)
     }
 }
 static u32 split_tramp[4] __attribute__((aligned(16)));
+static void wait3d(void *v3d);
 static void early3d(void)                /* before the lines of a frame */
 {
     if (alt_cur == 3 && CFG(g_sys, CFG_THREADED_3D))
-        ((void (*)(void *))(void *)split_tramp)((u8 *)g_sys + 0x26aff80 + 0x103cc0);
+        wait3d((u8 *)g_sys + 0x26aff80 + 0x103cc0);
 }
 #include "line2x.h"
 #include "keep2d.h"
@@ -1528,7 +1529,7 @@ static void bins_sort(void);
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     if (alt_pend && alt_cur != 2) {        /* the frames stopped taking turns */
-        ((void (*)(void *))(void *)split_tramp)(v3d);
+        wait3d((u8 *)v3d + 0x103cc0);
         alt_pend = 0;
     }
     if (alt_cur == 2)
@@ -1560,6 +1561,14 @@ static u32 split_hist;
 static u32 batch3d_max = 3;
 static volatile int main_waits;                 /* section 18: the emulation is waiting for the 3D */
 static void helper_wake(void);
+/* DraStic's wait for its 3D thread. main_waits: core 0's half of the picture is only drawn while the emulation waits */
+static void wait3d(void *v3d)
+{
+    main_waits = 1;
+    helper_wake();
+    ((void (*)(void *))(void *)split_tramp)(v3d);
+    main_waits = 0;
+}
 static void split_finish_rendering(void *v3d)
 {
     s64 t0 = mono_us();
@@ -1570,13 +1579,10 @@ static void split_finish_rendering(void *v3d)
         return;
     }
     alt_pend = 0;
-    main_waits = 1;
-    helper_wake();
 #ifdef DSFAST_WAITS
     wt_fin_begin(t0);
 #endif
-    ((void (*)(void *))(void *)split_tramp)(v3d);
-    main_waits = 0;
+    wait3d(v3d);
 #ifdef DSFAST_WAITS
     wt_fin_end();
 #endif
