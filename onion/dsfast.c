@@ -2774,8 +2774,8 @@ extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
 static f3d_fn f3d_draw1;         /* low resolution: rows of 256 */
 static f3d_xfn f3d_xdraw1;
-extern f3d_fn f3d_pick_lo(void) __attribute__((visibility("hidden")));
-extern f3d_xfn f3d_xpick_lo(void) __attribute__((visibility("hidden")));
+extern f3d_fn f3d_pick_lo(int v) __attribute__((visibility("hidden")));
+extern f3d_xfn f3d_xpick_lo(int v) __attribute__((visibility("hidden")));
 static u32 fl1_tramp[4] __attribute__((aligned(16))), su1_tramp[4] __attribute__((aligned(16)));
 static int f3d_xoff;             /* TEST: DSFAST_F3DX=0 leaves them to DraStic */
 
@@ -3271,11 +3271,11 @@ static void f3d_setup(void)
     flush_icache(fl4_tramp, fl4_tramp + 4);
     patch(FN_FLUSH_4X, (void *)f3d_flush);
     /* low resolution, with the current version of the drawing only (modes 3 and 4) */
-    if ((f3d_mode == 3 || f3d_mode == 4) && f3d_ver == 9 && !getenv("DSFAST_F3DLO") &&
+    if ((f3d_mode == 3 || f3d_mode == 4) && (f3d_ver == 9 || f3d_ver == 8) && !getenv("DSFAST_F3DLO") &&
         *(u32 *)FN_FLUSH_1X == 0xe16d42f4u && *(u32 *)(FN_FLUSH_1X + 4) == 0xe1cd60f8u &&
         *(u32 *)FN_SETUP_1X == 0xe16d42f4u && *(u32 *)(FN_SETUP_1X + 4) == 0xe1cd60f8u) {
-        f3d_draw1 = f3d_pick_lo();
-        f3d_xdraw1 = f3d_xpick_lo();
+        f3d_draw1 = f3d_pick_lo(f3d_ver);
+        f3d_xdraw1 = f3d_xpick_lo(f3d_ver);
         ov_hook(fl1_tramp, FN_FLUSH_1X, (void *)f3d_flush1);
         if (f3d_mode == 3)
             ov_hook(su1_tramp, FN_SETUP_1X, (void *)f3d_rows1);

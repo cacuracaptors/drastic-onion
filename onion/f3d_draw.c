@@ -40,14 +40,24 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #undef F3D_NAME
 #define F3D_NAME f3d_draw_lo
 #include "f3d_v8.h"
+/* TEST: the exact ones (no F3D_PERSP), only to check the low-resolution drawing bit by bit */
+#undef F3D_PERSP
+#undef F3D_NAME
+#define F3D_NAME f3d_draw_lo8
+#include "f3d_v8.h"
+#define F3D_EXT
+#undef F3D_NAME
+#define F3D_NAME f3d_ext_lo8
+#include "f3d_v8.h"
+#undef F3D_EXT
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
-HIDDEN f3d_xfn f3d_xpick_lo(void) { return f3d_ext_lo; }
+HIDDEN f3d_xfn f3d_xpick_lo(int v) { return v == 8 ? f3d_ext_lo8 : f3d_ext_lo; }
 HIDDEN f3d_xfn f3d_xpick(int v)
 {
     return v == 5 ? 0 : v == 8 ? f3d_ext_v8 : f3d_ext_v9;
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
-HIDDEN f3d_fn f3d_pick_lo(void) { return f3d_draw_lo; }
+HIDDEN f3d_fn f3d_pick_lo(int v) { return v == 8 ? f3d_draw_lo8 : f3d_draw_lo; }
 HIDDEN f3d_fn f3d_pick(int v)
 {
     f3d_v8_init();
