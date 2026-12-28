@@ -29,33 +29,53 @@ static u32 f3d_crop(const f3d_span *s, const u8 *e, u32 n, s32 w0, s32 dw, u32 t
     s32 u0 = *(const short *)(e + 704), v0 = *(const short *)(e + 706), du = *(const short *)(e + 880), dv = *(const short *)(e + 882);
     s32 ua = u0 >> 4, ub = (u0 + du) >> 4, va = v0 >> 4, vb = (v0 + dv) >> 4, i, fs = 256, ls = -1, k1, k2;
     float t1, t2, q, wf = (float)w0, df = (float)dw, nw = (float)(s32)n * (float)(s32)(w0 + dw);
+    s32 W = (s32)tw, H = (s32)th, lo, hi, j, j0, j1;
     if (ub < ua) { i = ua; ua = ub; ub = i; }
     if (vb < va) { i = va; va = vb; vb = i; }
-    if (((ua <= 0 || ub >= (s32)tw - 1) && sm) || ((va <= 0 || vb >= (s32)th - 1) && tm))
-        return n;                                /* (the texture may repeat inside the row) */
-    va = va - 1 < 0 ? 0 : va - 1;
-    vb = vb + 1 > (s32)th - 1 ? (s32)th - 1 : vb + 1;
-    if (vb - va > 24)
+    va--;
+    vb++;
+    if (vb - va > 32 || !du)
         return n;
-    if (va > (s32)th - 1) va = (s32)th - 1;
-    if (vb < 0) vb = 0;
-    for (i = va; i <= vb; i++) {
-        if (s->first[i] < fs && s->first[i] <= s->last[i]) fs = s->first[i];
-        if (s->last[i] > ls && s->first[i] <= s->last[i]) ls = s->last[i];
+    for (i = va; i <= vb; i++) {                 /* the rows of the texture that this one goes through */
+        s32 y = tm ? ((tm == 2 && (i & H)) ? ~i : i) & (H - 1) : i < 0 ? 0 : i >= H ? H - 1 : i;
+        if (s->first[y] > s->last[y])
+            continue;
+        if (s->first[y] < fs) fs = s->first[y];
+        if (s->last[y] > ls) ls = s->last[y];
     }
     if (ls < 0)
         return 0;
-    if (!fs && ls == (s32)tw - 1)
+    if (!fs && ls == W - 1)
         return n;
-    if (ub < fs - 1 || ua > ls + 1)
-        return 0;
-    if (!du)
-        return n;
+    if (sm) {                                    /* the texture repeats, or repeats mirrored */
+        s32 sh = 31 - __builtin_clz(tw);
+        j0 = (ua - 1) >> sh;
+        j1 = (ub + 1) >> sh;
+        if (j1 - j0 > 3)
+            return n;
+        lo = 0x7fffffff;
+        hi = -0x7fffffff;
+        for (j = j0; j <= j1; j++) {
+            s32 m = sm == 2 && (j & 1), x0 = j * W + (m ? W - 1 - ls : fs), x1 = j * W + (m ? W - 1 - fs : ls);
+            if (x1 < ua - 1 || x0 > ub + 1)      /* not in this row */
+                continue;
+            if (x0 < lo) lo = x0;
+            if (x1 > hi) hi = x1;
+        }
+        if (hi < lo)
+            return 0;
+    } else {                                     /* outside, its first or last column */
+        lo = fs ? fs : -0x4000;
+        hi = ls < W - 1 ? ls : 0x4000;
+        if (ub < lo - 1 || ua > hi + 1)
+            return 0;
+    }
     q = 1.0f / (float)du;
-    /* (with clamping, what is out of the texture shows its first or last column) */
-    t1 = fs ? (float)((fs << 4) - 2 - u0) * q : du > 0 ? 0.0f : 1.0f;
-    t2 = ls < (s32)tw - 1 ? (float)(((ls + 1) << 4) + 2 - u0) * q : du > 0 ? 1.0f : 0.0f;
+    t1 = (float)(lo * 16 - 2 - u0) * q;
+    t2 = (float)((hi + 1) * 16 + 2 - u0) * q;
     if (t2 < t1) { q = t1; t1 = t2; t2 = q; }
+    if (t1 <= 0.0f && t2 >= 1.0f)
+        return n;
     if (t1 < 0.0f) t1 = 0.0f;
     if (t2 > 1.0f) t2 = 1.0f;
     if (t2 < t1)
