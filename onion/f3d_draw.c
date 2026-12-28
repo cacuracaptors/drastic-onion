@@ -12,6 +12,7 @@ HIDDEN int f3d_skip;
 HIDDEN volatile u32 f3d_cnt[4];   /* TEST: filled only with -DF3D_PXCOUNT, read by waits.h */
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
 #include "f3d_v5.h"
+#define F3D_W 512                 /* pixels from a row to the next */
 #define F3D_NAME f3d_draw_v8
 #include "f3d_v8.h"
 #undef F3D_NAME
@@ -29,12 +30,24 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_ext_v9
 #define F3D_PERSP 5
 #include "f3d_v8.h"
+/* low resolution: DraStic's two drawings (render_polygon_flush_1x, _4x) are the same but for the length of the rows */
+#undef F3D_W
+#define F3D_W 256
+#undef F3D_NAME
+#define F3D_NAME f3d_ext_lo
+#include "f3d_v8.h"
+#undef F3D_EXT
+#undef F3D_NAME
+#define F3D_NAME f3d_draw_lo
+#include "f3d_v8.h"
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
+HIDDEN f3d_xfn f3d_xpick_lo(void) { return f3d_ext_lo; }
 HIDDEN f3d_xfn f3d_xpick(int v)
 {
     return v == 5 ? 0 : v == 8 ? f3d_ext_v8 : f3d_ext_v9;
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
+HIDDEN f3d_fn f3d_pick_lo(void) { return f3d_draw_lo; }
 HIDDEN f3d_fn f3d_pick(int v)
 {
     f3d_v8_init();
