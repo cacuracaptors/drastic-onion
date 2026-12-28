@@ -406,6 +406,8 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
+static u32 alt_off_n, alt_late_n;
+static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
 /* Automatic frameskip, how late is too late. A game that has time to spare on average (heavy = 0) pays a peak back by
    itself in the next frames: only a longer delay leaves a frame out. While the average of the frames that are drawn is
@@ -546,6 +548,7 @@ audio_paced:
     late = 1;
 
 frameskip:
+    too_late = late && skip_type == 2 && skip_value;
     if (skip_type == 0) {
         F(sys, SKIP_NEXT) = 0;
     } else if (skip_type == 1) {
@@ -679,6 +682,7 @@ static void term_setup(void)
 }
 
 static void f3d_menu(void);
+static void alt_follow(void *sys);
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
@@ -705,6 +709,7 @@ void dsfast_system_frame_sync(void *sys)
     frame_ready();
     sync_count++;
     frame_sync(sys, work_us);
+    alt_follow(sys);
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
     if (prof_on)
@@ -1053,6 +1058,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u\n", alt_off_n, alt_late_n);
     log_printf(f, "automatic frameskip: mode %d, frames with load %u, left out evenly %u\n", auto_mode, heavy_n, steady_n);
     log_fclose(f);
 }
@@ -1387,6 +1393,39 @@ static int hidden_screen(void)
         return 0;
     return -1;
 }
+/* ------------------------------------------------------------------ 24. 3D on both screens with one of them hidden
+   The DS draws one 3D picture per frame. Games with 3D on both screens send engine A to one screen and to the other in
+   turns, and keep (capture) each picture so that engine B shows it again in the frame after. With only one screen in
+   sight, half of the 3D was drawn for nobody, and in its frames the screen in sight only got the picture of the frame
+   before again (in high resolution a low-resolution copy of it). After 16 frames in turns, with capture, those frames
+   are not drawn, as with frameskip; the last picture stays. The first frame out of turn ends it.
+   It is decided where DraStic decides the frameskip (system_frame_sync, in the vertical blank: the game has already
+   written POWCNT1, whose bit 15 says the screen of engine A, for the next frame). TEST: DSFAST_ALT=0. */
+static int alt_mode = 1;
+static u32 alt_run, alt_last_late;
+static void alt_follow(void *sys)
+{
+    static u32 before;
+    u8 *vid = (u8 *)sys + 0x26aff80, *io = *(u8 **)vid;
+    u32 pow = *(unsigned short *)(io + 0x1b344) >> 15, cap = *(u32 *)(io + 0x1b0a4) >> 31, a;
+    int h;
+    alt_run = pow != before && cap ? alt_run + 1 : 0;
+    before = pow;
+    if (!alt_mode || alt_run < 16 || CFG(sys, FAST_FORWARD))
+        return;
+    h = hidden_screen();
+    if (h < 0)
+        return;
+    a = pow || *(u32 *)((u8 *)sys + 0x857bc) ? 0 : 1;            /* as start_frame */
+    if ((a ^ (*(u32 *)(DS_SCREENS + 0x6c) & 1)) == (u32)h) {
+        F(sys, SKIP_NEXT) = 1;
+        alt_off_n++;
+    } else {
+        alt_last_late = too_late && !alt_last_late;             /* never two pictures in a row */
+        alt_late_n += alt_last_late;
+        F(sys, SKIP_NEXT) = (u8)alt_last_late;
+    }
+}
 #include "line2x.h"
 #include "keep2d.h"
 #include "small.h"
@@ -1555,6 +1594,8 @@ static void hide_setup(void)
         while (*q >= '0' && *q <= '9') late_lim = late_lim * 10 + (*q++ - '0');
         late_lim *= -3000;
     }
+    if (getenv("DSFAST_ALT"))
+        alt_mode = getenv("DSFAST_ALT")[0] - '0';
     if (getenv("DSFAST_AUTO"))
         auto_mode = getenv("DSFAST_AUTO")[0] - '0';
     if (getenv("DSFAST_LATEHI")) {
