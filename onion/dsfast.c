@@ -407,6 +407,28 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static int is_30fps;               /* the pair pacing is at work */
+/* Automatic frameskip, how late is too late. A game that has time to spare on average (heavy = 0) pays a peak back by
+   itself in the next frames: only a longer delay leaves a frame out. While the average of the frames that are drawn is
+   over one refresh the delay can only grow: late_lim. TEST: DSFAST_AUTO=0 always late_lim, 1 by the load, 2 also every
+   second frame left out, evenly, while the load lasts; DSFAST_LATEHI=ms. */
+static int auto_mode = 1, heavy, steady;
+static s32 late_hi = -135000;
+static u32 load_q5, heavy_n, steady_n;       /* average emulation time of the drawn frames, us * 32 */
+static void load_follow(void *sys, s64 work_us)
+{
+    u32 iv = vsync_q8 ? vsync_q8 >> 8 : 16667, w;
+    if (work_us <= 0 || work_us >= 150000) {
+        load_q5 = 0;
+        heavy = steady = 0;
+        return;
+    }
+    if (F(sys, SKIP_NEXT))                   /* (still about the frame that ends here) */
+        return;
+    load_q5 = load_q5 ? load_q5 + (u32)work_us - (load_q5 >> 5) : (u32)work_us << 5;
+    w = load_q5 >> 5;
+    heavy = w > (heavy ? iv - iv / 16 : iv);
+    steady = w > (steady ? iv - iv / 10 : iv + iv / 20);
+}
 static int room_mode = 1;          /* TEST: DSFAST_ROOM=0 as before, see vid_room */
 static void frame_sync(void *sys, s64 work_us)
 {
@@ -431,6 +453,7 @@ static void frame_sync(void *sys, s64 work_us)
     }
     is_30fps = !no_pair30 && pair30_score >= 6;
 
+    load_follow(sys, work_us);
     interval = CFG(sys, FRAME_INTERVAL);
     astate = audio_buffer_state(audio);
     skip_type = CFG(sys, SKIP_TYPE);
@@ -514,7 +537,7 @@ timer:
         } else {
             wait_us((u32)delta / 3);
         }
-    } else if (delta < late_lim)   /* 22 ms late (DraStic: 3 ms), see section 12 */
+    } else if (delta < (auto_mode && !heavy ? late_hi : late_lim))   /* 22 ms late (DraStic: 3 ms), see section 12 */
         late = 1;
     goto frameskip;
 
@@ -547,6 +570,15 @@ frameskip:
             }
         } else if (F(sys, COUNT2) != 255) {
             F(sys, COUNT2)++;
+        }
+        heavy_n += heavy;
+        if (auto_mode == 2 && steady && !is_30fps && skip_value && *(s32 *)((char *)sys + 0x25ce7c4) >= 0 &&
+            !CFG(sys, FAST_FORWARD)) {
+            u8 s = !F(sys, SKIPPED);
+            steady_n++;
+            F(sys, SKIPPED) = s;
+            F(sys, SKIP_NEXT) = s;
+            return;
         }
         F(sys, SKIP_NEXT) = 0;
         if (!late) {
@@ -700,7 +732,7 @@ static pcond_t fcond;
 static int pending = -1, ffd;
 static u32 orig_yres_virtual;
 static struct fbvar fvar;
-static u32 flip_xres, flip_n, flip_waits, vsync_n, flip_wait_us, flip_hist[4];
+static u32 flip_xres, flip_n, flip_waits, vsync_n, flip_wait_us, flip_hist[4], flip_ref[6], flip_chg;
 static long start_sec;
 
 static void measure_vsync(void)
@@ -711,7 +743,14 @@ static void measure_vsync(void)
     u32 d = (u32)(t - last);
     last = t;
     if (d < 200000)                      /* flip intervals for dsfast.log, not across menus */
-        flip_hist[d < 14000 ? 0 : d < 19500 ? 1 : d < 36000 ? 2 : 3]++;
+        {
+            static u32 before;
+            u32 k = (d + 8380) / 16760;      /* refreshes this picture stayed */
+            flip_hist[d < 14000 ? 0 : d < 19500 ? 1 : d < 36000 ? 2 : 3]++;
+            flip_ref[k < 5 ? k : 5]++;
+            flip_chg += k != before;
+            before = k;
+        }
     if (d < 14000 || d > 19500)          /* not one refresh apart */
         return;
     vsync_n++;
@@ -1012,6 +1051,9 @@ static void write_log(void)
     log_printf(f, "frames that waited for room on their way to the screen: %u (%u ms in all)\n", vid_waits, vid_wait_us / 1000);
     log_printf(f, "time between screen flips: <14 ms %u, 1 refresh %u, 2 refreshes %u, more %u\n",
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
+    log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
+               flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
+    log_printf(f, "automatic frameskip: mode %d, frames with load %u, left out evenly %u\n", auto_mode, heavy_n, steady_n);
     log_fclose(f);
 }
 
@@ -1512,6 +1554,14 @@ static void hide_setup(void)
         late_lim = 0;
         while (*q >= '0' && *q <= '9') late_lim = late_lim * 10 + (*q++ - '0');
         late_lim *= -3000;
+    }
+    if (getenv("DSFAST_AUTO"))
+        auto_mode = getenv("DSFAST_AUTO")[0] - '0';
+    if (getenv("DSFAST_LATEHI")) {
+        char *q = getenv("DSFAST_LATEHI");
+        late_hi = 0;
+        while (*q >= '0' && *q <= '9') late_hi = late_hi * 10 + (*q++ - '0');
+        late_hi *= -3000;
     }
     if (getenv("DSFAST_ROOM"))
         room_mode = getenv("DSFAST_ROOM")[0] - '0';
