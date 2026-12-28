@@ -2123,7 +2123,7 @@ static int lang_load(const char *lang)
                     //printf(PREFIX"Translate: \'%s\'(len=%d)\n", translate[cc], len);
                 }
                 cc+= 1;
-                if (cc >= MAX_LANG_LINE) {
+                if (cc >= MAX_LANG_LINE - 1) {
                     break;
                 }
                 memset(buf, 0, sizeof(buf));
@@ -4589,7 +4589,7 @@ const char *to_lang(const char *p)
     }
 
     for (cc=0; translate[cc]; cc++) {
-        if (memcmp(buf, translate[cc], len) == 0) {
+        if (strncmp(buf, translate[cc], len) == 0) {
             r = 1;
             info = &translate[cc][len];
             //printf(PREFIX"Translate \'%s\' as \'%s\'\n", p, info);
@@ -5168,6 +5168,10 @@ static SDL_VideoDevice *MMIYOO_CreateDevice(int devindex)
 
 VideoBootStrap MMIYOO_bootstrap = {MMIYOO_DRIVER_NAME, "MMIYOO VIDEO DRIVER", MMIYOO_CreateDevice};
 
+#ifdef MMIYOO
+static void dm_hook(int on);
+#endif
+
 int MMIYOO_VideoInit(_THIS)
 {
 #ifdef MMIYOO
@@ -5300,6 +5304,9 @@ int MMIYOO_VideoInit(_THIS)
     detour_hook(FUN_SAVESTATE_POST, (intptr_t)sdl_savestate_post);
     detour_hook(FUN_BLIT_SCREEN_MENU, (intptr_t)sdl_blit_screen_menu);
     detour_hook(FUN_UPDATE_SCREEN, (intptr_t)sdl_update_screen);
+#ifdef MMIYOO
+    dm_hook(1);    /* one menu for everything: SDL_dsmenu_mmiyoo.h */
+#endif
     return 0;
 }
 
@@ -5544,6 +5551,10 @@ static const char *MENU_ITEM[] = {
     "Cursor",
     "Fast Forward"
 };
+
+#ifdef MMIYOO
+#include "SDL_dsmenu_mmiyoo.h"
+#endif
 
 int handle_menu(int key)
 {

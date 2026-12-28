@@ -400,6 +400,7 @@ static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropp
 static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
+static s32 late_lim = -18000;      /* TEST: DSFAST_LATE=ms */
 static int is_30fps;               /* the pair pacing is at work */
 static int room_mode = 1;          /* TEST: DSFAST_ROOM=0 as before, see vid_room */
 static void frame_sync(void *sys, s64 work_us)
@@ -508,7 +509,7 @@ timer:
         } else {
             wait_us((u32)delta / 3);
         }
-    } else if (delta < -18000)   /* 6 ms late (DraStic: 3 ms), see section 12 */
+    } else if (delta < late_lim)   /* 6 ms late (DraStic: 3 ms), see section 12 */
         late = 1;
     goto frameskip;
 
@@ -1497,6 +1498,12 @@ static void hide_setup(void)
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
     if (nop30 && nop30[0] == '1')
         no_pair30 = 1;
+    if (getenv("DSFAST_LATE")) {
+        char *q = getenv("DSFAST_LATE");
+        late_lim = 0;
+        while (*q >= '0' && *q <= '9') late_lim = late_lim * 10 + (*q++ - '0');
+        late_lim *= -3000;
+    }
     if (getenv("DSFAST_ROOM"))
         room_mode = getenv("DSFAST_ROOM")[0] - '0';
     if (noeb && noeb[0] == '1')

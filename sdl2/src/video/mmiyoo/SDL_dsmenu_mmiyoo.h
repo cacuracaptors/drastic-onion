@@ -1,0 +1,602 @@
+/* The menu on the device: what each option of dsmenu_core.h is and does. Included at the end of SDL_video_mmiyoo.c.
+   It takes the place of DraStic's menu() (same thread, at the same point: between two frames), so states, cheats and the
+   rest use DraStic's own functions. DraStic r2.5.0.4 only, as every address in detour.h. */
+#include <sys/stat.h>
+#include "dsmenu_core.h"
+
+#define DS_SYS          0x083f4000u
+#define DS_CFG          (DS_SYS + 0x85328u)
+#define DS_C(off)       (*(volatile uint32_t *)(DS_CFG + (off)))
+#define C_LANG 0x2c
+#define C_COLOR 0x30
+#define C_BMONTH 0x34
+#define C_BDAY 0x38
+#define C_SKIPTYPE 0x440
+#define C_SKIPVAL 0x444
+#define C_SHOWFPS 0x448
+#define C_SWAP 0x454
+#define C_SLOT 0x458
+#define C_SOUND 0x460
+#define C_THREAD3D 0x468
+#define C_MIRROR 0x46c
+#define C_COMPRESS 0x470
+#define C_SNAPSHOT 0x474
+#define C_CHEATS 0x478
+#define C_UNZIP 0x47c
+#define C_BACKUP 0x480
+#define C_INTERVAL 0x488
+#define C_FIX2D 0x494
+#define C_NOEDGES 0x498
+#define C_HIRES 0x49c
+#define C_KEYS 0x4b4
+#define DS_NAME         ((const char *)VAR_SYSTEM_GAMECARD_NAME)
+#define DS_ROOT         ((const char *)(DS_SYS + 0x8a0e8u))
+#define DS_CARD         (DS_SYS + 0x1a0u)
+#define FUN_MENU        0x080a0a18u
+
+extern void mmiyoo_keys_clear(void);
+extern uint32_t mmiyoo_keys(void);
+extern int dtr_fastforward(uint8_t v);
+
+static uint16_t *dm_game[2], *dm_shot[2];      /* the picture of the game now; of a state */
+static int dm_shot_slot = -1, dm_shot_ok, dm_cfg_dirty, dm_local, dm_reset, dm_cheat_dirty;
+static uint32_t dm_clock, dm_clock0;
+
+static int dm_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
+static void dm_local_path(char *o, int n) { snprintf(o, n, "%s/config/%s.cfg", DS_ROOT, DS_NAME); }
+static time_t dm_state_time(int slot)
+{
+    char b[MAX_PATH * 2];
+    struct stat st;
+    if (nds.states.path[0]) snprintf(b, sizeof(b), "%s/%s_%d.dss", nds.states.path, DS_NAME, slot);
+    else snprintf(b, sizeof(b), "%s/savestates/%s_%d.dss", DS_ROOT, DS_NAME, slot);
+    return stat(b, &st) == 0 ? st.st_mtime : 0;
+}
+static const char *dsm_v_tr(const char *s) { return s[0] ? to_lang(s) : s; }
+
+static const char *DM_LAYOUT[] = {
+    "Small on big", "Medium on big", "One, 2x", "One, full", "Stacked", "Stacked, bigger", "Side by side", "Side, bigger",
+    "Small + big", "Medium + big", "Medium over big", "Medium, big", "Book", "Book, turned", "One, 2x", "One, full"
+};
+static const char *DM_SKIP[] = { "Off", "Manual", "Automatic" };
+static const char *DM_LANG[] = { "Japanese", "English", "French", "German", "Italian", "Spanish" };
+static const char *DM_MONTH[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+static const char *DM_COLOR[] = { "Grey blue", "Brown", "Red", "Pink", "Orange", "Yellow", "Lime", "Green", "Dark green", "Sea green",
+                                  "Turquoise", "Blue", "Dark blue", "Violet", "Purple", "Fuchsia" };
+static const uint16_t DM_PCT[] = { 0, 50, 150, 200, 250, 300, 350, 400 };
+/* DraStic's codes for the keys this layer sends, in the order of dsm_btn */
+static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484 };
+
+static uint32_t dm_cfg_off(int id)             /* the options that are a plain 0/1 of DraStic */
+{
+    switch (id) {
+    case MI_SWAP: return C_SWAP;
+    case MI_SHOWSPEED: return C_SHOWFPS;
+    case MI_HIRES: return C_HIRES;
+    case MI_EDGES: return C_NOEDGES;
+    case MI_THREAD3D: return C_THREAD3D;
+    case MI_FIX2D: return C_FIX2D;
+    case MI_MIRROR: return C_MIRROR;
+    case MI_SOUND: return C_SOUND;
+    case MI_COMPRESS: return C_COMPRESS;
+    case MI_SNAPSHOT: return C_SNAPSHOT;
+    case MI_BACKUP: return C_BACKUP;
+    case MI_CHEATSON: return C_CHEATS;
+    case MI_UNZIP: return C_UNZIP;
+    }
+    return 0;
+}
+static int dm_speed(void)
+{
+    uint32_t v = DS_C(C_INTERVAL);
+    int i;
+    for (i = 1; i < 8; i++)
+        if (v == 5000000u / DM_PCT[i]) return i;
+    return 0;
+}
+/* the value of an option as a number, and its limits */
+static int dm_get(int id, int *lo, int *hi)
+{
+    uint32_t off = dm_cfg_off(id);
+    *lo = 0;
+    *hi = 1;
+    if (off) return DS_C(off) ? 1 : 0;
+    switch (id) {
+    case MI_SAVE: case MI_LOAD: *hi = 9; return (int)DS_C(C_SLOT);
+    case MI_LAYOUT:
+        if (nds.hres_mode) { *lo = NDS_DIS_MODE_HRES0; *hi = NDS_DIS_MODE_HRES1; } else *hi = NDS_DIS_MODE_LAST;
+        return nds.dis_mode;
+    case MI_ALT: *hi = NDS_DIS_MODE_LAST; return nds.alt_mode;
+    case MI_FILTER: return down_scale ? 1 : 0;
+    case MI_ALPHA: *hi = NDS_ALPHA_MAX; return NDS_ALPHA_MAX - nds.alpha.val;
+    case MI_BORDER: *hi = NDS_BORDER_MAX - 1; return nds.alpha.border;
+    case MI_POSITION: *hi = 3; return nds.alpha.pos;
+    case MI_OVERLAY: *hi = nds.overlay.max; return nds.overlay.sel >= nds.overlay.max ? 0 : nds.overlay.sel + 1;
+    case MI_WALL: *hi = nds.theme.max; return nds.theme.sel >= nds.theme.max ? 0 : nds.theme.sel + 1;
+    case MI_HDTEX: return fast_textures ? 0 : 1;
+    case MI_SKIPTYPE: *hi = 2; return (int)DS_C(C_SKIPTYPE);
+    case MI_SKIPVAL: *lo = 1; *hi = 9; return (int)DS_C(C_SKIPVAL);
+    case MI_CPU: *lo = nds.mincpu / 50; *hi = nds.maxcpu / 50; return (int)((dm_clock + 25) / 50);
+    case MI_FF: *lo = 1; *hi = 20; return nds.fast_forward;
+    case MI_SPEED: *hi = 7; return dm_speed();
+    case MI_ROTATE: *hi = 2; return nds.keys_rotate;
+    case MI_HOTKEY: return nds.hotkey;
+    case MI_SWAPL: return nds.swap_l1l2;
+    case MI_SWAPR: return nds.swap_r1r2;
+    case MI_PENSCREEN: return nds.pen.pos;
+    /* the layer counts time between two pixels: less is faster */
+    case MI_PENX: *lo = 1; *hi = 20; return 21 - (nds.pen.xv + 2500) / 5000;
+    case MI_PENY: *lo = 1; *hi = 20; return 21 - (nds.pen.yv + 2500) / 5000;
+    case MI_PENIMG: *hi = nds.pen.max - 1; return nds.pen.sel;
+    case MI_APPLY: return dm_local;
+    case MI_DSLANG: *hi = 5; return (int)DS_C(C_LANG);
+    case MI_COLOR: *hi = 15; return (int)DS_C(C_COLOR);
+    case MI_BMONTH: *lo = 1; *hi = 12; return (int)DS_C(C_BMONTH);
+    case MI_BDAY: *lo = 1; *hi = 31; return (int)DS_C(C_BDAY);
+    }
+    *hi = 0;
+    return 0;
+}
+static void dm_cfg_set(uint32_t off, uint32_t v) { DS_C(off) = v; dm_cfg_dirty = 1; }
+static void dm_set(int id, int v)
+{
+    uint32_t off = dm_cfg_off(id);
+    if (off) {
+        dm_cfg_set(off, (uint32_t)v);
+        return;
+    }
+    switch (id) {
+    case MI_SAVE: case MI_LOAD: DS_C(C_SLOT) = (uint32_t)v; break;
+    case MI_LAYOUT: nds.dis_mode = v; break;
+    case MI_ALT: nds.alt_mode = v; break;
+    case MI_FILTER: down_scale = v; break;
+    case MI_ALPHA: nds.alpha.val = NDS_ALPHA_MAX - v; break;
+    case MI_BORDER: nds.alpha.border = v; break;
+    case MI_POSITION: nds.alpha.pos = v; break;
+    case MI_OVERLAY: nds.overlay.sel = v ? v - 1 : nds.overlay.max; reload_overlay(); break;
+    case MI_WALL: nds.theme.sel = v ? v - 1 : nds.theme.max; break;
+    case MI_HDTEX: fast_textures = !v; break;
+    case MI_SKIPTYPE: dm_cfg_set(C_SKIPTYPE, (uint32_t)v); break;
+    case MI_SKIPVAL: dm_cfg_set(C_SKIPVAL, (uint32_t)v); break;
+    case MI_CPU: dm_clock = (uint32_t)v * 50; break;
+    case MI_FF: nds.fast_forward = (uint8_t)v; dtr_fastforward(nds.fast_forward); break;
+    case MI_SPEED: dm_cfg_set(C_INTERVAL, v ? 5000000u / DM_PCT[v] : 0); break;
+    case MI_ROTATE: nds.keys_rotate = v; break;
+    case MI_HOTKEY: nds.hotkey = v; break;
+    case MI_SWAPL: nds.swap_l1l2 = v; break;
+    case MI_SWAPR: nds.swap_r1r2 = v; break;
+    case MI_PENSCREEN: nds.pen.pos = v; break;
+    case MI_PENX: nds.pen.xv = (21 - v) * 5000; break;
+    case MI_PENY: nds.pen.yv = (21 - v) * 5000; break;
+    case MI_PENIMG: nds.pen.sel = v; reload_pen(); break;
+    case MI_APPLY: dm_local = v; dm_cfg_dirty = 1; break;
+    case MI_DSLANG: dm_cfg_set(C_LANG, (uint32_t)v); break;
+    case MI_COLOR: dm_cfg_set(C_COLOR, (uint32_t)v); break;
+    case MI_BMONTH: dm_cfg_set(C_BMONTH, (uint32_t)v); break;
+    case MI_BDAY: dm_cfg_set(C_BDAY, (uint32_t)v); break;
+    }
+}
+static int dsm_v_hidden(int id)
+{
+    char b[MAX_PATH * 2];
+    switch (id) {
+    case MI_CHEATS: return !*(uint32_t *)(DS_SYS + 0x5d0) || !*(uint32_t *)(DS_SYS + 0x5d4) || !*(uint32_t *)(DS_SYS + 0x5f0);
+    case MI_OVERLAY: return nds.overlay.max <= 0;
+    case MI_WALL: return nds.theme.max <= 0;
+    case MI_PENIMG: return nds.pen.max <= 1;
+    case MI_DELLOCAL: dm_local_path(b, sizeof(b)); return !dm_exists(b);
+    }
+    return 0;
+}
+static int dsm_v_disabled(int id)
+{
+    int t = nds.dis_mode == NDS_DIS_MODE_VH_T0 || nds.dis_mode == NDS_DIS_MODE_VH_T1;
+    switch (id) {
+    case MI_LOAD: return 0;
+    case MI_ALT: return nds.hres_mode != 0;
+    case MI_ALPHA: case MI_POSITION: return !t;
+    case MI_BORDER: return !t || nds.alpha.val <= 0;
+    case MI_HDTEX: return !DS_C(C_HIRES);
+    case MI_SKIPVAL: return !DS_C(C_SKIPTYPE);
+    case MI_THREAD3D: return 0;
+    }
+    return 0;
+}
+static void dsm_v_text(int id, char *o, int n)
+{
+    int lo, hi, v, i;
+    const char *s = NULL;
+    o[0] = 0;
+    if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {
+        uint16_t c = ((uint16_t *)(DS_CFG + C_KEYS))[id - MI_BTN0];
+        for (i = 0; i < N_BTN; i++)
+            if (DM_CODE[i] == c) s = dsm_btn[i];
+        snprintf(o, n, "%s", dsm_v_tr(s ? s : "None"));
+        return;
+    }
+    if (id == MI_USER) {
+        const uint32_t *w = (const uint32_t *)DS_CFG;
+        for (i = 0; i < 10 && i < n - 1 && w[i]; i++) o[i] = w[i] >= 0x20 && w[i] < 0x7f ? (char)w[i] : '?';
+        o[i] = 0;
+        return;
+    }
+    if (id == MI_LANG) {
+        snprintf(o, n, "%s", nds.lang.trans[DEF_LANG_SLOT]);
+        if (o[0] >= 'a' && o[0] <= 'z') o[0] -= 32;
+        return;
+    }
+    v = dm_get(id, &lo, &hi);
+    if (!hi && !dm_cfg_off(id))
+        return;
+    switch (id) {
+    case MI_SAVE: case MI_LOAD: snprintf(o, n, v > 9 ? "%s" : "%s %d", dsm_v_tr(v > 9 ? "Last exit" : "Slot"), v); return;
+    case MI_LAYOUT: case MI_ALT: s = DM_LAYOUT[v & 15]; break;
+    case MI_SWAP: case MI_SWAPL: case MI_SWAPR: s = v ? "Yes" : "No"; break;
+    case MI_FILTER: s = v ? "Pixel" : "Blur"; break;
+    case MI_ALPHA: snprintf(o, n, "%d%%", 100 - 10 * nds.alpha.val); return;
+    case MI_BORDER: s = BORDER[v]; break;
+    case MI_POSITION: s = POS[v]; break;
+    case MI_OVERLAY: case MI_WALL:
+        if (!v) { s = "None"; break; }
+        {
+            char b[MAX_PATH * 2] = {0}, *p;
+            if (id == MI_OVERLAY) get_file_path(nds.overlay.path, v - 1, b, 0);
+            else get_dir_path(nds.theme.path, v - 1, b);
+            p = strrchr(b, '/');
+            snprintf(o, n, "%s", p ? p + 1 : b);
+            p = strrchr(o, '.');
+            if (p) *p = 0;
+        }
+        return;
+    case MI_HDTEX: s = v ? "Full" : "Fast"; break;
+    case MI_EDGES: s = v ? "Off" : "On"; break;
+    case MI_SKIPTYPE: s = DM_SKIP[v % 3]; break;
+    case MI_CPU: snprintf(o, n, "%u MHz", (unsigned)dm_clock); return;
+    case MI_SPEED: snprintf(o, n, v ? "%d%%" : "%s", v ? DM_PCT[v] : 0); if (!v) snprintf(o, n, "%s", dsm_v_tr("Normal")); return;
+    case MI_ROTATE: s = v == 0 ? "No" : v == 1 ? "Left" : "Right"; break;
+    case MI_HOTKEY: s = v ? "SELECT" : "MENU"; break;
+    case MI_PENSCREEN: s = v ? "Touch screen" : "Upper screen"; break;
+    case MI_APPLY: s = v ? "This game" : "All games"; break;
+    case MI_DSLANG: s = DM_LANG[v % 6]; break;
+    case MI_COLOR: s = DM_COLOR[v & 15]; break;
+    case MI_BMONTH: s = DM_MONTH[(v + 11) % 12]; break;
+    case MI_SKIPVAL: case MI_FF: case MI_PENX: case MI_PENY: case MI_BDAY: snprintf(o, n, "%d", v); return;
+    case MI_PENIMG: snprintf(o, n, "%d", v + 1); return;
+    default: s = v ? "On" : "Off";
+    }
+    snprintf(o, n, "%s", dsm_v_tr(s));
+}
+static int dsm_v_ends(int id)
+{
+    int lo, hi, v;
+    if (id == MI_LANG || (id >= MI_BTN0 && id < MI_BTN0 + N_BTN)) return 0;
+    v = dm_get(id, &lo, &hi);
+    if (id == MI_EDGES) v = !v;
+    return (v <= lo ? 1 : 0) | (v >= hi ? 2 : 0);
+}
+static int dsm_v_step(int id, int dir)
+{
+    int lo, hi, v;
+    if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {      /* the button that had this key gets the one this had */
+        uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS), old = k[id - MI_BTN0];
+        int i, at = -1;
+        for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == old) at = i;
+        at = (at + dir + N_BTN) % N_BTN;
+        for (i = 0; i < N_BTN; i++) if (k[i] == DM_CODE[at]) k[i] = old;
+        k[id - MI_BTN0] = DM_CODE[at];
+        dm_cfg_dirty = 1;
+        return 1;
+    }
+    if (id == MI_LANG) {
+        char was[LANG_FILE_LEN];
+        strcpy(was, nds.lang.trans[DEF_LANG_SLOT]);
+        if (dir < 0) lang_prev(); else lang_next();
+        if (!strcmp(was, nds.lang.trans[DEF_LANG_SLOT])) return 0;
+        lang_unload();
+        lang_load(nds.lang.trans[DEF_LANG_SLOT]);
+        return 1;
+    }
+    v = dm_get(id, &lo, &hi);
+    if (id == MI_EDGES) dir = -dir;            /* DraStic keeps "no outlines" */
+    if (v + dir < lo || v + dir > hi) return 0;
+    dm_set(id, v + dir);
+    return 1;
+}
+static int dm_cheat_flip(int k);
+static int dm_can_load(int slot) { return dm_state_time(slot) != 0; }
+static int dsm_v_action(int id)
+{
+    int slot = (int)DS_C(C_SLOT), i, n;
+    char b[MAX_PATH * 2];
+    if (id >= MI_CHEAT0) {
+        dm_cheat_flip(id - MI_CHEAT0);
+        return DR_STAY;
+    }
+    switch (id) {
+    case MI_CONTINUE: return DR_CLOSE;
+    case MI_SAVE:
+        ((nds_save_state_index)FUN_SAVE_STATE_INDEX)((void *)VAR_SYSTEM, slot, dm_game[0], dm_game[1]);
+        if (dm_shot[0] && dm_shot[1]) {
+            memcpy(dm_shot[0], dm_game[0], 0x18000);
+            memcpy(dm_shot[1], dm_game[1], 0x18000);
+            dm_shot_slot = slot;
+            dm_shot_ok = 1;
+        }
+        snprintf(b, sizeof(b), "%s %d.", dsm_v_tr("Saved in slot"), slot);
+        dsm_say(b);
+        return DR_STAY;
+    case MI_LOAD:
+        if (!dm_can_load(slot)) { dsm_say(dsm_v_tr("There is nothing in this slot.")); return DR_STAY; }
+        for (i = 0; i < 100 && savestate_busy; i++) usleep(50000);
+        ((nds_load_state_index)FUN_LOAD_STATE_INDEX)((void *)VAR_SYSTEM, slot, 0, 0, 0);
+        return DR_CLOSE;
+    case MI_RESTART: dm_reset = 1; return DR_CLOSE;
+    case MI_EXIT: dm_reset = 2; return DR_CLOSE;
+    case MI_DELLOCAL:
+        dm_local_path(b, sizeof(b));
+        unlink(b);
+        dm_local = 0;
+        dm_cfg_dirty = 0;
+        dsm_say(dsm_v_tr("Done. The game uses the options of all games next time."));
+        return DR_STAY;
+    case MI_USER: {
+        uint32_t *w = (uint32_t *)DS_CFG;
+        n = (int)strlen(dsm_name);
+        for (i = 0; i < 11; i++) w[i] = i < n && i < 10 ? (uint8_t)dsm_name[i] : 0;
+        dm_cfg_dirty = 1;
+        return DR_STAY;
+    }
+    case MI_BTN_RESET:
+        for (i = 0; i < N_BTN; i++) ((uint16_t *)(DS_CFG + C_KEYS))[i] = DM_CODE[i];
+        dm_cfg_dirty = 1;
+        return DR_STAY;
+    }
+    return -1;
+}
+
+/* ---- cheats: DraStic's list (cheats sorted by folder; a closed folder hides its cheats) */
+typedef struct { const char *name, *note; uint32_t entries; uint8_t *open; uint8_t type; } dm_folder;
+typedef struct { uint32_t *data; const char *name, *note; uint32_t len, folder; uint8_t *on; } dm_cheat;
+static struct { void *p; int folder; } *dm_line;
+static int dm_lines, dm_room;
+static void dm_line_add(void *p, int folder)
+{
+    if (dm_lines < dm_room) {
+        dm_line[dm_lines].p = p;
+        dm_line[dm_lines++].folder = folder;
+    }
+}
+static int dsm_v_cheats(void)
+{
+    dm_cheat *c = *(dm_cheat **)(DS_SYS + 0x5e4);
+    dm_folder *f = *(dm_folder **)(DS_SYS + 0x5e8);
+    uint32_t nf = *(uint32_t *)(DS_SYS + 0x5ec), n = *(uint32_t *)(DS_SYS + 0x5f0), i, last = ~0u;
+    if (!dm_line) {
+        dm_room = (int)(n + nf + 1);
+        dm_line = calloc(dm_room, sizeof(*dm_line));
+    }
+    dm_lines = 0;
+    if (!dm_line) return 0;
+    for (i = 0; i < n; i++) {
+        uint32_t k = c[i].folder;
+        if (k != ~0u && k != last && k < nf) dm_line_add(&f[k], 1);
+        last = k;
+        if (k == ~0u || k >= nf || *f[k].open) dm_line_add(&c[i], 0);
+    }
+    return dm_lines;
+}
+static int dsm_v_cheat(int n, const char **name, const char **note, int *folder)
+{
+    if (n < 0 || n >= dm_lines) { *name = *note = ""; *folder = 0; return 0; }
+    *folder = dm_line[n].folder;
+    if (*folder) {
+        dm_folder *f = dm_line[n].p;
+        *name = f->name; *note = f->note;
+        return *f->open;
+    }
+    *name = ((dm_cheat *)dm_line[n].p)->name; *note = ((dm_cheat *)dm_line[n].p)->note;
+    return *((dm_cheat *)dm_line[n].p)->on;
+}
+static int dm_cheat_flip(int k)
+{
+    if (k < 0 || k >= dm_lines) return 0;
+    if (dm_line[k].folder) *((dm_folder *)dm_line[k].p)->open ^= 1;
+    else { *((dm_cheat *)dm_line[k].p)->on ^= 1; dm_cheat_dirty = 1; }
+    return 1;
+}
+
+/* ---- pictures and the rest */
+static const unsigned short *dsm_v_shot(int slot, int i)
+{
+    int n;
+    if (slot < 0) return dm_game[i];
+    if (slot != dm_shot_slot) {                /* read from the card once per slot */
+        dm_shot_slot = slot;
+        dm_shot_ok = 0;
+        for (n = 0; n < 60 && savestate_busy; n++) usleep(50000);
+        if (dm_shot[0] && dm_shot[1] && dm_state_time(slot)) {
+            memset(dm_shot[0], 0, 0x18000);
+            memset(dm_shot[1], 0, 0x18000);
+            ((nds_load_state_index)FUN_LOAD_STATE_INDEX)((void *)VAR_SYSTEM, slot, dm_shot[0], dm_shot[1], 1);
+            dm_shot_ok = 1;
+        }
+    }
+    return dm_shot_ok ? dm_shot[i] : NULL;
+}
+static void dsm_v_slot(int slot, char *o, int n)
+{
+    time_t t = dm_state_time(slot);
+    struct tm *m;
+    o[0] = 0;
+    if (t && (m = localtime(&t))) snprintf(o, n, "%02d/%02d/%02d  %02d:%02d", m->tm_mday, m->tm_mon + 1, m->tm_year % 100, m->tm_hour, m->tm_min);
+}
+static int dsm_v_num(int id) { int lo, hi; return dm_get(id, &lo, &hi); }
+static void dsm_v_status(char *l, int ls, char *c, int cs, int *bat)
+{
+    time_t t = time(NULL);
+    struct tm *m = localtime(&t);
+    FILE *f = fopen("/tmp/percBat", "r");
+    snprintf(l, ls, "%s", DS_NAME);
+    snprintf(c, cs, "%02d:%02d", m ? m->tm_hour : 0, m ? m->tm_min : 0);
+    *bat = -1;
+    if (f) {
+        if (fscanf(f, "%d", bat) != 1 || *bat > 100) *bat = *bat == 500 ? 100 : -1;     /* 500: OnionOS's "charging" */
+        fclose(f);
+    }
+}
+/* letters outside the ones that come made (Chinese...): the layer's font, kept once drawn */
+static int dsm_v_other(unsigned int cp, int font, const unsigned char **px, int *w, int *h, int *l, int *t, int *adv, int *stride)
+{
+    static struct { unsigned int cp; int w, h; unsigned char *px; } tab[256];
+    unsigned int k = (cp * 2654435761u) >> 24, i;
+    char s[5] = {0};
+    if (!nds.font || cp < 0x80) return 0;
+    for (i = 0; i < 256 && tab[(k + i) & 255].cp && tab[(k + i) & 255].cp != cp; i++) ;
+    if (i == 256) return 0;
+    k = (k + i) & 255;
+    if (!tab[k].cp) {
+        SDL_Color col = { 255, 255, 255, 255 };
+        SDL_Surface *g;
+        int x, y;
+        if (cp < 0x800) { s[0] = 0xc0 | cp >> 6; s[1] = 0x80 | (cp & 63); }
+        else if (cp < 0x10000) { s[0] = 0xe0 | cp >> 12; s[1] = 0x80 | (cp >> 6 & 63); s[2] = 0x80 | (cp & 63); }
+        else return 0;
+        g = TTF_RenderUTF8_Blended(nds.font, s, col);
+        if (!g) return 0;
+        tab[k].px = malloc(g->w * g->h);
+        if (!tab[k].px) { SDL_FreeSurface(g); return 0; }
+        for (y = 0; y < g->h; y++)
+            for (x = 0; x < g->w; x++) tab[k].px[y * g->w + x] = ((uint8_t *)g->pixels)[y * g->pitch + x * 4 + 3];
+        tab[k].w = g->w; tab[k].h = g->h; tab[k].cp = cp;
+        SDL_FreeSurface(g);
+    }
+    *px = tab[k].px; *w = tab[k].w; *h = tab[k].h; *l = 0; *stride = tab[k].w; *adv = tab[k].w * 16;
+    *t = (dsm_font[font].h - tab[k].h) / 2;
+    return 1;
+}
+static uint32_t dm_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+static void dm_show(void)
+{
+    SDL_Rect r = { 0, 0, FB_W, FB_H };
+    dsm_draw();
+    GFX_Copy(dsm_px, r, r, FB_W * 4, 0, E_MI_GFX_ROTATE_180);
+    GFX_Flip();
+}
+static uint8_t dm_orig[8];
+static void dm_drastic_menu(void *system, uint32_t file_dialog);
+static void dm_hook(int on)
+{
+    if (on) {
+        memcpy(dm_orig, (void *)FUN_MENU, 8);
+        detour_hook(FUN_MENU, (intptr_t)dm_drastic_menu);
+    } else {
+        memcpy((void *)FUN_MENU, dm_orig, 8);
+    }
+    __builtin___clear_cache((char *)FUN_MENU, (char *)FUN_MENU + 8);
+}
+/* in the place of DraStic's menu() */
+static void dm_drastic_menu(void *system, uint32_t file_dialog)
+{
+    static const struct { uint8_t bit, key; } K[] = {
+        { MYKEY_UP, DK_UP }, { MYKEY_DOWN, DK_DOWN }, { MYKEY_LEFT, DK_LEFT }, { MYKEY_RIGHT, DK_RIGHT }, { MYKEY_A, DK_A }, { MYKEY_B, DK_B },
+        { MYKEY_X, DK_X }, { MYKEY_L1, DK_L }, { MYKEY_R1, DK_R }, { MYKEY_L2, DK_L }, { MYKEY_R2, DK_R }
+    };
+    uint32_t prev, now, t0, rep = 0, rep_key = 0, last;
+    int i, r = DR_STAY, dirty = 1, menu_down = 0;
+    char b[MAX_PATH * 2];
+
+    if (file_dialog || !DS_NAME[0]) {          /* no game: DraStic's own, to choose one */
+        dm_hook(0);
+        ((void (*)(void *, uint32_t))FUN_MENU)(system, file_dialog);
+        dm_hook(1);
+        return;
+    }
+    for (i = 0; i < 100 && nds.update_screen; i++) usleep(1000);
+    nds.menu.enable = 1;
+    dsm_w = FB_W;
+    dsm_h = FB_H;
+    if (!dsm_px) dsm_px = malloc(FB_W * FB_H * 4);
+    for (i = 0; i < 2; i++) {
+        dm_game[i] = malloc(0x18000);
+        dm_shot[i] = malloc(0x18000);
+        if (dm_game[i]) ((nds_screen_copy16)FUN_SCREEN_COPY16)(dm_game[i], i);
+    }
+    dm_shot_slot = -1;
+    dm_cfg_dirty = dm_cheat_dirty = dm_reset = 0;
+    dm_local_path(b, sizeof(b));
+    dm_local = dm_exists(b);
+    dm_clock = dm_clock0 = get_cpuclock();
+    if (DS_C(C_SLOT) > 9) DS_C(C_SLOT) = 0;
+    dsm_pg = dsm_sub = dsm_ask = 0;
+    dsm_sel[0] = 0;
+    dsm_msg[0] = 0;
+    prev = mmiyoo_keys();
+    last = dm_ms();
+    while (r == DR_STAY && dsm_px) {
+        if (dirty) {
+            dm_show();
+            dirty = 0;
+        }
+        usleep(3000);
+        now = mmiyoo_keys();
+        t0 = dm_ms();
+        for (i = 0; i < (int)(sizeof(K) / sizeof(K[0])) && r == DR_STAY; i++) {
+            uint32_t m = 1u << K[i].bit;
+            int hit = (now & m) && !(prev & m);
+            if (hit) {
+                rep_key = m;
+                rep = t0 + 320;
+            } else if ((now & m) && rep_key == m && K[i].key <= DK_RIGHT && (int32_t)(t0 - rep) >= 0) {
+                hit = 1;
+                rep = t0 + 65;
+            }
+            if (hit) {
+                r = dsm_key(K[i].key);
+                dirty = 1;
+            }
+        }
+        if ((now & ~prev) & (1u << MYKEY_MENU)) menu_down = 1;
+        if (menu_down && ((prev & ~now) & (1u << MYKEY_MENU))) r = DR_CLOSE;   /* a click on MENU (not the one that opened it) */
+        if ((prev & ~now) & rep_key) rep_key = 0;
+        if (prev == now && t0 - last > 5000) {                   /* the clock */
+            last = t0;
+            dirty = 1;
+        }
+        prev = now;
+    }
+    if (dm_clock != dm_clock0) set_cpuclock(dm_clock);
+    if (dm_cheat_dirty) {
+        ((void (*)(uint32_t))0x080a3290)(DS_CARD + 0x14);        /* update_cheat_listing */
+        ((void (*)(uint32_t))0x080a2120)(DS_CARD + 0x14);        /* set_active_cheats */
+    }
+    if (dm_cfg_dirty) {
+        if (dm_local) snprintf(b, sizeof(b), "%s.cfg", DS_NAME);
+        ((void (*)(uint32_t, const char *, uint32_t))0x08097d48)(DS_SYS, dm_local ? b : "drastic.cfg", dm_local);   /* save_config_file */
+    }
+    free(dm_line);
+    dm_line = NULL;
+    for (i = 0; i < 2; i++) {
+        free(dm_shot[i]);
+        dm_shot[i] = NULL;
+    }
+    /* as DraStic does when its menu closes */
+    ((void (*)(uint32_t, uint32_t))0x080a65d0)(DS_SYS + 0x1566000, 0);     /* audio_revert_pause_state */
+    ((void (*)(void))0x080a9328)();                                        /* clear_gui_actions */
+    ((void (*)(uint32_t))0x08097320)(DS_CFG);                              /* config_update_settings */
+    ((nds_set_screen_menu_off)FUN_SET_SCREEN_MENU_OFF)();
+    mmiyoo_keys_clear();
+    need_reload_bg = RELOAD_BG_COUNT;
+    nds.menu.enable = 0;
+    if (dm_reset == 2) ((void (*)(uint32_t))FUN_QUIT)(DS_SYS);             /* does not come back */
+    if (dm_reset == 1) ((void (*)(uint32_t))0x08007798)(DS_SYS);           /* reset_system */
+    for (i = 0; i < 2; i++) {
+        free(dm_game[i]);
+        dm_game[i] = NULL;
+    }
+    if (dm_reset == 1) ((void (*)(uint32_t, int))0x08003dbc)(DS_SYS + 0x2aeacc0, 0);   /* longjmp to its main loop */
+}

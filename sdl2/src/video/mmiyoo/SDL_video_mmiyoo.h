@@ -285,7 +285,7 @@
 #define DEF_LANG_LANG               "english"
 #define LANG_FILE_LEN               16
 #define MAX_LANG_FILE               32
-#define MAX_LANG_LINE               128
+#define MAX_LANG_LINE               512
 #define MAX_MENU_LINE               128
 
 #define NDS_DRASTIC_MENU_MAIN           1

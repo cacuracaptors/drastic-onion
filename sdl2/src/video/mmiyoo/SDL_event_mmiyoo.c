@@ -435,7 +435,28 @@ int EventUpdate(void *data)
 #endif
 
         if (event_fd > 0) {
-            if (read(event_fd, &ev, sizeof(struct input_event))) {
+            /* everything that came since the last time, not one event per 1/60 s (a press is two events: two buttons
+               pressed together arrived 2 frames apart). The same key twice waits for the next time, so that no press is lost. */
+            static struct input_event held;
+            static int has_held = 0;
+            uint16_t seen[16];
+            int seen_n = 0, seen_i = 0;
+
+            while (has_held || (read(event_fd, &ev, sizeof(struct input_event)) == sizeof(struct input_event))) {
+                if (has_held) {
+                    ev = held;
+                    has_held = 0;
+                }
+                if ((ev.type == EV_KEY) && (ev.value != 2)) {
+                    for (seen_i = 0; (seen_i < seen_n) && (seen[seen_i] != ev.code); seen_i++) {
+                    }
+                    if ((seen_i < seen_n) || (seen_n == 16)) {
+                        held = ev;
+                        has_held = 1;
+                        break;
+                    }
+                    seen[seen_n++] = ev.code;
+                }
                 if ((ev.type == EV_KEY) && (ev.value != 2)) {
                     //printf(PREFIX"code:%d, value:%d\n", ev.code, ev.value);
                     if (ev.code == l1)      { set_key(MYKEY_L1,    ev.value); }
@@ -679,6 +700,7 @@ int EventUpdate(void *data)
                                 reload_pen();
                             }
                         }
+#ifndef MMIYOO
                         else {
                             nds.menu.sel+= 1;
                             if (nds.menu.sel >= nds.menu.max) {
@@ -692,12 +714,17 @@ int EventUpdate(void *data)
                                 SDL_SendKeyboardKey(SDL_RELEASED, SDLK_e);
                             }
                         }
+#endif
                         set_key(MYKEY_Y, 0);
                     }
 
 #ifndef FUNKEYS
                     if (hotkey_mask && hit_hotkey(MYKEY_START)) {
 #if defined(MMIYOO) || defined(QX1000)
+#ifdef MMIYOO
+                        /* one menu for everything (SDL_dsmenu_mmiyoo.h), opened as MENU+SELECT does */
+                        set_key(MYKEY_MENU_ONION, 1);
+#else
                         if (nds.menu.enable == 0) {
 #ifdef QX1000
                             update_wayland_res(640, 480);
@@ -708,6 +735,7 @@ int EventUpdate(void *data)
                             hotkey = 0;
                             pre_keypad_bitmaps = evt.keypad.bitmaps = 0;
                         }
+#endif
 #endif
 
 #if defined(TRIMUI) || defined(PANDORA) || defined(QX1000)
@@ -804,6 +832,27 @@ int EventUpdate(void *data)
     
     return 0;
 }
+
+#ifdef MMIYOO
+/* for the menu, which reads the buttons itself */
+uint32_t mmiyoo_keys(void)
+{
+    return evt.keypad.bitmaps;
+}
+
+void mmiyoo_keys_clear(void)
+{
+    int cc = 0;
+
+    SDL_SemWait(event_sem);
+    for (cc=0; cc<=MYKEY_LAST_BITS; cc++) {
+        SDL_SendKeyboardKey(SDL_RELEASED, SDL_GetScancodeFromKey(code[cc]));
+    }
+    hotkey = 0;
+    pre_keypad_bitmaps = evt.keypad.bitmaps = 0;
+    SDL_SemPost(event_sem);
+}
+#endif
 
 void MMIYOO_EventInit(void)
 {
