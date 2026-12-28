@@ -1,6 +1,7 @@
 /* 19. the lighting itself: gl_light(DraStic's frame, colours out).
    A light's specular part is left out when the material's colour for it is black (it would add 0).
-   bench/light_test.c compares it with the version that computes everything. */
+   Mini Plus, 1 light, material without shine: 333 -> 260 ns for 4 vertices, 1939 -> 1480 for 32; with shine the same.
+   (32-bit products for the matrix were slower than the 64-bit ones.) bench/light_test.c compares it with the version that computes everything. */
 static void gl_light(u8 *sp, unsigned short *out)
 {
     u8 *g = *(u8 **)(sp + 0x10), *g9 = g + 0x9000;

@@ -71,7 +71,6 @@ static void gl_light(u8 *sp, unsigned short *out)
 }
 #undef gl_light
 #include "../light.h"
-#include "light3.h"
 static u32 x = 99; static u32 rnd(void) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
 static s64 now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 static u8 G[0xa000] __attribute__((aligned(16))), sp[256] __attribute__((aligned(16)));
@@ -97,14 +96,14 @@ int main(void)
         fill(n, rnd() % 3, rnd() & 1, rnd() & 15);
         memset(a, 7, sizeof a); memset(b, 7, sizeof b);
         gl_light_old(sp, a); gl_light(sp, b);
-        bad += memcmp(a, b, sizeof a) != 0; gl_light_3(sp, b); bad += memcmp(a, b, sizeof a) != 0;
+        bad += memcmp(a, b, sizeof a) != 0;
     }
     printf("luz: %u chamadas, %u diferentes\n", N, bad);
     for (k = 0; k < 6; k++) {
-        u32 li = k < 4 ? 1 : 15; s64 t0, t1, t2, t3; u32 n = (k & 1) ? 32 : 4;
+        u32 li = k < 4 ? 1 : 15; s64 t0, t1, t2; u32 n = (k & 1) ? 32 : 4;
         fill(n, 0, k >= 2, li); for (i = 0; i < 12; i++) ((unsigned short *)(G + 0x9714))[i] |= 1; G[0x9a96] = 0;
-        t0 = now(); for (i = 0; i < 40000; i++) gl_light_old(sp, a); t1 = now(); for (i = 0; i < 40000; i++) gl_light(sp, b); t2 = now(); for (i = 0; i < 40000; i++) gl_light_3(sp, b); t3 = now();
-        printf("%u luz(es), %u vertices, brilho %s: %lld -> %lld / %lld ns\n", li == 1 ? 1 : 4, n, k >= 2 ? "sim" : "nao", (t1 - t0) / 40000, (t2 - t1) / 40000, (t3 - t2) / 40000);
+        t0 = now(); for (i = 0; i < 40000; i++) gl_light_old(sp, a); t1 = now(); for (i = 0; i < 40000; i++) gl_light(sp, b); t2 = now();
+        printf("%u luz(es), %u vertices, brilho %s: %lld -> %lld ns\n", li == 1 ? 1 : 4, n, k >= 2 ? "sim" : "nao", (t1 - t0) / 40000, (t2 - t1) / 40000);
     }
     return 0;
 }
