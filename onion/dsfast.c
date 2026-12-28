@@ -336,7 +336,8 @@ static u32 tex_n, tex_us;
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
-static volatile int hold_on;       /* the 30-fps pairs, or the 3D of one screen every second frame */
+static volatile int hold_on;       /* a picture for the screen every second frame, no more: 30-fps pairs, 3D on both screens */
+static u32 left_hist;              /* 1: the frame brought no picture (the same as before, or left out) */
 static volatile u32 pic_drawn;     /* the frame whose lines were drawn last */
 static int rep_set;                /* SKIP_NEXT was set by k2_lines, for the frame that ends here only */
 static u32 f3d_xn[8], f3d_xbad[8], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
@@ -639,11 +640,12 @@ void dsfast_system_frame_sync(void *sys)
 #endif
     frame_ready();
     sync_count++;
+    left_hist = left_hist << 1 | (F(sys, SKIP_NEXT) != 0);
     if (rep_set)
         rep_set = F(sys, SKIP_NEXT) = 0;
     frame_sync(sys, work_us);
     alt_follow(sys);
-    hold_on = alt_cur != 0 || (pr_hist & 0xff) == 0x55 || (pr_hist & 0xff) == 0xaa;
+    hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10;
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
     if (prof_on)
