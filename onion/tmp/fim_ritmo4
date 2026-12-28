@@ -1,0 +1,18 @@
+# regra nova do pular quadros automatico. O = desligado, F = 22 ms fixo, A = conforme o peso (45 ms se o jogo da conta), R = A + alternado no peso continuo
+NL=$D/libdsfast_auto.so
+modo() { sed -i "s/^frameskip_type = .*/frameskip_type = $1/; s/^frameskip_value = .*/frameskip_value = 1/; s/^hires_3d = .*/hires_3d = $2/" config/drastic.cfg "config/$GT.cfg"; }
+um() { # jogo clock regra rodada alta
+    CLK=$2; m=2; unset DSFAST_LATE DSFAST_LATEHI
+    case $3 in O) m=0; export DSFAST_AUTO=0 ;; F) export DSFAST_AUTO=0 ;; A) export DSFAST_AUTO=1 ;; R) export DSFAST_AUTO=2 ;; esac
+    modo $m $5; t=$2_$3_$4; [ $5 = 0 ] && t=${t}_baixa
+    case $1 in
+    gta) unset DSFAST_ASYNCCPU; SEG=50; roda gta_$t $NL "$GT" $D/GTA_carro.dss $D/gta_carro.ir ;;
+    mk) export DSFAST_ASYNCCPU=0; SEG=50; roda mk_$t $NL "$MK" $D/MKDS_10_backup.dss $D/mkds_regis_1911.ir ;;
+    st) unset DSFAST_ASYNCCPU; SEG=78; roda st_$t $NL "$ST" $D/ST_10_regis.dss x ;;
+    esac
+}
+r=1; for ord in "O F A R" "R A F O"; do
+    for x in $ord; do um st 1600 $x $r 1; um gta 1800 $x $r 1; um gta 1600 $x $r 1; um mk 1400 $x $r 1; done; r=$((r+1))
+done
+for x in O F A; do um st 1600 $x 1 0; um gta 1600 $x 1 0; um mk 1600 $x 1 0; done
+exit 0
