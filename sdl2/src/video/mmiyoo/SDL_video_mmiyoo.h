@@ -279,6 +279,7 @@
 #define JSON_NDS_MENU_BG            "menu_bg"
 #define JSON_NDS_MENU_CURSOR        "menu_cursor"
 #define JSON_NDS_FAST_FORWARD       "fast_forward"
+#define JSON_NDS_HD_TEXTURES        "hd_textures"
 
 #define DEF_LANG_SLOT               0
 #define DEF_LANG_LANG               "english"

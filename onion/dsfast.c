@@ -640,6 +640,7 @@ static void term_setup(void)
 #endif
 }
 
+static void f3d_menu(void);
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
@@ -649,6 +650,7 @@ void dsfast_system_frame_sync(void *sys)
         term_real(15);
     vs_setup();
     nice_follow();
+    f3d_menu();
     s64 work_us = sync_end_us ? t - sync_end_us - vid_wait_frame : 0;
     vid_wait_frame = 0;
     int counted = sync_end_us && work_us < 200000;   /* not after a menu or a load */
@@ -900,6 +902,7 @@ static void k2_keep(int kind);
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_why[8];
+static const char *f3d_tex_name(void);
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -917,6 +920,7 @@ static void write_log(void)
     log_printf(f, "time: %u s, frames emulated: %u (%u.%u per s), screen flips: %u\n", secs, frames_n,
             fps10 / 10, fps10 % 10, flip_n);
     log_printf(f, "flips that waited for the previous one: %u (%u ms in all)\n", flip_waits, flip_wait_us / 1000);
+    log_printf(f, "HD textures: %s\n", f3d_tex_name());
     log_printf(f, "blur: %s\n", !sdl_down_scale ? "unknown" : *sdl_down_scale ? "off (Pixel)" : "on");
     {
         int model = 0;
@@ -2174,11 +2178,23 @@ static int f3d_draw_0e_neon(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, 
 }
 
 
-/* the drawing is in f3d_draw.c (compiled with GCC 14 -O3). TEST: DSFAST_F3DV=5 or 8 draws with an older version */
+/* the drawing is in f3d_draw.c (compiled with GCC 14 -O3). TEST: DSFAST_F3DV=5 or 8 draws with an older version.
+   "HD Textures" in the SDL layer's menu: Fast (default) draws the rows whose texture is stretched 2x or more every 2
+   pixels (idea of Regis, from his port of Ocarina of Time): Mario Kart DS 13.7 -> 13.25 ms per frame, frames over
+   16.7 ms -40%; GTA Chinatown Wars the same. The outlines and the depth do not change. Full: every pixel.
+   DSFAST_F3DV=9 Full, 10 Fast, whatever the menu says. */
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 extern f3d_fn f3d_pick(int v) __attribute__((visibility("hidden")));
-static int f3d_ver = 9;
+static int f3d_ver = 10;
 static f3d_fn f3d_draw;
+static int *f3d_fast_tex;          /* the choice in the menu (libSDL2) */
+static const char *f3d_tex_name(void) { return !f3d_draw ? "not drawn here" : f3d_ver == 10 ? "fast" : "full"; }
+static void f3d_menu(void)         /* each frame, between two pictures */
+{
+    int v = f3d_fast_tex && !*f3d_fast_tex ? 9 : 10;
+    if (f3d_fast_tex && v != f3d_ver)
+        f3d_draw = f3d_pick(f3d_ver = v);
+}
 
 
 /* mode 8: record the 0x0a/0x0e calls (inputs, rows before, DraStic's rows after) for the offline bench */
@@ -2565,7 +2581,16 @@ static void f3d_setup(void)
     if (!e || (*e < '1' || *e > '8') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
-    { char *k = getenv("DSFAST_F3DV"); if (k && (*k == '5' || *k == '8' || *k == '9')) f3d_ver = *k - '0'; if (k && *k == '1') f3d_ver = 10; f3d_draw = f3d_pick(f3d_ver); }
+    {
+        char *k = getenv("DSFAST_F3DV");
+        int *(*get_ft)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_fast_textures");
+        if (k)
+            f3d_ver = *k == '1' ? 10 : *k - '0';
+        else if (get_ft)
+            f3d_fast_tex = get_ft();
+        f3d_draw = f3d_pick(f3d_ver);
+        f3d_menu();
+    }
     f3d_timed = f3d_mode >= 5 && f3d_mode <= 7;
     { char *k = getenv("DSFAST_F3DCASES"); if (k) { f3d_cases = 0; for (; *k; k++) f3d_cases |= *k == 'e' ? 1 : *k == 'a' ? 2 : *k == 'f' ? 4 : *k == 'b' ? 8 : 0; } }
     if (f3d_mode == 8) {   /* DSFAST_F3DDUMP: how many calls to record, in thousands */

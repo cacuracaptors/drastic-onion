@@ -82,6 +82,8 @@ static size_t dup_size_keep = 0;
 int FONT_SIZE = 0;
 int show_fps = 0;
 int down_scale = 1;
+/* high-resolution 3D: 1 = libdsfast draws stretched textures every 2 pixels (faster), 0 = every pixel */
+static int fast_textures = 1;
 int savestate_busy = 0;
 SDL_Surface *fps_info = NULL;
 
@@ -1828,6 +1830,11 @@ __attribute__((visibility("default"))) int *mmiyoo_get_down_scale(void)
     return &down_scale;
 }
 
+__attribute__((visibility("default"))) int *mmiyoo_get_fast_textures(void)
+{
+    return &fast_textures;
+}
+
 static inline int is_dup_ptr(const void *ptr)
 {
     uintptr_t p = (uintptr_t)ptr;
@@ -2311,6 +2318,12 @@ static int read_config(void)
         nds.menu.show_cursor = json_object_get_int(jval);
     }
 
+    fast_textures = 1;
+    json_object_object_get_ex(jfile, JSON_NDS_HD_TEXTURES, &jval);
+    if (jval) {
+        fast_textures = json_object_get_int(jval) ? 1 : 0;
+    }
+
     nds.fast_forward = 6;
     json_object_object_get_ex(jfile, JSON_NDS_FAST_FORWARD, &jval);
     if (jval) {
@@ -2421,6 +2434,7 @@ static int write_config(void)
     json_object_object_add(jfile, JSON_NDS_MENU_BG, json_object_new_int(nds.menu.sel));
     json_object_object_add(jfile, JSON_NDS_MENU_CURSOR, json_object_new_int(nds.menu.show_cursor));
     json_object_object_add(jfile, JSON_NDS_FAST_FORWARD, json_object_new_int(nds.fast_forward));
+    json_object_object_add(jfile, JSON_NDS_HD_TEXTURES, json_object_new_int(fast_textures));
 
     json_object_to_file_ext(nds.cfg.path, jfile, JSON_C_TO_STRING_PRETTY);
     json_object_put(jfile);
@@ -5493,6 +5507,7 @@ static int lang_prev(void)
 enum {
     MENU_LANG = 0,
     MENU_CPU,
+    MENU_HD_TEXTURES,
     MENU_OVERLAY,
     MENU_DIS,
     MENU_DIS_ALPHA,
@@ -5513,6 +5528,7 @@ enum {
 static const char *MENU_ITEM[] = {
     "Language",
     "CPU",
+    "HD Textures",
     "Overlay",
     "Display",
     "Alpha",
@@ -5595,6 +5611,9 @@ int handle_menu(int key)
             break;
         case MENU_SWAP_R1R2:
             nds.swap_r1r2 = 0;
+            break;
+        case MENU_HD_TEXTURES:
+            fast_textures = 1;
             break;
         case MENU_OVERLAY:
             if (nds.overlay.sel < nds.overlay.max) {
@@ -5682,6 +5701,9 @@ int handle_menu(int key)
             break;
         case MENU_SWAP_R1R2:
             nds.swap_r1r2 = 1;
+            break;
+        case MENU_HD_TEXTURES:
+            fast_textures = 0;
             break;
         case MENU_OVERLAY:
             if (nds.overlay.sel > 0) {
@@ -5919,6 +5941,9 @@ int handle_menu(int key)
             break;
         case MENU_SWAP_R1R2:
             sprintf(buf, "%s", to_lang(nds.swap_r1r2 ? "Yes" : "No"));
+            break;
+        case MENU_HD_TEXTURES:
+            sprintf(buf, "%s", to_lang(fast_textures ? "Fast" : "Full"));
             break;
         case MENU_OVERLAY:
             if (nds.overlay.sel < nds.overlay.max) {
