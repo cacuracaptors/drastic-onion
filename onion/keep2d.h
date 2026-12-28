@@ -130,6 +130,12 @@ static int k2_key(u8 *v, k2_sum *s)
     return 1;
 }
 /* the end of dsfast_l2x_line: this line can be kept */
+/* k2_free: the 16-column groups of the line with no 2D over the 3D; k2_gap: frames to wait after one of them had no 3D */
+static unsigned short k2_free[192];
+static u8 k2_gap[192];
+static int k2_runs = 1;
+static u32 k2_nfree, k2_nline, k2_ngap;
+HIDDEN extern int dsfast_l2x_runs(u8 *d, const u8 *a, const u8 *t, const u8 *m, u32 g);
 static void k2_keep(int kind)
 {
     if (k2_y < 0)
@@ -138,6 +144,15 @@ static void k2_keep(int kind)
         __builtin_memcpy(k2_pl[k2_y], l2x_pl, 768);
         __builtin_memcpy(k2_pl[k2_y] + 768, l2x_m, 256);
         k2_kind[k2_y] = 2;
+        {
+            u32 i, g = 0;
+            for (i = 0; i < 16; i++) {
+                const u32 *m = (const u32 *)(l2x_m + 16 * i);
+                g |= (u32)((m[0] & m[1] & m[2] & m[3]) == ~0u) << i;
+            }
+            k2_free[k2_y] = (unsigned short)g;
+            k2_gap[k2_y] = 0;
+        }
     } else if (!k2_kind[k2_y])
         k2_kind[k2_y] = 1;
 }
@@ -156,6 +171,19 @@ static int k2_line(u8 *v, u8 *d0, u8 *d1, u32 y)
     if (y < 191)
         for (i = 0; i < 1024; i += 64)
             __asm__ volatile("pld [%0]" :: "r"(t + 1024 + i));
+    if (k2_runs && k2_free[y]) {
+        u32 g = k2_free[y];
+        if (k2_gap[y])
+            k2_gap[y]--;
+        else {
+            k2_nline++;
+            k2_nfree += (u32)__builtin_popcount(g);
+            if (dsfast_l2x_runs(d0, p3, t, t + 768, g) && dsfast_l2x_runs(d1, p3 + 2048, t, t + 768, g))
+                return 1;
+            k2_gap[y] = 30;
+            k2_ngap++;
+        }
+    }
     if (dsfast_l2x_mixed(d0, p3, t, t + 768) && dsfast_l2x_mixed(d1, p3 + 2048, t, t + 768))
         return 1;
     l2x_skip = 3;
@@ -243,6 +271,8 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
 static void k2_init(void)
 {
     const char *e = getenv("DSFAST_K2D");
+    if (getenv("DSFAST_K2R"))      /* TEST */
+        k2_runs = 0;
     if (e)
         k2_mode = e[0] - '0';
     if (!k2_mode)
