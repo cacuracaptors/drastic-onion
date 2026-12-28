@@ -407,7 +407,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
-static u32 vrj_calls, vrj_pages, vrj_split;
+static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
 static volatile int hold_on;       /* the 30-fps pairs, or the 3D of one screen every second frame */
@@ -1157,7 +1157,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1568,6 +1568,45 @@ static void pic_there(void)
     }
 }
 static u32 pr_waited;
+/* 3D on both screens, both in sight, high resolution: waiting for the 3D before the lines (alt_cur 3) shows the right picture
+   but leaves no time for the two cores to work together (Spirit Tracks 46 -> 33 frames/s). With a third picture the 3D
+   can come 2 frames late instead of DraStic's 1: an even number, so it is the 3D of the screen being drawn, and nobody
+   waits more than before. TEST: DSFAST_TRI=0. */
+#define V3D_SCAN(W) (*(u8 **)((W) + 0x249398))
+static int tri_mode = 1, tri_have;
+static u8 *tri_buf, *tri_new, *tri_old, *tri_keep;
+static int tri_on(void) { return alt_cur == 3 && tri_buf && tri_have >= 2; }
+/* which picture the 3D is drawn into: neither the last one nor, here, the one before (the original has 2 of them) */
+__attribute__((used)) static u8 *tri_choose(u32 *f, u8 *a)
+{
+    u8 *scan = (u8 *)f[22], *b = a + 0xc0000, *to = scan == a ? b : a;
+    if (tri_buf && alt_cur == 3)
+        to = tri_new != a && tri_old != a ? a : tri_new != b && tri_old != b ? b : tri_buf;
+    f[21] = (u32)to;
+    return to;
+}
+__attribute__((naked)) static void tri_stub(void)
+{
+    __asm__("mov r0, r3\n\tmov r1, r7\n\tbl tri_choose\n\t"
+            "movw r12, #0x843c\n\tmovt r12, #0x0807\n\tbx r12\n");
+}
+/* a new 3D picture is finished */
+static void tri_there(u8 *W)
+{
+    u8 *s = V3D_SCAN(W);
+    if (s == tri_new)
+        return;
+    tri_old = tri_new;
+    tri_new = s;
+    tri_have = alt_cur == 3 ? tri_have + 1 : 0;
+}
+static void tri_setup(void)
+{
+    if (getenv("DSFAST_TRI") || *(u32 *)0x0807841cu != 0xe5932058u || *(u32 *)0x08078420u != 0xe1570002u || !(tri_mode))
+        return;
+    patch(0x0807841cu, (void *)tri_stub);
+    tri_mode = 2;
+}
 static void early3d(void)                /* before the lines of a frame, engine A */
 {
     pr_kept = 1;
@@ -1578,8 +1617,20 @@ static void early3d(void)                /* before the lines of a frame, engine 
         pr_pend = 0;
         pic_there();
     }
-    if (alt_cur == 3 && CFG(g_sys, CFG_THREADED_3D))
+    if (tri_on()) {
+        u8 *W = (u8 *)g_sys + 0x26aff80 + 0x103cc0;
+        tri_keep = V3D_SCAN(W);            /* put back by late3d */
+        V3D_SCAN(W) = tri_old;
+        tri_n++;
+    } else if (alt_cur == 3 && CFG(g_sys, CFG_THREADED_3D))
         wait3d((u8 *)g_sys + 0x26aff80 + 0x103cc0);
+}
+static void late3d(void)                 /* after them */
+{
+    if (tri_keep) {
+        V3D_SCAN((u8 *)g_sys + 0x26aff80 + 0x103cc0) = tri_keep;
+        tri_keep = 0;
+    }
 }
 #include "line2x.h"
 #include "keep2d.h"
@@ -1784,10 +1835,20 @@ static void split_finish_rendering(void *v3d)
     t0 -= pr_waited;
     pr_waited = 0;
     pic_there();
+    if (tri_mode == 2) {
+        if (alt_cur == 3 && !tri_buf && *(u32 *)(*(u8 **)((u8 *)g_sys + 0x26aff80 + 4) + 0x49c)) {
+            u8 *m = (u8 *)malloc(0xc0000 + 128);
+            tri_buf = m ? (u8 *)(((u32)m + 127) & ~127u) : 0;
+            if (!m)
+                tri_mode = 0;
+        }
+    }
 #ifdef DSFAST_WAITS
     wt_fin_begin(t0);
 #endif
     wait3d(v3d);
+    if (tri_mode)
+        tri_there((u8 *)v3d);
 #ifdef DSFAST_WAITS
     wt_fin_end();
 #endif
@@ -2170,6 +2231,7 @@ static void split_setup(void)
     patch(FN_VIDEO_3D_FINISH_RENDERING, (void *)split_finish_rendering);
     ov_setup();
     vram_join_setup();
+    tri_setup();
 }
 
 /* ------------------------------------------------------------------ 18. 3D 4x skipped-frame copy bypass

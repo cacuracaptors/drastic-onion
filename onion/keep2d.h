@@ -280,6 +280,8 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
         pic_drawn = sync_count;
     }
     ((void (*)(u8 *, u32, u32, u8 *))(void *)k2_tramp)(v, first, last, cap);
+    if (!v[0x97])
+        late3d();
     if (k2_on == 1) {
         k2_save(v, &k2_st[192]);
         k2_rec = s;
