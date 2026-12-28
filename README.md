@@ -65,8 +65,9 @@ All details, with the measurements behind each one, are in the comments at the t
 8. **Hidden screen not drawn** in single-screen layouts (and its 3D not rendered when nothing reads it back).
 9. **DraStic menus with less lag**.
 11. **3D split over both cores** only while the emulation keeps waiting for the 3D (3D on both screens).
-12. **Frameskip only for real peaks**: a frame is skipped only when the emulation is more than 6 ms late
-    (DraStic: 3 ms). Spirit Tracks' opening at 1600 MHz: frames shown per second 51.7 -> 54.7, no slowdown.
+12. **Frameskip only for real peaks**: a frame is skipped only when the emulation is more than 22 ms late
+    (DraStic: 3 ms; 6 ms until RC1). In high resolution, 6 -> 22 ms: GTA Chinatown Wars at 1800 MHz 58 -> 15 frames
+    skipped in a minute, Spirit Tracks' opening at 1600 MHz 2128 -> 1876, at the same game speed.
 13. **A clock that never jumps back**: DraStic's own clock jumped back ~71 minutes every ~71.6 minutes of play
     and whenever the system time changed, which froze the game (fixed in Beta 2, reported and fixed by
     Kmieciu4ever).
