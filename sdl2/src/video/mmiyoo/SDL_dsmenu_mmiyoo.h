@@ -115,7 +115,6 @@ static int dm_get(int id, int *lo, int *hi)
     case MI_POSITION: *hi = 3; return nds.alpha.pos;
     case MI_OVERLAY: *hi = nds.overlay.max; return nds.overlay.sel >= nds.overlay.max ? 0 : nds.overlay.sel + 1;
     case MI_WALL: *hi = nds.theme.max; return nds.theme.sel >= nds.theme.max ? 0 : nds.theme.sel + 1;
-    case MI_HDTEX: return fast_textures ? 0 : 1;
     case MI_SKIPTYPE: *hi = 2; return (int)DS_C(C_SKIPTYPE);
     case MI_SKIPVAL: *lo = 1; *hi = 9; return (int)DS_C(C_SKIPVAL);
     case MI_CPU: *lo = nds.mincpu / 50; *hi = nds.maxcpu / 50; return (int)((dm_clock + 25) / 50);
@@ -157,7 +156,6 @@ static void dm_set(int id, int v)
     case MI_POSITION: nds.alpha.pos = v; break;
     case MI_OVERLAY: nds.overlay.sel = v ? v - 1 : nds.overlay.max; reload_overlay(); break;
     case MI_WALL: nds.theme.sel = v ? v - 1 : nds.theme.max; break;
-    case MI_HDTEX: fast_textures = !v; break;
     case MI_SKIPTYPE: dm_cfg_set(C_SKIPTYPE, (uint32_t)v); break;
     case MI_SKIPVAL: dm_cfg_set(C_SKIPVAL, (uint32_t)v); break;
     case MI_CPU: dm_clock = (uint32_t)v * 50; break;
@@ -198,7 +196,6 @@ static int dsm_v_disabled(int id)
     case MI_ALT: return nds.hres_mode != 0;
     case MI_ALPHA: case MI_POSITION: return !t;
     case MI_BORDER: return !t || nds.alpha.val <= 0;
-    case MI_HDTEX: return !DS_C(C_HIRES);
     case MI_SKIPVAL: return !DS_C(C_SKIPTYPE);
     case MI_THREAD3D: return 0;
     }
@@ -256,7 +253,6 @@ static void dsm_v_text(int id, char *o, int n)
             if (p) *p = 0;
         }
         return;
-    case MI_HDTEX: s = v ? "Full" : "Fast"; break;
     case MI_EDGES: s = v ? "Off" : "On"; break;
     case MI_SKIPTYPE: s = DM_SKIP[v % 3]; break;
     case MI_CPU: snprintf(o, n, "%u MHz", (unsigned)dm_clock); return;

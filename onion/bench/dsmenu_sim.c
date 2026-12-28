@@ -5,7 +5,7 @@ static int V[1400];
 static char *lang[600]; static int nl;
 static const char *dsm_v_tr(const char *s) { int i, n = (int)strlen(s); for (i = 0; i < nl; i++) if (!strncmp(lang[i], s, n) && lang[i][n] == '=') return lang[i] + n + 1; return s; }
 static int dsm_v_hidden(int id) { return id == MI_WALL ? 0 : 0; }
-static int dsm_v_disabled(int id) { return id == MI_HDTEX && !V[MI_HIRES]; }
+static int dsm_v_disabled(int id) { return 0; }
 static const char *yn[] = { "Off", "On" };
 static void dsm_v_text(int id, char *o, int n)
 {
@@ -20,7 +20,6 @@ static void dsm_v_text(int id, char *o, int n)
     case MI_POSITION: snprintf(o, n, "Top right"); break;
     case MI_SKIPTYPE: snprintf(o, n, "Automatic"); break;
     case MI_SKIPVAL: snprintf(o, n, "1"); break;
-    case MI_HDTEX: snprintf(o, n, "%s", V[id] ? "Full" : "Fast"); break;
     case MI_APPLY: snprintf(o, n, "This game"); break;
     case MI_USER: snprintf(o, n, "Regis"); break;
     case MI_COLOR: snprintf(o, n, "%d", V[id]); break;

@@ -18,35 +18,26 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_draw_v9
 #define F3D_PERSP 5
 #include "f3d_v8.h"
-#undef F3D_NAME
-#define F3D_NAME f3d_draw_half
-#define F3D_HALFT 17
-#include "f3d_v8.h"
-/* the same three with toon, highlight, no texture and one depth for the whole polygon (Spirit Tracks: a third of its
+/* the same two with toon, highlight, no texture and one depth for the whole polygon (Spirit Tracks: a third of its
    pixels): functions of their own, so that the usual polygons do not pay for the questions */
 #define F3D_EXT
 #undef F3D_NAME
 #undef F3D_PERSP
-#undef F3D_HALFT
 #define F3D_NAME f3d_ext_v8
 #include "f3d_v8.h"
 #undef F3D_NAME
 #define F3D_NAME f3d_ext_v9
 #define F3D_PERSP 5
 #include "f3d_v8.h"
-#undef F3D_NAME
-#define F3D_NAME f3d_ext_half
-#define F3D_HALFT 17
-#include "f3d_v8.h"
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 HIDDEN f3d_xfn f3d_xpick(int v)
 {
-    return v == 5 ? 0 : v == 8 ? f3d_ext_v8 : v == 10 ? f3d_ext_half : f3d_ext_v9;
+    return v == 5 ? 0 : v == 8 ? f3d_ext_v8 : f3d_ext_v9;
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 HIDDEN f3d_fn f3d_pick(int v)
 {
     f3d_v8_init();
-    return v == 5 ? f3d_draw_v5 : v == 8 ? f3d_draw_v8 : v == 10 ? f3d_draw_half : f3d_draw_v9;
+    return v == 5 ? f3d_draw_v5 : v == 8 ? f3d_draw_v8 : f3d_draw_v9;
 }
 #include "line2x_draw.h"

@@ -23,11 +23,7 @@ static void f3d_v8_init(void)
    and alpha_combine[_depth][_fog]; ids = the polygon-id byte plane of the first row (rows of 512) */
 /* pass 1a for 8 (4) pixels, from c0, c1 = (s16)t << 16: w, depth test, depth value to write */
 #undef F3D_ROWS
-#ifdef F3D_HALFT   /* (these 3 can also be read from 1 pixel before the row) */
-#define F3D_ROWS(type, name, g) type name##_[528] __attribute__((aligned(16))), *const name = name##_ + g
-#else
 #define F3D_ROWS(type, name, g) type name[520] __attribute__((aligned(16)))
-#endif
 #undef F3D_1A_BODY
 #define F3D_1A_BODY \
             int32x4_t w_0, w_1; \
@@ -307,104 +303,6 @@ done_1a:
             vdG = vdupq_n_s16((short)(drg >> 16));
             vdB = vdupq_n_s16((short)dbb);
         }
-#ifdef F3D_HALFT   /* the texture is stretched 2x or more along the row: texel and colour every 2 pixels
-                      (even screen columns, so that the texels keep straight sides), depth of all */
-        if (!alpha && !gour && n >= F3D_HALFT && (u32)(du < 0 ? -du : du) <= 8 * n && (u32)(dvv < 0 ? -dvv : dvv) <= 8 * n) {
-            u32 o = x0 & 1, m = n + o, h = (m + 1) >> 1;
-            const short *t2 = ts - o;
-            const u8 *mk = msk - o;
-            const u32 *dn = dv - o;
-            u32 *c2 = cp - o, *d2 = dp - o;
-            if (o) {
-                ts[-1] = ts[0];
-                msk[-1] = 0;
-            }
-            for (k = 0; k < h; k += 8) {
-                int16x8_t t = vld2q_s16(t2 + 2 * k).val[0], u, v, s, tt;
-                u = vcombine_s16(vshr_n_s16(vshrn_n_s32(vmlal_s16(vU0, vdu, vget_low_s16(t)), 16), 3),
-                                 vshr_n_s16(vshrn_n_s32(vmlal_s16(vU0, vdu, vget_high_s16(t)), 16), 3));
-                v = vcombine_s16(vshr_n_s16(vshrn_n_s32(vmlal_s16(vV0, vdv, vget_low_s16(t)), 16), 3),
-                                 vshr_n_s16(vshrn_n_s32(vmlal_s16(vV0, vdv, vget_high_s16(t)), 16), 3));
-                if (sm == 0) s = vminq_s16(vmaxq_s16(u, z16), wm1);
-                else if (sm == 1) s = vandq_s16(u, wm1);
-                else s = vandq_s16(veorq_s16(u, vreinterpretq_s16_u16(vtstq_s16(u, wb))), wm1);
-                if (tm == 0) tt = vminq_s16(vmaxq_s16(v, z16), hm1);
-                else if (tm == 1) tt = vandq_s16(v, hm1);
-                else tt = vandq_s16(veorq_s16(v, vreinterpretq_s16_u16(vtstq_s16(v, hb))), hm1);
-                vst1q_u32(adr + k, vmlal_u16(vmovl_u16(vreinterpret_u16_s16(vget_low_s16(s))), vreinterpret_u16_s16(vget_low_s16(tt)), vtw));
-                vst1q_u32(adr + k + 4, vmlal_u16(vmovl_u16(vreinterpret_u16_s16(vget_high_s16(s))), vreinterpret_u16_s16(vget_high_s16(tt)), vtw));
-            }
-            if (paletted)
-                for (k = 0; k < h; k += 4) {
-                    u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
-                    u32 i0 = data[a0], i1 = data[a1], i2 = data[a2], i3 = data[a3];
-                    tex[k] = pal[i0]; tex[k + 1] = pal[i1]; tex[k + 2] = pal[i2]; tex[k + 3] = pal[i3];
-                }
-            else {
-                u32 *d32 = (u32 *)data;
-                for (k = 0; k < h; k += 4) {
-                    u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
-                    tex[k] = d32[a0]; tex[k + 1] = d32[a1]; tex[k + 2] = d32[a2]; tex[k + 3] = d32[a3];
-                }
-            }
-            for (k = 0; k < m; k += 16) {
-                uint8x8x4_t T = vld4_u8((u8 *)(tex + k / 2));
-                uint8x8_t ao, g;
-                uint8x8x2_t g2;
-                uint32x4x2_t e0, e1;
-                u32 q;
-                T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
-                T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
-                T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
-#ifdef F3D_EXT
-                if (high) {
-                    T.val[0] = vmin_u8(vadd_u8(T.val[0], har), v63);
-                    T.val[1] = vmin_u8(vadd_u8(T.val[1], hag), v63);
-                    T.val[2] = vmin_u8(vadd_u8(T.val[2], hab), v63);
-                }
-#endif
-                ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
-                g = vcgt_u8(ao, varef);
-                T.val[3] = vorr_u8(ao, vfog);
-                {
-                    uint8x8x2_t rg = vzip_u8(T.val[0], T.val[1]), ba = vzip_u8(T.val[2], T.val[3]);
-                    uint16x4x2_t lo = vzip_u16(vreinterpret_u16_u8(rg.val[0]), vreinterpret_u16_u8(ba.val[0])),
-                                 hi = vzip_u16(vreinterpret_u16_u8(rg.val[1]), vreinterpret_u16_u8(ba.val[1]));
-                    uint32x4_t p = vreinterpretq_u32_u16(vcombine_u16(lo.val[0], lo.val[1])), r2 = vreinterpretq_u32_u16(vcombine_u16(hi.val[0], hi.val[1]));
-                    e0 = vzipq_u32(p, p);
-                    e1 = vzipq_u32(r2, r2);
-                }
-                g2 = vzip_u8(g, g);
-                for (q = 0; q < 2 && k + 8 * q < m; q++) {
-                    u32 kk = k + 8 * q;
-                    uint8x8_t am = vand_u8(q ? g2.val[1] : g2.val[0], vld1_u8(mk + kk));
-                    uint32x4_t o0 = q ? e1.val[0] : e0.val[0], o1 = q ? e1.val[1] : e0.val[1], m0, m1;
-                    u64 all = vget_lane_u64(vreinterpret_u64_u8(am), 0);
-                    if (!all)
-                        continue;
-                    if (all == ~0ull) {
-                        vst1q_u32(c2 + kk, o0);
-                        vst1q_u32(c2 + kk + 4, o1);
-                        vst1q_u32(d2 + kk, vld1q_u32(dn + kk));
-                        vst1q_u32(d2 + kk + 4, vld1q_u32(dn + kk + 4));
-                        anyfull = 1;
-                        continue;
-                    }
-                    {
-                        int16x8_t w = vmovl_s8(vreinterpret_s8_u8(am));
-                        m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(w)));
-                        m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(w)));
-                    }
-                    anyv = vorrq_u32(anyv, vorrq_u32(m0, m1));
-                    vst1q_u32(c2 + kk, vbslq_u32(m0, o0, vld1q_u32(c2 + kk)));
-                    vst1q_u32(c2 + kk + 4, vbslq_u32(m1, o1, vld1q_u32(c2 + kk + 4)));
-                    vst1q_u32(d2 + kk, vbslq_u32(m0, vld1q_u32(dn + kk), vld1q_u32(d2 + kk)));
-                    vst1q_u32(d2 + kk + 4, vbslq_u32(m1, vld1q_u32(dn + kk + 4), vld1q_u32(d2 + kk + 4)));
-                }
-            }
-            continue;
-        }
-#endif
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
         if (!(f3d_skip & 1) && !notex) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
