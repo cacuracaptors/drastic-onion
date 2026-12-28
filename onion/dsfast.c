@@ -1412,22 +1412,28 @@ static int alt_mode = 1;
    average in Spirit Tracks' opening, with core 1 idle in the frame after. Now it is waited for at the end of the frame
    that is not drawn: same picture, no more delay, both cores at work. Meanwhile the game fills the other lists of
    polygons, and in the frame after these ones, so the drawing works on a copy (ov_sort). TEST: DSFAST_OVL=0. */
+/* 3: both screens in sight (or the first frames of such a scene): DraStic showed on each screen the 3D of the other one,
+   a frame late. Its 3D is waited for before the lines that use it (early3d), as DraStic does without its 3D thread. */
 static int alt_cur, alt_pend, ov_mode = 1, ov_ok, ov_now;
 static u32 alt_run, alt_last_late;
 static void alt_follow(void *sys)
 {
     static u32 before;
     u8 *vid = (u8 *)sys + 0x26aff80, *io = *(u8 **)vid;
+    int last;
     u32 pow = *(unsigned short *)(io + 0x1b344) >> 15, cap = *(u32 *)(io + 0x1b0a4) >> 31, a;
     int h;
     alt_run = pow != before && cap ? alt_run + 1 : 0;
     before = pow;
+    last = alt_cur;
     alt_cur = 0;
-    if (!alt_mode || alt_run < 16 || CFG(sys, FAST_FORWARD))
+    if (!alt_mode || alt_run < 4 || CFG(sys, FAST_FORWARD))
         return;
-    h = hidden_screen();
-    if (h < 0)
+    h = alt_mode == 2 ? -1 : hidden_screen();          /* TEST: 2, as with both screens in sight */
+    if (h < 0 || alt_run < 16) {
+        alt_cur = 3;
         return;
+    }
     a = pow || *(u32 *)((u8 *)sys + 0x857bc) ? 0 : 1;            /* as start_frame */
     if ((a ^ (*(u32 *)(DS_SCREENS + 0x6c) & 1)) == (u32)h) {
         F(sys, SKIP_NEXT) = 1;
@@ -1437,8 +1443,14 @@ static void alt_follow(void *sys)
         alt_last_late = too_late && !alt_last_late;             /* never two pictures in a row */
         alt_late_n += alt_last_late;
         F(sys, SKIP_NEXT) = (u8)alt_last_late;
-        alt_cur = 1 + (int)alt_last_late;
+        alt_cur = alt_last_late ? 2 : last == 2 ? 1 : 3;
     }
+}
+static u32 split_tramp[4] __attribute__((aligned(16)));
+static void early3d(void)                /* before the lines of a frame */
+{
+    if (alt_cur == 3 && CFG(g_sys, 0x7c4))
+        ((void (*)(void *))(void *)split_tramp)((u8 *)g_sys + 0x26aff80 + 0x103cc0);
 }
 #include "line2x.h"
 #include "keep2d.h"
@@ -1512,7 +1524,6 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 static u32 hide3d_tramp[4] __attribute__((aligned(16)));
 static u32 hide3d_streak;
 static void bins_sort(void);
-static u32 split_tramp[4] __attribute__((aligned(16)));
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     if (alt_pend && alt_cur != 2) {        /* the frames stopped taking turns */
