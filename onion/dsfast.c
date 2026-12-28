@@ -294,6 +294,7 @@ static void (*audio_buffer_force_feed)(void *a) = (void (*)(void *))0x080aa760u;
 static void dsfast_get_ticks_us(s64 *t) { *t = mono_us(); }
 
 #define CFG(s, off)    (*(u32 *)((char *)(s) + 0x85000 + (off)))
+#define CFG_THREADED_3D 0x790
 #define SKIP_TYPE      0x768
 #define SKIP_VALUE     0x76c
 #define FAST_FORWARD   0x784
@@ -1449,7 +1450,7 @@ static void alt_follow(void *sys)
 static u32 split_tramp[4] __attribute__((aligned(16)));
 static void early3d(void)                /* before the lines of a frame */
 {
-    if (alt_cur == 3 && CFG(g_sys, 0x7c4))
+    if (alt_cur == 3 && CFG(g_sys, CFG_THREADED_3D))
         ((void (*)(void *))(void *)split_tramp)((u8 *)g_sys + 0x26aff80 + 0x103cc0);
 }
 #include "line2x.h"
@@ -1534,7 +1535,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         return;
     /* (v3d is the 'video' of start_rendering's caller; its settings of the 3D are at +0x35abc0: bit 14, a picture in the
        video memory behind the 3D, is read while it draws) */
-    ov_now = alt_cur == 1 && ov_ok && !(*(u32 *)((u8 *)v3d + 0x35abc0) & 0x4000) && CFG(g_sys, 0x7c4);
+    ov_now = alt_cur == 1 && ov_ok && !(*(u32 *)((u8 *)v3d + 0x35abc0) & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
     int hidden = hidden_screen();
     u8 *a = hide_a, *cap = hide_a_cap;
     if (hidden >= 0 && a && *(void **)(a + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d])) {
