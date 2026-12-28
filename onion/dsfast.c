@@ -1059,7 +1059,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u\n", alt_off_n, alt_late_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u\n", alt_off_n, alt_late_n, ov_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1406,6 +1406,14 @@ static int hidden_screen(void)
    It is decided where DraStic decides the frameskip (system_frame_sync, in the vertical blank: the game has already
    written POWCNT1, whose bit 15 says the screen of engine A, for the next frame). TEST: DSFAST_ALT=0. */
 static int alt_mode = 1;
+/* What the frame that begins is, for the 3D: 0 as always, 1 seen, 2 not drawn (its 3D is not started either: DraStic's
+   thread copied the whole last picture for it). The 3D started for a seen frame is shown in the next seen one, 2 frames
+   later (DraStic shows the 3D a frame late), but the emulation waited for it at the end of the seen frame, 13 ms on
+   average in Spirit Tracks' opening, with core 1 idle in the frame after. Now it is waited for at the end of the frame
+   that is not drawn: same picture, no more delay, both cores at work. Meanwhile the game fills the other lists of
+   polygons, and in the frame after these ones, so the drawing works on a copy (ov_sort). TEST: DSFAST_OVL=0. */
+static int alt_cur, alt_pend, ov_mode = 1, ov_ok, ov_now;
+static u32 ov_n;
 static u32 alt_run, alt_last_late;
 static void alt_follow(void *sys)
 {
@@ -1415,6 +1423,7 @@ static void alt_follow(void *sys)
     int h;
     alt_run = pow != before && cap ? alt_run + 1 : 0;
     before = pow;
+    alt_cur = 0;
     if (!alt_mode || alt_run < 16 || CFG(sys, FAST_FORWARD))
         return;
     h = hidden_screen();
@@ -1423,11 +1432,13 @@ static void alt_follow(void *sys)
     a = pow || *(u32 *)((u8 *)sys + 0x857bc) ? 0 : 1;            /* as start_frame */
     if ((a ^ (*(u32 *)(DS_SCREENS + 0x6c) & 1)) == (u32)h) {
         F(sys, SKIP_NEXT) = 1;
+        alt_cur = 2;
         alt_off_n++;
     } else {
         alt_last_late = too_late && !alt_last_late;             /* never two pictures in a row */
         alt_late_n += alt_last_late;
         F(sys, SKIP_NEXT) = (u8)alt_last_late;
+        alt_cur = 1 + (int)alt_last_late;
     }
 }
 #include "line2x.h"
@@ -1502,8 +1513,18 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 static u32 hide3d_tramp[4] __attribute__((aligned(16)));
 static u32 hide3d_streak;
 static void bins_sort(void);
+static u32 split_tramp[4] __attribute__((aligned(16)));
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
+    if (alt_pend && alt_cur != 2) {        /* the frames stopped taking turns */
+        ((void (*)(void *))(void *)split_tramp)(v3d);
+        alt_pend = 0;
+    }
+    if (alt_cur == 2)
+        return;
+    /* (v3d is the 'video' of start_rendering's caller; its settings of the 3D are at +0x35abc0: bit 14, a picture in the
+       video memory behind the 3D, is read while it draws) */
+    ov_now = alt_cur == 1 && ov_ok && !(*(u32 *)((u8 *)v3d + 0x35abc0) & 0x4000) && CFG(g_sys, 0x7c4);
     int hidden = hidden_screen();
     u8 *a = hide_a, *cap = hide_a_cap;
     if (hidden >= 0 && a && *(void **)(a + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d])) {
@@ -1524,7 +1545,6 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
    count is 3, so a third of the bins is drawn on core 0 by the first helper; otherwise it is 1, as normal. */
 #define FN_VIDEO_3D_FINISH_RENDERING 0x08078b68u
 #define CFG_BATCH_3D 0x7b4
-static u32 split_tramp[4] __attribute__((aligned(16)));
 static u32 split_hist;
 static u32 batch3d_max = 3;
 static volatile int main_waits;                 /* section 18: the emulation is waiting for the 3D */
@@ -1533,6 +1553,12 @@ static void split_finish_rendering(void *v3d)
 {
     s64 t0 = mono_us();
     u32 h, c, x;
+    if (alt_cur == 1 && ov_now) {
+        alt_pend = 1;
+        ov_n++;
+        return;
+    }
+    alt_pend = 0;
     main_waits = 1;
     helper_wake();
 #ifdef DSFAST_WAITS
@@ -1581,6 +1607,68 @@ __attribute__((visibility("hidden"))) void dsfast_eb_events_only(u8 *video)
 }
 
 extern void dsfast_engine_b_tramp(void);
+
+/* the copy of the polygons: DraStic's 'geometry' up to its command queue, only what the frame uses. On the 3D thread */
+#define FN_YSORT_4X 0x0807571cu
+#define FN_BIN_4X   0x08076010u
+#define GEO_BYTES   0x61ab4u
+extern void *memcpy(void *d, const void *s, unsigned int n);
+static u32 ys_tramp[4] __attribute__((aligned(16))), bp_tramp[4] __attribute__((aligned(16)));
+static u8 *ov_geo, *ov_from;
+static void ov_sort(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
+{
+    u8 *v3d = bins - 0x180000, *g = geo;
+    u32 i;
+    if (ov_now) {
+        u32 o = (u32)(verts - geo);
+        memcpy(ov_geo, geo, 0x9a9c);
+        memcpy(ov_geo + o, verts, *(u32 *)(verts + 0x18000) * 16);
+        *(u32 *)(ov_geo + o + 0x18000) = *(u32 *)(verts + 0x18000);
+        for (i = 0; i < 2; i++) {        /* opaque and translucent */
+            u8 *p = polys + i * 0x14008;
+            u32 q = (u32)(p - geo), n = *(u32 *)(p + 0xa000);
+            memcpy(ov_geo + q, p, (n > 2048 ? 2048 : n) * 20);
+            *(u32 *)(ov_geo + q + 0xa000) = n;
+        }
+        ov_from = geo;
+        g = ov_geo;
+    } else
+        ov_from = 0;
+    for (i = 0; i < 4; i++)
+        *(u8 **)(v3d + 0x198080 + i * 147648 + 0x24004) = g;
+    ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)ys_tramp)(g, bins, polys - geo + g, verts - geo + g, alpha);
+}
+static void ov_bins(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
+{
+    if (ov_from == geo)
+        ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)bp_tramp)(ov_geo, bins, polys - geo + ov_geo, verts - geo + ov_geo, alpha);
+    else
+        ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)bp_tramp)(geo, bins, polys, verts, alpha);
+}
+static void ov_setup(void)
+{
+    const char *e = getenv("DSFAST_OVL");
+    if (e)
+        ov_mode = e[0] - '0';
+    if (!ov_mode || *(u32 *)FN_YSORT_4X != 0xe16d42f4u || *(u32 *)(FN_YSORT_4X + 4) != 0xe281ca0au ||
+        *(u32 *)FN_BIN_4X != 0xe16d42f4u || *(u32 *)(FN_BIN_4X + 4) != 0xe1cd60f8u || !(ov_geo = (u8 *)malloc(GEO_BYTES)))
+        return;
+    ys_tramp[0] = *(u32 *)FN_YSORT_4X;
+    ys_tramp[1] = *(u32 *)(FN_YSORT_4X + 4);
+    ys_tramp[2] = 0xe51ff004;
+    ys_tramp[3] = FN_YSORT_4X + 8;
+    bp_tramp[0] = *(u32 *)FN_BIN_4X;
+    bp_tramp[1] = *(u32 *)(FN_BIN_4X + 4);
+    bp_tramp[2] = 0xe51ff004;
+    bp_tramp[3] = FN_BIN_4X + 8;
+    mprotect((void *)((u32)ys_tramp & ~4095u), 8192, 7);
+    mprotect((void *)((u32)bp_tramp & ~4095u), 8192, 7);
+    flush_icache(ys_tramp, ys_tramp + 4);
+    flush_icache(bp_tramp, bp_tramp + 4);
+    patch(FN_YSORT_4X, (void *)ov_sort);
+    patch(FN_BIN_4X, (void *)ov_bins);
+    ov_ok = 1;
+}
 
 static void hide_setup(void)
 {
@@ -1850,6 +1938,7 @@ static void split_setup(void)
     mprotect((void *)((u32)split_tramp & ~4095u), 8192, 7);
     flush_icache(split_tramp, split_tramp + 4);
     patch(FN_VIDEO_3D_FINISH_RENDERING, (void *)split_finish_rendering);
+    ov_setup();
 }
 
 /* ------------------------------------------------------------------ 18. 3D 4x skipped-frame copy bypass
