@@ -145,14 +145,8 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         }
 #endif
         if (span && alpha && n >= 24) {   /* only the part of the row that falls on the part of the texture that is not transparent */
-#ifdef F3D_PXCOUNT
-            __sync_fetch_and_add(&f3d_cnt[2], n);
-#endif
             n = f3d_crop(span, edge + r * 4, n, w0, dw, tw, th, sm, tm, &off);
             x0 += off;
-#ifdef F3D_PXCOUNT
-            __sync_fetch_and_sub(&f3d_cnt[2], n);
-#endif
         }
         float w0f = (float)w0, dwf = (float)dw, nw = (float)(s32)(w0 + dw) * (float)(s32)nn;
         float32x4_t den0, den1, num0, num1, d8 = vdupq_n_f32(8.0f * dwf), n8 = vdupq_n_f32(8.0f * w0f);
@@ -299,7 +293,7 @@ done_1a:
             for (q = 0; q < n; q++)
                 ps += msk[q] != 0;
             __sync_fetch_and_add(&f3d_cnt[0], n);
-            if (!alpha) __sync_fetch_and_add(&f3d_cnt[1], ps);
+            __sync_fetch_and_add(&f3d_cnt[alpha ? 2 : 1], ps);
         }
 #endif
         {
@@ -528,12 +522,6 @@ done_1a:
 shaded:
 #endif
             am = vand_u8(vcgt_u8(ao, varef), vld1_u8(msk + k));
-#ifdef F3D_PXCOUNT
-            {
-                uint64x1_t z = vpaddl_u32(vpaddl_u16(vpaddl_u8(vand_u8(vbic_u8(vld1_u8(msk + k), vcgt_u8(ao, varef)), vdup_n_u8(1)))));
-                __sync_fetch_and_add(&f3d_cnt[3], (u32)vget_lane_u64(z, 0));
-            }
-#endif
             if (alpha) {
                 if (!vget_lane_u64(vreinterpret_u64_u8(am), 0))   /* none of the 8 drawn */
                     continue;
