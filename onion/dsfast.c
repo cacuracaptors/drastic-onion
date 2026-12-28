@@ -337,7 +337,7 @@ static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
 static volatile int hold_on;       /* a picture for the screen every second frame, no more: 30-fps pairs, 3D on both screens */
-/* How even the speed of the game is: every 15 frames (a quarter of a second), the real time they took. spd_hist: under 85%
+/* How even the speed of the game is: every 16 frames (about a quarter of a second), the real time they took. spd_hist: under 85%
    of the DS's speed, 85-92, 92-97, 97-103 (right), 103-108, over 108; spd_chg: change from one quarter to the next */
 static u32 spd_hist[6], spd_chg, spd_n, spd_min = 1000;
 static void speed_follow(s64 now)
@@ -345,10 +345,10 @@ static void speed_follow(s64 now)
     static s64 from;
     static u32 n, before;
     u32 d, v;
-    if (!from || now - from > 2000000 || n >= 15) {
+    if (!from || now - from > 2000000 || n >= 16) {
         d = from ? (u32)(now - from) : 0;
-        if (n >= 15 && d < 1000000) {
-            v = 15 * 16713u * 100 / (d / 10);          /* 1000 = the DS's own */
+        if (n >= 16 && d < 1000000) {
+            v = 16 * 16713u * 100 / (d / 10);          /* 1000 = the DS's own */
             spd_hist[v < 850 ? 0 : v < 920 ? 1 : v < 970 ? 2 : v < 1030 ? 3 : v < 1080 ? 4 : 5]++;
             if (before)
                 spd_chg += v > before ? v - before : before - v;
