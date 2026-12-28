@@ -1211,13 +1211,21 @@ static int use_nice = 1;
 static int nice_tid[4];                 /* 0 Main, 1 Engine B, 2 flip, 3 first 3D helper */
 static signed char nice_hi[4] = { -5, -5, -8, 5 };   /* the helper: -6 with section 18 on */
 static int nice_state = -1;
+/* The two screens are drawn at the same time, one by the emulation and one by DraStic's 2D thread (engine B). In high
+   resolution core 1 is full of 3D and the hidden screen is not drawn; in low resolution core 1 has time to spare and both
+   screens are in sight: there engine B goes to core 1, ahead of the 3D. TEST: DSFAST_EBC=0 always on core 0 */
+static int eb_core1 = 1;
 static void nice_apply(int hi)
 {
     int i;
     nice_state = hi;
+    if (nice_tid[1] && eb_core1) {
+        unsigned long m = hi ? CORE0 : CORE1;
+        sys3(241, nice_tid[1], sizeof m, (long)&m);         /* sched_setaffinity */
+    }
     for (i = 0; i < 4; i++)
         if (nice_tid[i])
-            sys3(97, 0, nice_tid[i], hi ? nice_hi[i] : 0);   /* setpriority(PRIO_PROCESS, tid, n) */
+            sys3(97, 0, nice_tid[i], hi ? nice_hi[i] : i == 1 && eb_core1 ? -5 : 0);   /* setpriority(PRIO_PROCESS, tid, n) */
 }
 static void nice_follow(void)
 {
@@ -2037,6 +2045,8 @@ static void hide_setup(void)
         while (*q >= '0' && *q <= '9') late_hi = late_hi * 10 + (*q++ - '0');
         late_hi *= -3000;
     }
+    if (getenv("DSFAST_EBC"))
+        eb_core1 = getenv("DSFAST_EBC")[0] - '0';
     if (getenv("DSFAST_ROOM"))
         room_mode = getenv("DSFAST_ROOM")[0] - '0';
     if (noeb && noeb[0] == '1')
