@@ -407,7 +407,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
-static u32 alt_off_n, alt_late_n, ov_n, bins_us;
+static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss;
 static u32 f3d_xn[8], f3d_xbad[8], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
@@ -1124,7 +1124,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u\n", alt_off_n, alt_late_n, ov_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1515,8 +1515,23 @@ static void alt_follow(void *sys)
 }
 static u32 split_tramp[4] __attribute__((aligned(16)));
 static void wait3d(void *v3d);
-static void early3d(void)                /* before the lines of a frame */
+/* Games at 30 frames a second (GTA Chinatown Wars): one frame with a new 3D picture (22 ms of emulation, 7 of them waiting
+   for the 3D at its end), one with nothing new (6 ms, core 1 idle, but for DraStic's copy of the last picture, 768 KB).
+   The picture is only used by the lines of the second one: it is waited for right before them, and the second frame does
+   not start the 3D. Same pictures at the same time, no delay added. Only while the frames keep taking turns (pr_hist,
+   1 = new polygons); the drawing works on a copy of the polygons (ov_sort) in case the guess was wrong.
+   TEST: DSFAST_PAIR=0. */
+static int pr_mode = 1, pr_now, pr_pend, pr_kept;
+static u32 pr_hist, pr_waited;
+static void early3d(void)                /* before the lines of a frame, engine A */
 {
+    pr_kept = 1;
+    if (pr_pend) {
+        s64 t0 = mono_us();
+        wait3d((u8 *)g_sys + 0x26aff80 + 0x103cc0);
+        pr_waited = (u32)(mono_us() - t0);
+        pr_pend = 0;
+    }
     if (alt_cur == 3 && CFG(g_sys, CFG_THREADED_3D))
         wait3d((u8 *)g_sys + 0x26aff80 + 0x103cc0);
 }
@@ -1594,6 +1609,18 @@ static u32 hide3d_streak;
 static void bins_sort(void);
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
+    u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
+    int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D) &&
+              *(u32 *)(*(u8 **)((u8 *)v3d + 4) + 0x49c);        /* (high resolution: ov_sort is only there) */
+    pr_hist = pr_hist << 1 | (u32)chg;
+    pr_now = 0;
+    if (pr_pend) {
+        if (arg || (!chg && !alt_cur && !(dc & 0x4000)))
+            return;                        /* nothing new: the picture on its way is the one to show */
+        wait3d((u8 *)v3d + 0x103cc0);
+        pr_pend = 0;
+        pr_miss++;
+    }
     if (alt_pend && alt_cur != 2) {        /* the frames stopped taking turns */
         wait3d((u8 *)v3d + 0x103cc0);
         alt_pend = 0;
@@ -1602,7 +1629,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         return;
     /* (v3d is the 'video' of start_rendering's caller; its settings of the 3D are at +0x35abc0: bit 14, a picture in the
        video memory behind the 3D, is read while it draws) */
-    ov_now = alt_cur == 1 && ov_ok && !(*(u32 *)((u8 *)v3d + 0x35abc0) & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
+    ov_now = alt_cur == 1 && copy;
     int hidden = hidden_screen();
     u8 *a = hide_a, *cap = hide_a_cap;
     if (hidden >= 0 && a && *(void **)(a + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d])) {
@@ -1613,6 +1640,8 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
 #ifdef DSFAST_WAITS
     wt_3d_start();
 #endif
+    if (pr_mode && copy && !arg && !alt_cur && (pr_hist & 0xff) == 0x55 && pr_kept)
+        pr_now = ov_now = 1;
     bins_sort();
     ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, arg);
 }
@@ -1644,7 +1673,16 @@ static void split_finish_rendering(void *v3d)
         ov_n++;
         return;
     }
-    alt_pend = 0;
+    if (pr_now) {
+        pr_now = 0;
+        pr_pend = 1;
+        pr_n++;
+        split_n++;
+        return;
+    }
+    alt_pend = pr_pend = 0;
+    t0 -= pr_waited;
+    pr_waited = 0;
 #ifdef DSFAST_WAITS
     wt_fin_begin(t0);
 #endif
@@ -1732,7 +1770,9 @@ static void ov_bins(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
 }
 static void ov_setup(void)
 {
-    const char *e = getenv("DSFAST_OVL");
+    const char *e = getenv("DSFAST_OVL"), *q = getenv("DSFAST_PAIR");
+    if (q)
+        pr_mode = q[0] != '0';
     if (e)
         ov_mode = e[0] - '0';
     if (!ov_mode || *(u32 *)FN_YSORT_4X != 0xe16d42f4u || *(u32 *)(FN_YSORT_4X + 4) != 0xe281ca0au ||
