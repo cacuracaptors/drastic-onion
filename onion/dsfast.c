@@ -881,9 +881,6 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
-static int vrv_mode = 1;              /* 21. (vramviews.h) */
-static u32 vrv_n, vrv_done, vrv_obj, vrv_chk, vrv_bad;
-static u8 *vrv_eb;
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_why[8];
@@ -923,9 +920,6 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
-    if (vrv_mode && (vrv_n | vrv_obj))
-        log_printf(f, "engine B hidden: video memory pages left for later %u, mapped after all %u, sprite orders left %u; checked %u, different %u\n",
-                   vrv_n, vrv_done, vrv_obj, vrv_chk, vrv_bad);
     if (l2x_full | l2x_mix | l2x_fall | l2x_other) {
         log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u\n",
                    l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad);
@@ -1268,14 +1262,11 @@ static int *sdl_dis_mode;        /* direct &nds.dis_mode when mmiyoo_get_dis_mod
 static int no_skipeb;
 static u32 hide_tramp[4] __attribute__((aligned(16)));   /* render_scanline's first 2 instructions + jump back */
 static u8 *volatile hide_a, *volatile hide_a_cap;   /* engine A (the one with 3D) and its capture settings */
-static int vrv_test;                  /* 21. DSFAST_VRV=2: nothing hidden for 64 frames out of 128 */
 static int hidden_screen(void)
 {
     u8 h0 = *(u8 *)(DS_SCREENS + 0x19);
     u8 h1 = *(u8 *)(DS_SCREENS + 28 + 0x19);
     int dm;
-    if (vrv_test)
-        return -1;
     if (!no_skipeb) {
         if (h0 && !h1)
             return 1;
@@ -1291,7 +1282,36 @@ static int hidden_screen(void)
     return -1;
 }
 #include "line2x.h"
-#include "vramviews.h"
+/* ------------------------------------------------------------------ 21. engine B on the hidden screen: its sprites
+   Its lines are not drawn (13.), but start_frame still put its sprites in order every frame (video_2d_reorder_obj). While
+   engine B is hidden that is left to the flag DraStic itself uses to do it at the next line drawn. */
+#define FN_REORDER_OBJ 0x0804abd8u
+static u32 obj_tramp[4] __attribute__((aligned(16)));
+static void obj_reorder(u8 *v2d)
+{
+    /* only the call from start_frame: the one made by the drawing must do it */
+    if (v2d[0x97] && (u32)__builtin_return_address(0) == 0x08035d8cu) {
+        int h = hidden_screen();
+        if (h >= 0 && *(void **)(v2d + 0x1c) == *(void **)(DS_SCREENS + 28 * h + 4)) {
+            v2d[0x96] = 1;
+            return;
+        }
+    }
+    ((void (*)(u8 *))(void *)obj_tramp)(v2d);
+}
+static void obj_init(void)
+{
+    if (*(u32 *)FN_REORDER_OBJ != 0xe590300cu || *(u32 *)(FN_REORDER_OBJ + 4) != 0xe16d42f4u ||
+        *(u32 *)0x08035d88u != 0xeb005392u)
+        return;
+    obj_tramp[0] = *(u32 *)FN_REORDER_OBJ;
+    obj_tramp[1] = *(u32 *)(FN_REORDER_OBJ + 4);
+    obj_tramp[2] = 0xe51ff004;
+    obj_tramp[3] = FN_REORDER_OBJ + 8;
+    mprotect((void *)((u32)obj_tramp & ~4095u), 8192, 7);
+    flush_icache(obj_tramp, obj_tramp + 4);
+    patch(FN_REORDER_OBJ, (void *)obj_reorder);
+}
 static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 {
     int hidden;
@@ -1309,8 +1329,6 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
     /* v2d +0x1c: this engine's output; cap: capture settings (engine A only), +0x2d capture on */
     if (hidden >= 0 && *(void **)(v2d + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d]))
         return;
-    if (v2d[0x97] && vrv_mode && (vrv_any || vrv_mode == 2))
-        vrv_before_draw(line);         /* 21. */
     if (prof_on) {
         s64 t = mono_us();
         ((void (*)(u8 *, u8 *, u32, u8 *))(void *)hide_tramp)(v2d, dst, line, cap);
@@ -2961,7 +2979,7 @@ __attribute__((constructor)) static void dsfast_init(void)
         start_sec = ts.tv_sec;
     }
     hide_setup();
-    vrv_init();
+    obj_init();
     steal3d_setup();
     split_setup();
     copy3d_setup();
