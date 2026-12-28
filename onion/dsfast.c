@@ -150,6 +150,9 @@ static void frame_ready(void)
     __sync_fetch_and_add(&frame_seq, 1);
     futex(&frame_seq, 1 | 128, 0x7fffffff, 0);   /* FUTEX_WAKE_PRIVATE */
 }
+/* the video thread has a frame in hand (from the hand-off until it asks for the next one); see vid_room */
+static volatile int vid_busy, vid_loops, vid_waiter;
+static u32 vid_waits, vid_wait_us;
 static int (*real_usleep)(unsigned int);
 static long sys3(long nr, long a, long b, long c);
 int usleep(unsigned int us)
@@ -160,6 +163,10 @@ int usleep(unsigned int us)
     if (us == 0 && active) {      /* only the SDL layer's video thread sleeps 0 */
         int s = frame_seq;
         static int raised;
+        vid_busy = 0;
+        __sync_fetch_and_add(&vid_loops, 1);
+        if (vid_waiter)
+            futex(&vid_loops, 1 | 128, 0x7fffffff, 0);
         if (!raised) {
             /* 7. It shares core 1 with DraStic's 3D thread: let it go first when a frame is ready (nice -10). */
             raised = 1;
@@ -392,7 +399,7 @@ static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropp
 static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
-static s64 pair30_heavy = 16000;   /* us: a frame that does not fit in a refresh, or nearly (18000 left out the 17 ms ones) */
+static int no_room;                /* TEST: DSFAST_NOROOM=1 */
 static void frame_sync(void *sys, s64 work_us)
 {
     s64 *target = (s64 *)((char *)sys + 0x2aeae50);
@@ -403,7 +410,7 @@ static void frame_sync(void *sys, s64 work_us)
     s64 t, now, tgt;
 
     if (work_us > 0 && work_us < 150000) {
-        if ((work_us < 12000 && prev_work_us > pair30_heavy) || (work_us > pair30_heavy && prev_work_us < 12000)) {
+        if ((work_us < 12000 && prev_work_us > 18000) || (work_us > 18000 && prev_work_us < 12000)) {
             if (pair30_score < 16)
                 pair30_score += 2;
         } else if (pair30_score > 0) {
@@ -987,6 +994,7 @@ static void write_log(void)
                        p[4] / n * 10 / 100);
         }
     }
+    log_printf(f, "frames that waited for room on their way to the screen: %u (%u ms in all)\n", vid_waits, vid_wait_us / 1000);
     log_printf(f, "time between screen flips: <14 ms %u, 1 refresh %u, 2 refreshes %u, more %u\n",
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_fclose(f);
@@ -1227,8 +1235,33 @@ static void dsfast_update_screen(void)
    and drawing during the heavy frame instead of after it cost pair pacing its gain (GTA CTW hires, frameskip 1:
    flips of 2 refreshes 468 -> 380). Called on the emulation thread, like dsfast_system_frame_sync.
    DSFAST_NO_EARLYWAKE=1: off. */
+/* The SDL layer throws a frame away when the video thread still has the one before in hand, and that thread waits for
+   the screen with a frame in hand whenever the 3 pages are full: the emulation is early then (after a light frame of a
+   30-fps game), and a frame handed over just before the refresh was lost: the screen showed the one before for 2
+   refreshes (GTA Chinatown Wars: most of its 2-refresh flips, and more of them the faster the emulation got). So wait
+   for the video thread to have room, at most a refresh. Not while fast-forwarding. */
+static void vid_room(void)
+{
+    s64 t0, t;
+    if (!vid_busy || flip_state != 1 || no_room || !g_sys || CFG(g_sys, FAST_FORWARD) || sync_count < 60)
+        return;
+    t0 = t = mono_us();
+    vid_waiter = 1;
+    while (vid_busy && t - t0 < 18000) {
+        struct timespec ts = { 0, 20000000 };
+        int l = vid_loops;
+        if (vid_busy)
+            futex(&vid_loops, 0 | 128, l, &ts);
+        t = mono_us();
+    }
+    vid_waiter = 0;
+    vid_waits++;
+    vid_wait_us += (u32)(t - t0);
+}
 static void dsfast_update_screen_wake(void)
 {
+    vid_room();
+    vid_busy = 1;
     orig_update_screen();
     if (sync_count - handoff_sync <= 1) {
         ew_woken++;
@@ -1451,8 +1484,8 @@ static void hide_setup(void)
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
     if (nop30 && nop30[0] == '1')
         no_pair30 = 1;
-    if (getenv("DSFAST_P30OLD"))      /* TEST */
-        pair30_heavy = 18000;
+    if (getenv("DSFAST_NOROOM"))
+        no_room = 1;
     if (noeb && noeb[0] == '1')
         no_skipeb = 1;
     if (get_dm)
