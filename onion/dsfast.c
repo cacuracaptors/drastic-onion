@@ -2490,6 +2490,7 @@ static volatile u32 f3d_aid, f3d_acalls, f3d_abadc, f3d_aw[2], f3d_acnt[2];
 static volatile u32 f3d_log_n, f3d_cbad, f3d_d30, f3d_dother, f3d_badfog, f3d_vfog;
 static s32 f3d_logw[8][2];
 static u32 f3d_log[8][8];
+static u32 f3d_idlog[16][12], f3d_idn;   /* TEST: the polygon-id bytes that differ */
 typedef void (*fl4_fn)(u8 *, u8 *, u8 *, u32, u32, u8 *, u32, u32, u32, u32);
 
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
@@ -2950,6 +2951,12 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
         memcpy(c, rc, bytes);
         memcpy(d, rd, bytes);
         memcpy(ic, ids, height << (9 - lo));
+        u8 *i0 = (u8 *)malloc((height << (9 - lo)) * 9 + 64);
+        if (i0) {
+            memcpy(i0, ids, height << (9 - lo));
+            memcpy(i0 + (height << (9 - lo)), rc, bytes);
+            memcpy(i0 + (height << (9 - lo)) * 5, rd, bytes);
+        }
         u32 st0 = *(u32 *)(rt + 0x24008), st1 = st0;
         if (shadow) {
             f3d_marks(rt, edge, poly, scan, height, d, lo);
@@ -2978,6 +2985,18 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
                     f3d_logw[n][0] = *(s32 *)(edge + (i >> (9 - lo)) * 4); f3d_logw[n][1] = *(s32 *)(edge + 0xb0 + (i >> (9 - lo)) * 4);
                 }
             }
+        for (i = 0; i0 && alpha && i < (height << (9 - lo)); i++)
+            if (ic[i] != ids[i]) {
+                u32 n = __sync_fetch_and_add(&f3d_idn, 1), w = height << (9 - lo);
+                if (n < 16) {
+                    u32 *L = f3d_idlog[n];
+                    L[0] = scan + (i >> (9 - lo)); L[1] = i & (511 >> lo); L[2] = i0[i]; L[3] = ids[i]; L[4] = ic[i];
+                    L[5] = ((u32 *)(i0 + w))[i]; L[6] = rc[i]; L[7] = ((u32 *)(i0 + w * 5))[i]; L[8] = rd[i];
+                    L[9] = *(u32 *)(poly + 4); L[10] = flags | height << 8 | ext << 16 | shadow << 17;
+                    L[11] = *(unsigned short *)(edge + 1408 + (i >> (9 - lo)) * 4) | *(unsigned short *)(edge + 1584 + (i >> (9 - lo)) * 4) << 16;
+                }
+            }
+        free(i0);
         if (alpha) {
             u32 ib = 0;
             for (i = 0; i < (height << (9 - lo)); i++)
@@ -3332,6 +3351,11 @@ static void f3d_write(void)
     for (i = 0; i < 8 && i < f3d_log_n; i++)
         log_printf(f, "  row %u x %u: color drastic %08x ours %08x, depth drastic %08x ours %08x (attr %08x teximage %08x)\n",
                    f3d_log[i][0], f3d_log[i][1], f3d_log[i][2], f3d_log[i][3], f3d_log[i][4], f3d_log[i][5], f3d_log[i][6], f3d_log[i][7]);
+    for (i = 0; i < 16 && i < f3d_idn; i++) {
+        u32 *L = f3d_idlog[i];
+        log_printf(f, "  id: line %u x %u: before %02x drastic %02x ours %02x; color before %08x after %08x; depth before %08x after %08x; attr %08x flags %08x span %08x\n",
+                   L[0], L[1], L[2], L[3], L[4], L[5], L[6], L[7], L[8], L[9], L[10], L[11]);
+    }
     log_fclose(f);
 }
 
