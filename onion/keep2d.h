@@ -277,6 +277,7 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
         }
         pic_shown = k2_on != 0 && h >= 0;
         pic_last = pic_seq;
+        pic_drawn = sync_count;
     }
     ((void (*)(u8 *, u32, u32, u8 *))(void *)k2_tramp)(v, first, last, cap);
     if (k2_on == 1) {

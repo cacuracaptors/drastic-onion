@@ -408,6 +408,9 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
+static int alt_cur;                /* section 24 */
+static volatile int hold_on;       /* the 30-fps pairs, or the 3D of one screen every second frame */
+static volatile u32 pic_drawn;     /* the frame whose lines were drawn last */
 static int rep_set;                /* SKIP_NEXT was set by k2_lines, for the frame that ends here only */
 static u32 f3d_xn[8], f3d_xbad[8], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
@@ -715,6 +718,7 @@ void dsfast_system_frame_sync(void *sys)
         rep_set = F(sys, SKIP_NEXT) = 0;
     frame_sync(sys, work_us);
     alt_follow(sys);
+    hold_on = alt_cur != 0 || (pr_hist & 0xff) == 0x55 || (pr_hist & 0xff) == 0xaa;
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
     if (prof_on)
@@ -785,6 +789,8 @@ extern int pthread_cond_timedwait(pcond_t *c, pmutex_t *m, const struct timespec
 static volatile int flip_gen, flip_stop;
 static int flip_stuck;
 static u32 flip_stuck_n, flip_drop_n;
+static int hold_mode = 1;          /* TEST: DSFAST_HOLD=0 */
+static u32 pic_frame, shown_frame, hold_n;   /* the frame each picture is of (set by the hand-over, from pic_drawn) */
 static void *flip_thread(void *p)
 {
     int gen = (int)(long)p;
@@ -796,6 +802,29 @@ static void *flip_thread(void *p)
         if (gen != flip_gen) {
             pthread_mutex_unlock(&fmtx);
             return 0;
+        }
+        {
+            /* Even rhythm where a picture lasts 2 frames (hold_on): it stays on the screen as many refreshes as frames went
+               by in the game. A picture that comes one refresh early, after one that was late, waits for its turn: from
+               then on there is a refresh to spare, and a frame that takes too long is not seen any more. */
+            u32 d = pic_frame - shown_frame, per = vsync_q8 >> 8;
+            shown_frame = pic_frame;
+            if (hold_on && hold_mode && per > 15000 && (d == 2 || d == 3)) {
+                u32 on = (u32)(mono_us() - vs_last) / per + 1;       /* if it is flipped now */
+                if (on + 1 == d) {
+                    vs_inflight = 1;
+                    pthread_mutex_unlock(&fmtx);
+                    real_ioctl(ffd, FBIOPAN_DISPLAY, &v);            /* the same page again: returns at the vsync */
+                    vs_inflight = 0;
+                    vs_refresh(mono_us());
+                    pthread_mutex_lock(&fmtx);
+                    hold_n++;
+                    if (gen != flip_gen) {
+                        pthread_mutex_unlock(&fmtx);
+                        return 0;
+                    }
+                }
+            }
         }
         v.yoffset = (u32)pending;
         vs_inflight = 1;
@@ -873,6 +902,8 @@ static void flip_setup(int fd)
     }
     fvar = cur;
     ffd = fd;
+    if (getenv("DSFAST_HOLD"))
+        hold_mode = 0;
     pthread_condattr_init(attr);
     pthread_condattr_setclock(attr, 1);     /* CLOCK_MONOTONIC, for flip_wait */
     pthread_cond_init(&fcond, attr);
@@ -913,6 +944,7 @@ int ioctl(int fd, unsigned long req, void *arg)
         }
     }
     pending = (int)(page * page_h);
+    pic_frame = pic_drawn;
     pthread_cond_broadcast(&fcond);
     pthread_mutex_unlock(&fmtx);
     /* the SDL layer does yoffset ^= height after this call: make that land on the next of the 3 pages */
@@ -1127,7 +1159,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
