@@ -391,6 +391,12 @@ static void load_follow(void *sys, s64 work_us)
     heavy = w > (heavy ? iv - iv / 16 : iv);
     steady = w > (steady ? iv - iv / 10 : iv + iv / 20);
 }
+/* Catching up slowly. After a peak the game ran as fast as it could until the delay was paid back: the change of speed is
+   felt more than the delay. A short delay (under 20 ms) is now paid back at catch_max per cent at most, counted over 2
+   frames (30-fps games: one light, one heavy). A longer one as before. TEST: DSFAST_CATCH=103 (0: as before) */
+static int catch_max;
+static s64 end_us[2];              /* when the last two frames began */
+static u32 catch_n;
 static int room_mode = 1;          /* TEST: DSFAST_ROOM=0 as before, see vid_room */
 static void frame_sync(void *sys, s64 work_us)
 {
@@ -501,6 +507,13 @@ timer:
         }
     } else if (delta < (auto_mode && !heavy ? late_hi : late_lim))   /* 22 ms late (DraStic: 3 ms), see section 12 */
         late = 1;
+    else if (catch_max && !late && delta > -60000 && end_us[1] && !CFG(sys, FAST_FORWARD)) {
+        s64 d = end_us[1] + (s64)(2 * interval / 3 * 100 / (u32)catch_max) - t;
+        if (d > 300 && d < 20000) {
+            catch_n++;
+            wait_us((u32)d);
+        }
+    }
     goto frameskip;
 
 audio_paced:
@@ -671,6 +684,8 @@ void dsfast_system_frame_sync(void *sys)
     if (rep_set)
         rep_set = F(sys, SKIP_NEXT) = 0;
     frame_sync(sys, work_us);
+    end_us[1] = end_us[0];
+    end_us[0] = mono_us();
     alt_follow(sys);
     hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10;
     if (F(sys, SKIP_NEXT))
@@ -1056,9 +1071,9 @@ static void write_log(void)
         log_printf(f, "video memory mapped again: %u pages in %u calls, %u of them in parts\n", vrj_pages, vrj_calls, vrj_split);
     log_printf(f, "sound: %u ms still to be played on average before each write; ran dry %u times, %u ms in all, longest %u ms; made longer %u times (%u ms), shorter %u times (%u ms), writes left out %u\n",
                s_calls ? s_lev_sum / s_calls * 160 / 441 : 0, s_dry_n, s_dry_us / 1000, s_dry_max / 1000, s_more_n, s_more * 10 / 441, s_less_n, s_less * 10 / 441, s_skip_n);
-    log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
+    log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%; frames slowed down while catching up %u\n",
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
-               spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
+               spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0, catch_n);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
@@ -2026,6 +2041,11 @@ static void hide_setup(void)
         late_hi = 0;
         while (*q >= '0' && *q <= '9') late_hi = late_hi * 10 + (*q++ - '0');
         late_hi *= -3000;
+    }
+    if (getenv("DSFAST_CATCH")) {
+        const char *q = getenv("DSFAST_CATCH");
+        for (catch_max = 0; *q >= '0' && *q <= '9'; q++)
+            catch_max = catch_max * 10 + (*q - '0');
     }
     if (getenv("DSFAST_ROOM"))
         room_mode = getenv("DSFAST_ROOM")[0] - '0';
