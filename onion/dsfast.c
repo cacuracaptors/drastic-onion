@@ -384,7 +384,28 @@ static int vs_wait(s64 end)
     }
 }
 
+/* The emulation has time to spare and a 3D picture is still being drawn for a later frame (section 24): core 0's helper
+   may work on it meanwhile. TEST: DSFAST_IDLE=0. */
+static int idle_mode = 1;
+static u32 idle_n, idle_us;
+static int idle3d(int on);
+static void wait_plain(u32 us);
 static void wait_us(u32 us)
+{
+    if (us > 500 && idle_mode && idle3d(1)) {
+        s64 t0 = mono_us(), end = t0 + us;
+        idle_n++;
+        idle_us += us;
+        if (!vs_mode || !vs_wait(end))
+            while (mono_us() < end && idle3d(2))
+                sys3(158, 0, 0, 0);          /* sched_yield: the helper is on this core */
+        idle3d(0);
+        t0 = mono_us();
+        us = t0 < end ? (u32)(end - t0) : 0;
+    }
+    wait_plain(us);
+}
+static void wait_plain(u32 us)
 {
     s64 end, t;
     if (!us)
@@ -1155,7 +1176,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D helped in %u waits, %u ms\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, idle_n, idle_us / 1000);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1710,6 +1731,18 @@ static void wait3d(void *v3d)
     ((void (*)(void *))(void *)split_tramp)(v3d);
     main_waits = 0;
 }
+extern volatile u32 dsfast_next_bin;
+/* 1: start helping, if there is something to help with; 2: is there still; 0: stop */
+static int idle3d(int on)
+{
+    int more = (alt_pend || pr_pend) && dsfast_next_bin < 12 && CFG(g_sys, CFG_BATCH_3D) > 1;
+    if (on == 1 && more) {
+        main_waits = 1;
+        helper_wake();
+    } else if (!on)
+        main_waits = 0;
+    return more;
+}
 static void split_finish_rendering(void *v3d)
 {
     s64 t0 = mono_us();
@@ -1822,6 +1855,8 @@ static void ov_setup(void)
         pr_mode = q[0] != '0';
     if (getenv("DSFAST_REP"))
         rep_mode = 0;
+    if (getenv("DSFAST_IDLE"))
+        idle_mode = 0;
     if (e)
         ov_mode = e[0] - '0';
     if (!ov_mode || *(u32 *)FN_YSORT_4X != 0xe16d42f4u || *(u32 *)(FN_YSORT_4X + 4) != 0xe281ca0au ||
