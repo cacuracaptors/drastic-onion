@@ -61,6 +61,7 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     if (full == ~0u && (p3[0] & p3[255] & p3[256] & p3[511] & p3[128]) >> 24 == 31 &&
         dsfast_l2x_all((u8 *)d0, (const u8 *)p3) && dsfast_l2x_all((u8 *)d1, (const u8 *)(p3 + 512))) {
         l2x_full++;
+        k2_keep(1);
         goto done;
     }
     for (i = 0; i < 32; i += 2) {
@@ -83,6 +84,7 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
         return 0;
     }
     l2x_mix++;
+    k2_keep(2);
 done:
     if (l2x_mode == 2) {
         l2x_ref_on = 1;

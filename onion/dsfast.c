@@ -881,6 +881,11 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
+/* 22. (keep2d.h) */
+static int k2_mode = 1, k2_y = -1, k2_chk;
+static u32 k2_frames, k2_kept, k2_new, k2_used, k2_left, k2_cmp, k2_bad, k2_badst, k2_why[8], k2_tot;
+static int k2_no(int w) { k2_why[w]++; return 0; }
+static void k2_keep(int kind);
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_why[8];
@@ -920,6 +925,10 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
+    if (k2_mode && k2_frames)
+        log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
+                   k2_mode, k2_frames, k2_kept, k2_new, k2_why[1], k2_why[2], k2_why[3], k2_why[4], k2_why[5], k2_why[6], k2_used, k2_left,
+                   k2_tot / k2_frames, k2_cmp, k2_bad, k2_badst);
     if (l2x_full | l2x_mix | l2x_fall | l2x_other) {
         log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u\n",
                    l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad);
@@ -1282,6 +1291,7 @@ static int hidden_screen(void)
     return -1;
 }
 #include "line2x.h"
+#include "keep2d.h"
 /* ------------------------------------------------------------------ 21. engine B on the hidden screen: its sprites
    Its lines are not drawn (13.), but start_frame still put its sprites in order every frame (video_2d_reorder_obj). While
    engine B is hidden that is left to the flag DraStic itself uses to do it at the next line drawn. */
@@ -1336,7 +1346,11 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
         pf_lines++;
         return;
     }
+    if (k2_on && !v2d[0x97] && k2_scanline(v2d, dst, line))
+        return;                        /* 22. */
     ((void (*)(u8 *, u8 *, u32, u8 *))(void *)hide_tramp)(v2d, dst, line, cap);
+    if (k2_y >= 0)
+        k2_after(v2d, dst);
     if (l2x_ref_on && !v2d[0x97])
         l2x_check(v2d, dst);
 }
@@ -2980,6 +2994,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     }
     hide_setup();
     obj_init();
+    k2_init();
     steal3d_setup();
     split_setup();
     copy3d_setup();
