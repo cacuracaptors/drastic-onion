@@ -1613,13 +1613,15 @@ extern void dsfast_engine_b_tramp(void);
 #define GEO_BYTES   0x61ab4u
 extern void *memcpy(void *d, const void *s, unsigned int n);
 static u32 ys_tramp[4] __attribute__((aligned(16))), bp_tramp[4] __attribute__((aligned(16)));
-static u8 *ov_geo, *ov_from;
+static u8 *ov_mem, *ov_geo, *ov_from;
 static void ov_sort(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
 {
     u8 *v3d = bins - 0x180000, *g = geo;
     u32 i;
     if (ov_now) {
         u32 o = (u32)(verts - geo);
+        /* at the same place of a 64 byte line as the original: the drawing reads it with aligned loads */
+        ov_geo = (u8 *)(((u32)ov_mem + 63) & ~63u) + ((u32)geo & 63);
         memcpy(ov_geo, geo, 0x9a9c);
         memcpy(ov_geo + o, verts, *(u32 *)(verts + 0x18000) * 16);
         *(u32 *)(ov_geo + o + 0x18000) = *(u32 *)(verts + 0x18000);
@@ -1650,7 +1652,7 @@ static void ov_setup(void)
     if (e)
         ov_mode = e[0] - '0';
     if (!ov_mode || *(u32 *)FN_YSORT_4X != 0xe16d42f4u || *(u32 *)(FN_YSORT_4X + 4) != 0xe281ca0au ||
-        *(u32 *)FN_BIN_4X != 0xe16d42f4u || *(u32 *)(FN_BIN_4X + 4) != 0xe1cd60f8u || !(ov_geo = (u8 *)malloc(GEO_BYTES)))
+        *(u32 *)FN_BIN_4X != 0xe16d42f4u || *(u32 *)(FN_BIN_4X + 4) != 0xe1cd60f8u || !(ov_mem = (u8 *)malloc(GEO_BYTES + 128)))
         return;
     ys_tramp[0] = *(u32 *)FN_YSORT_4X;
     ys_tramp[1] = *(u32 *)(FN_YSORT_4X + 4);
