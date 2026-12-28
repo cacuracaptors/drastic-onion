@@ -232,7 +232,8 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
     u8 *video = *(u8 **)v, *mem;
     k2_sum s;
     int h = hidden_screen();
-    early3d();
+    if (!v[0x97])                    /* engine A only: B is drawn on another thread, and one signal wakes one waiter */
+        early3d();
     k2_on = 0;
     if (!v[0x97] && l2x_mode == 1 && *(u32 *)(v + 0x1c) &&
         !(h >= 0 && *(void **)(v + 0x1c) == *(void **)(DS_SCREENS + 28 * h + 4))) {
