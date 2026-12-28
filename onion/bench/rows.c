@@ -35,17 +35,22 @@ int main(int ac, char **av)
     printf("%u calls\nrows by length:", n);
     { static const char *nm[8] = { "0", "1-4", "5-8", "9-16", "17-32", "33-64", "65-128", "129+" }; for (i = 0; i < 8; i++) printf(" %s: %u (%llu px)", nm[i], hist[i], hp[i]); }
     printf("\n");
-    for (v = 0; v < 3; v++) {
+    for (u32 warm = 0; warm < 3; warm++) for (v = 0; v < 3; v++) {
         double A[3][4] = { { 0 } }, tot = 0; s64 *best = malloc(n * 8), bk[4]; double cost[8] = { 0 }; u32 cn[8] = { 0 }, cr[8] = { 0 }; unsigned long long cp[8] = { 0 };
         (void)bk; (void)A;
         for (i = 0; i < n; i++) best[i] = 1LL << 60;
         for (rep = 0; rep < 9; rep++) for (i = 0; i < n; i++) {
             struct rec *r = &R[i]; u32 rb = r->hd[2] << 11; s64 t;
             *(u32 *)(vb + 0x34d040) = r->hd[9]; *(u32 *)(vb + 0x34d044) = r->hd[10];
+            if (warm) {   /* 1: texture, palette and edges already in the cache; 2: only the edges */
+                volatile u32 s = 0; u32 q;
+                for (q = 0; q < 2048; q += 32) s += r->edge[q];
+                if (warm == 1) { memcpy(c, r->cb, rb); memcpy(d, r->db, rb); fn[v](rt, r->edge, r->poly, r->hd[2], (u32 *)c, (u32 *)d, (r->hd[1] & 31) == 0x0a, 0, ids); }
+            }
             memcpy(c, r->cb, rb); memcpy(d, r->db, rb);
             t = now_ns(); fn[v](rt, r->edge, r->poly, r->hd[2], (u32 *)c, (u32 *)d, (r->hd[1] & 31) == 0x0a, 0, ids); t = now_ns() - t;
             if (t < best[i]) best[i] = t;
-            if (!rep) {
+            if (!rep && !warm) {
                 u32 y, x; memcpy(c8, r->cb, rb); memcpy(d8, r->db, rb);
                 ref(rt, r->edge, r->poly, r->hd[2], (u32 *)c8, (u32 *)d8, (r->hd[1] & 31) == 0x0a, 0, ids);
                 for (y = 0; y < r->hd[2]; y++) { u32 w = N16(r->edge, 1584 + y * 4); for (x = 0; x < 512; x++) dif[v][w > 16] += ((u32 *)c)[y * 512 + x] != ((u32 *)c8)[y * 512 + x] || ((u32 *)d)[y * 512 + x] != ((u32 *)d8)[y * 512 + x]; }
@@ -58,7 +63,7 @@ int main(int ac, char **av)
             a = px / rw; b = a <= 4 ? 1 : a <= 8 ? 2 : a <= 16 ? 3 : a <= 32 ? 4 : a <= 64 ? 5 : a <= 128 ? 6 : 7;
             cost[b] += best[i]; cn[b]++; cr[b] += rw; cp[b] += px; tot += best[i];
         }
-        printf("v%d total %.2f ms; pixels different from DraStic: rows up to 16 %u, longer %u\n", 9 + v, tot / 1e6, dif[v][0], dif[v][1]);
+        printf("[%s] v%d total %.2f ms; pixels different from DraStic: rows up to 16 %u, longer %u\n", warm == 1 ? "all warm" : warm ? "edges warm" : "cold", 9 + v, tot / 1e6, dif[v][0], dif[v][1]);
         for (i = 1; i < 8; i++) if (cn[i]) printf("   average row %-6s calls %5u rows %6u px %8llu: %7.2f ms, %6.0f ns/call %5.0f ns/row %5.1f ns/px\n", (const char *[]){ "", "1-4", "5-8", "9-16", "17-32", "33-64", "65-128", "129+" }[i], cn[i], cr[i], cp[i], cost[i] / 1e6, cost[i] / cn[i], cost[i] / cr[i], cost[i] / cp[i]);
         free(best);
     }
