@@ -152,14 +152,6 @@ static void l2x_check(u8 *v, u8 *dst)
         for (i = 0; i < 1024; i++)
             d |= l2x_cref[i] ^ (i < 256 ? l2x_clo[i] : l2x_chi[i - 256]);
         l2x_cbad += d != 0;
-        if (d) {
-            static u32 n;
-            u8 *cap = hide_a_cap;
-            for (i = 0; i < 1024 && l2x_cref[i] == (i < 256 ? l2x_clo[i] : l2x_chi[i - 256]); i++) ;
-            { u32 k, cnt = 0; for (k = 0; k < 1024; k++) cnt += l2x_cref[k] != (k < 256 ? l2x_clo[k] : l2x_chi[k - 256]);
-            if (n++ % 64 == 0 && n < 2000) { void *f = log_fopen("/mnt/SDCARD/drastic_teste/logs/capdif.txt", "a"); if (f) {
-                log_printf(f, "n %u modo %u alt %u bank %u ini %u de %u nosso %04x deles %04x tela %08x p3 %u bright %x\n", n, cap[0x2d], cap[0x2c], cap[0x2a], i, cnt, l2x_cref[i], i < 256 ? l2x_clo[i] : l2x_chi[i - 256], ((u32 *)dst)[i < 256 ? 2 * i : 0], l2x_full, *(unsigned short *)(v + 134)); log_fclose(f); } } }
-        }
         l2x_clo = 0;
     }
     l2x_ref_on = 0;
