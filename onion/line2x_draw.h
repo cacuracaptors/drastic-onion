@@ -2,6 +2,7 @@
    Measured on the device (us per frame of 192 lines): DraStic 1610, this 1210 mixed and 960 all 3D; without the
    prefetch 2420: the 3D picture is not in the caches. */
 #include <arm_neon.h>
+__attribute__((visibility("hidden"))) int l2x_teto;
 #define L2X_PLD(p) __asm__ volatile("pld [%0, #64]" :: "r"(p))
 #define L2X_PUT(d, r0, r1, g0, g1, b0, b1) do { \
         uint8x16x2_t zb = vzipq_u8(b0, b1), zg = vzipq_u8(g0, g1), zr = vzipq_u8(r0, r1); \
@@ -20,6 +21,8 @@ static inline int l2x_zero(uint8x16_t v)
 /* everything 3D and opaque; 0 = some pixel was not (the caller draws the line again) */
 __attribute__((visibility("hidden"))) int dsfast_l2x_all(unsigned char *d, const unsigned char *a)
 {
+    if (l2x_teto) return 1;
+
     const unsigned char *b = a + 1024;
     const uint8x16_t k = vdupq_n_u8(31);
     uint8x16_t bad = vdupq_n_u8(0);
@@ -43,6 +46,8 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_all(unsigned char *d, const
 __attribute__((visibility("hidden"))) int dsfast_l2x_mixed(unsigned char *d, const unsigned char *a,
                                                            const unsigned char *t, const unsigned char *m)
 {
+    if (l2x_teto) return 1;
+
     const unsigned char *b = a + 1024;
     const uint8x16_t k = vdupq_n_u8(31);
     uint8x16_t bad = vdupq_n_u8(0);
@@ -79,6 +84,8 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_mixed(unsigned char *d, con
 __attribute__((visibility("hidden"))) int dsfast_l2x_runs(unsigned char *d, const unsigned char *a,
                                                           const unsigned char *t, const unsigned char *m, unsigned int g)
 {
+    if (l2x_teto) return 1;
+
     const unsigned char *b = a + 1024;
     const uint8x16_t k = vdupq_n_u8(31);
     uint8x16_t bad = vdupq_n_u8(0);
