@@ -406,7 +406,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
-static u32 alt_off_n, alt_late_n;
+static u32 alt_off_n, alt_late_n, ov_n;
 static u32 f3d_xn[8], f3d_xbad[8], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
@@ -1413,7 +1413,6 @@ static int alt_mode = 1;
    that is not drawn: same picture, no more delay, both cores at work. Meanwhile the game fills the other lists of
    polygons, and in the frame after these ones, so the drawing works on a copy (ov_sort). TEST: DSFAST_OVL=0. */
 static int alt_cur, alt_pend, ov_mode = 1, ov_ok, ov_now;
-static u32 ov_n;
 static u32 alt_run, alt_last_late;
 static void alt_follow(void *sys)
 {
