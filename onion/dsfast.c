@@ -407,7 +407,8 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 alt_off_n, alt_late_n;
-static u32 f3d_xn[8], f3d_xbad[8], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
+static u32 sp_made, sp_used;
+static u32 f3d_xn[12], f3d_xbad[12], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
 /* Automatic frameskip, how late is too late. A game that has time to spare on average (heavy = 0) pays a peak back by
@@ -1063,6 +1064,9 @@ static void write_log(void)
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
+    if (f3d_chk_on)
+        log_printf(f, "usual kinds: 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u\n", f3d_xn[8], f3d_xbad[8], f3d_xn[9], f3d_xbad[9], f3d_xn[10], f3d_xbad[10], f3d_xn[11], f3d_xbad[11]);
+    log_printf(f, "textures made: %u, with empty borders worth leaving out: %u\n", sp_made, sp_used);
     log_printf(f, "automatic frameskip: mode %d, frames with load %u, left out evenly %u\n", auto_mode, heavy_n, steady_n);
     log_fclose(f);
 }
@@ -2303,6 +2307,64 @@ typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 extern f3d_fn f3d_pick(int v) __attribute__((visibility("hidden")));
 static int f3d_ver = 10;
 static f3d_fn f3d_draw;
+/* ------------------------------------------------------------------ 25. the visible part of each texture (f3d_draw.c) */
+#define FN_TEXTURE_CREATE 0x0808c900u
+typedef struct { const u8 *tc; u8 first[256], last[256]; } f3d_span;
+extern f3d_span f3d_spans[1024] __attribute__((visibility("hidden")));
+extern int f3d_span_on __attribute__((visibility("hidden")));
+static u32 tcc_tramp[4] __attribute__((aligned(16)));
+static void span_create(u8 *tc, void *cache, u32 param, u32 pal)
+{
+    f3d_span *s = &f3d_spans[((u32)tc >> 3) * 2654435761u >> 22];
+    u32 w, h, x, y, empty = 0;
+    const u8 *d;
+    const u32 *p;
+    if (s->tc == tc)
+        s->tc = 0;
+    ((void (*)(u8 *, void *, u32, u32))(void *)tcc_tramp)(tc, cache, param, pal);
+    w = *(unsigned short *)(tc + 0x24);
+    h = *(unsigned short *)(tc + 0x26);
+    d = *(const u8 **)(tc + 0xc);
+    p = *(const u32 **)(tc + 0x10);
+    if (!d || w > 256 || h > 256 || (tc[0x2e] && !p))
+        return;
+    s->tc = 0;
+    for (y = 0; y < h; y++) {
+        u32 a, b;
+        if (tc[0x2e]) {
+            const u8 *q = d + y * w;
+            for (a = 0; a < w && !(p[q[a]] >> 24); a++) ;
+            for (b = w; b > a && !(p[q[b - 1]] >> 24); b--) ;
+        } else {
+            const u32 *q = (const u32 *)d + y * w;
+            for (a = 0; a < w && !(q[a] >> 24); a++) ;
+            for (b = w; b > a && !(q[b - 1] >> 24); b--) ;
+        }
+        x = b - a;
+        s->first[y] = x ? (u8)a : 255;
+        s->last[y] = x ? (u8)(b - 1) : 0;
+        empty += w - x;
+    }
+    sp_made++;
+    if (empty * 8 < w * h)                    /* less than 1/8 to win: not worth asking */
+        return;
+    sp_used++;
+    s->tc = tc;
+}
+static void span_setup(void)
+{
+    const char *e = getenv("DSFAST_SPAN");
+    if ((e && *e == '0') || *(u32 *)FN_TEXTURE_CREATE != 0xe16d42f4u)
+        return;
+    tcc_tramp[0] = *(u32 *)FN_TEXTURE_CREATE;
+    tcc_tramp[1] = *(u32 *)(FN_TEXTURE_CREATE + 4);          /* uxth r5, r2 */
+    tcc_tramp[2] = 0xe51ff004;
+    tcc_tramp[3] = FN_TEXTURE_CREATE + 8;
+    mprotect((void *)((u32)tcc_tramp & ~4095u), 8192, 7);
+    flush_icache(tcc_tramp, tcc_tramp + 4);
+    patch(FN_TEXTURE_CREATE, (void *)span_create);
+    f3d_span_on = 1;
+}
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
@@ -2444,7 +2506,7 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
-    if (f3d_mode == 1 || f3d_mode == 3 || (f3d_xsamp && (!ext || __sync_fetch_and_add(&f3d_xsn, 1) % f3d_xsamp))) {
+    if (f3d_mode == 1 || f3d_mode == 3 || (f3d_xsamp && ((!ext && f3d_xsamp != 15) || __sync_fetch_and_add(&f3d_xsn, 1) % f3d_xsamp))) {
         if (shadow)
             f3d_marks(rt, edge, poly, scan, height, (u32 *)(rt + 0x10000 + (scan << 11)));
         if ((ext ? f3d_xdraw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids, notex, wc)
@@ -2507,8 +2569,8 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
             __sync_fetch_and_add(&f3d_aw[(flags & 31) == 0x0b], bad);
         }
         __sync_fetch_and_add(&f3d_vcalls, 1);
-        if (ext) {
-            u32 q = shadow ? 6 + !!(*(u32 *)(poly + 4) & 0x3f000000) : notex ? 0 : wc ? 1 : 2 + gour + 2 * alpha, ib = st1 != *(u32 *)(rt + 0x24008);
+        {
+            u32 q = !ext ? 8 + gour + 2 * alpha : shadow ? 6 + !!(*(u32 *)(poly + 4) & 0x3f000000) : notex ? 0 : wc ? 1 : 2 + gour + 2 * alpha, ib = st1 != *(u32 *)(rt + 0x24008);
             for (i = 0; alpha && i < (height << 9); i++)
                 ib += ic[i] != ids[i];
             __sync_fetch_and_add(&f3d_xn[q], 1);
@@ -2697,7 +2759,7 @@ static void f3d_setup(void)
     f3d_mode = *e - '0';
     f3d_chk_on = f3d_mode == 4;
     if (f3d_chk_on && getenv("DSFAST_F3DXS"))
-        f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 5;
+        f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 15;     /* 2: 1 in 15 of all kinds */
     {
         char *k = getenv("DSFAST_F3DV");
         int *(*get_ft)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_fast_textures");
@@ -2725,6 +2787,7 @@ static void f3d_setup(void)
     mprotect((void *)((u32)fl4_tramp & ~4095u), 8192, 7);
     flush_icache(fl4_tramp, fl4_tramp + 4);
     patch(FN_FLUSH_4X, (void *)f3d_flush);
+    span_setup();
 }
 static void f3d_write(void)
 {

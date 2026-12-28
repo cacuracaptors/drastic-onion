@@ -11,6 +11,65 @@ typedef unsigned long long u64;
 HIDDEN int f3d_skip;
 HIDDEN volatile u32 f3d_cnt[4];   /* TEST: filled only with -DF3D_PXCOUNT, read by waits.h */
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
+/* Where each row of a texture has something to see (first and last texel with alpha), noted when DraStic makes the
+   texture (dsfast.c, section 25): flares, smoke, leaves... are mostly transparent, and those pixels went through the
+   depth test, the coordinates and the texture before being thrown away. Table by address of DraStic's texture. */
+typedef struct { const u8 *tc; u8 first[256], last[256]; } f3d_span;
+#define SPANS 1024
+HIDDEN f3d_span f3d_spans[SPANS];
+HIDDEN int f3d_span_on;
+static inline const f3d_span *f3d_span_of(const u8 *tc, u32 tw, u32 th)
+{
+    const f3d_span *s = &f3d_spans[((u32)tc >> 3) * 2654435761u >> 22];
+    return f3d_span_on && s->tc == tc && tw <= 256 && th <= 256 ? s : 0;
+}
+/* the pixels of the row that can show something: returns how many, *off = the first one (a multiple of 8) */
+static u32 f3d_crop(const f3d_span *s, const u8 *e, u32 n, s32 w0, s32 dw, u32 tw, u32 th, u32 sm, u32 tm, u32 *off)
+{
+    s32 u0 = *(const short *)(e + 704), v0 = *(const short *)(e + 706), du = *(const short *)(e + 880), dv = *(const short *)(e + 882);
+    s32 ua = u0 >> 4, ub = (u0 + du) >> 4, va = v0 >> 4, vb = (v0 + dv) >> 4, i, fs = 256, ls = -1, k1, k2;
+    float t1, t2, q, wf = (float)w0, df = (float)dw, nw = (float)(s32)n * (float)(s32)(w0 + dw);
+    if (ub < ua) { i = ua; ua = ub; ub = i; }
+    if (vb < va) { i = va; va = vb; vb = i; }
+    if (((ua <= 0 || ub >= (s32)tw - 1) && sm) || ((va <= 0 || vb >= (s32)th - 1) && tm))
+        return n;                                /* (the texture may repeat inside the row) */
+    va = va - 1 < 0 ? 0 : va - 1;
+    vb = vb + 1 > (s32)th - 1 ? (s32)th - 1 : vb + 1;
+    if (vb - va > 24)
+        return n;
+    if (va > (s32)th - 1) va = (s32)th - 1;
+    if (vb < 0) vb = 0;
+    for (i = va; i <= vb; i++) {
+        if (s->first[i] < fs && s->first[i] <= s->last[i]) fs = s->first[i];
+        if (s->last[i] > ls && s->first[i] <= s->last[i]) ls = s->last[i];
+    }
+    if (ls < 0)
+        return 0;
+    if (!fs && ls == (s32)tw - 1)
+        return n;
+    if (ub < fs - 1 || ua > ls + 1)
+        return 0;
+    if (!du)
+        return n;
+    q = 1.0f / (float)du;
+    /* (with clamping, what is out of the texture shows its first or last column) */
+    t1 = fs ? (float)((fs << 4) - 2 - u0) * q : du > 0 ? 0.0f : 1.0f;
+    t2 = ls < (s32)tw - 1 ? (float)(((ls + 1) << 4) + 2 - u0) * q : du > 0 ? 1.0f : 0.0f;
+    if (t2 < t1) { q = t1; t1 = t2; t2 = q; }
+    if (t1 < 0.0f) t1 = 0.0f;
+    if (t2 > 1.0f) t2 = 1.0f;
+    if (t2 < t1)
+        return 0;
+    k1 = (s32)(t1 * nw / (wf + t1 * df)) - 2;
+    k2 = (s32)(t2 * nw / (wf + t2 * df)) + 3;
+    if (k1 < 0) k1 = 0;
+    if (k2 > (s32)n) k2 = (s32)n;
+    k1 &= ~7;
+    if (k2 <= k1)
+        return 0;
+    *off = (u32)k1;
+    return (u32)(k2 - k1);
+}
 #include "f3d_v5.h"
 #define F3D_NAME f3d_draw_v8
 #include "f3d_v8.h"
