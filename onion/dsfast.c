@@ -151,8 +151,8 @@ static void frame_ready(void)
     futex(&frame_seq, 1 | 128, 0x7fffffff, 0);   /* FUTEX_WAKE_PRIVATE */
 }
 /* the video thread has a frame in hand (from the hand-off until it asks for the next one); see vid_room */
-static volatile int vid_busy, vid_loops, vid_waiter;
-static u32 vid_waits, vid_wait_us;
+static volatile int vid_busy, vid_loops, vid_waiter, vid_replace;
+static u32 vid_waits, vid_wait_us, vid_gone;
 static int (*real_usleep)(unsigned int);
 static long sys3(long nr, long a, long b, long c);
 int usleep(unsigned int us)
@@ -399,7 +399,7 @@ static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropp
 static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
-static int no_room;                /* TEST: DSFAST_NOROOM=1 */
+static int room_mode = 2;          /* TEST: DSFAST_ROOM=0 as before, 1 the emulation waits, 2 the waiting frame gives way */
 static void frame_sync(void *sys, s64 work_us)
 {
     s64 *target = (s64 *)((char *)sys + 0x2aeae50);
@@ -786,11 +786,19 @@ int ioctl(int fd, unsigned long req, void *arg)
     pthread_mutex_lock(&fmtx);
     if (pending >= 0) {                /* the previous flip has not reached the screen yet */
         s64 t0 = mono_us();
-        while (pending >= 0)
+        while (pending >= 0 && !vid_replace)
             pthread_cond_wait(&fcond, &fmtx);
         flip_waits++;
         flip_wait_us += (u32)(mono_us() - t0);
+        if (pending >= 0) {            /* a newer frame came: this one gives way, its page is drawn again */
+            vid_replace = 0;
+            vid_gone++;
+            pthread_mutex_unlock(&fmtx);
+            v->yoffset = (page * page_h) ^ page_h;
+            return 0;
+        }
     }
+    vid_replace = 0;
     pending = (int)(page * page_h);
     pthread_cond_broadcast(&fcond);
     pthread_mutex_unlock(&fmtx);
@@ -994,7 +1002,7 @@ static void write_log(void)
                        p[4] / n * 10 / 100);
         }
     }
-    log_printf(f, "frames that waited for room on their way to the screen: %u (%u ms in all)\n", vid_waits, vid_wait_us / 1000);
+    log_printf(f, "frames that that found the video thread busy: %u (waited %u ms in all), older ones that gave way %u\n", vid_waits, vid_wait_us / 1000, vid_gone);
     log_printf(f, "time between screen flips: <14 ms %u, 1 refresh %u, 2 refreshes %u, more %u\n",
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_fclose(f);
@@ -1237,16 +1245,22 @@ static void dsfast_update_screen(void)
    DSFAST_NO_EARLYWAKE=1: off. */
 /* The SDL layer throws a frame away when the video thread still has the one before in hand, and that thread waits for
    the screen with a frame in hand whenever the 3 pages are full: the emulation is early then (after a light frame of a
-   30-fps game), and a frame handed over just before the refresh was lost: the screen showed the one before for 2
-   refreshes (GTA Chinatown Wars: most of its 2-refresh flips, and more of them the faster the emulation got). So wait
-   for the video thread to have room, at most a refresh. Not while fast-forwarding. */
+   30-fps game). The frame lost was the new one: in GTA Chinatown Wars mostly the one with the new 3D picture, handed over
+   just before a refresh, and the more often the faster the emulation got. Now it is the one that was waiting that is
+   dropped, and the new one takes its page. (Waiting for room instead kept the pages always full: a frame more of delay.) */
 static void vid_room(void)
 {
     s64 t0, t;
-    if (!vid_busy || flip_state != 1 || no_room || !g_sys || CFG(g_sys, FAST_FORWARD) || sync_count < 60)
+    if (!vid_busy || flip_state != 1 || !room_mode || !g_sys || CFG(g_sys, FAST_FORWARD) || sync_count < 60)
         return;
     t0 = t = mono_us();
     vid_waiter = 1;
+    if (room_mode == 2) {
+        pthread_mutex_lock(&fmtx);
+        vid_replace = 1;
+        pthread_cond_broadcast(&fcond);
+        pthread_mutex_unlock(&fmtx);
+    }
     while (vid_busy && t - t0 < 18000) {
         struct timespec ts = { 0, 20000000 };
         int l = vid_loops;
@@ -1484,8 +1498,8 @@ static void hide_setup(void)
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
     if (nop30 && nop30[0] == '1')
         no_pair30 = 1;
-    if (getenv("DSFAST_NOROOM"))
-        no_room = 1;
+    if (getenv("DSFAST_ROOM"))
+        room_mode = getenv("DSFAST_ROOM")[0] - '0';
     if (noeb && noeb[0] == '1')
         no_skipeb = 1;
     if (get_dm)
