@@ -770,30 +770,83 @@ static void measure_vsync(void)
     vsync_q8 += (s32)((d << 8) - vsync_q8) / 64;
 }
 
+/* Amiga500 (RedOnion, PR #10) saw the screen stay black once with the game running and MENU dead: if a flip never came
+   back from the driver, everybody waited for it with no time limit. Now nobody waits more than FLIP_LIMIT: the pictures
+   that arrive meanwhile are dropped (the game goes on, MENU works, the state is saved) and another thread tries the flip
+   again, twice at most. */
+#define FLIP_LIMIT 400000
+extern int pthread_condattr_init(void *a);
+extern int pthread_condattr_setclock(void *a, int clk);
+extern int pthread_cond_init(pcond_t *c, const void *a);
+extern int pthread_cond_timedwait(pcond_t *c, pmutex_t *m, const struct timespec *ts);
+static volatile int flip_gen, flip_stop;
+static int flip_stuck;
+static u32 flip_stuck_n, flip_drop_n;
 static void *flip_thread(void *p)
 {
-    (void)p;
+    int gen = (int)(long)p;
+    struct fbvar v = fvar;
     for (;;) {
         pthread_mutex_lock(&fmtx);
-        while (pending < 0)
+        while (pending < 0 && gen == flip_gen)
             pthread_cond_wait(&fcond, &fmtx);
-        fvar.yoffset = (u32)pending;
+        if (gen != flip_gen) {
+            pthread_mutex_unlock(&fmtx);
+            return 0;
+        }
+        v.yoffset = (u32)pending;
         vs_inflight = 1;
         pthread_mutex_unlock(&fmtx);
-        real_ioctl(ffd, FBIOPAN_DISPLAY, &fvar); /* returns at the vsync */
+        real_ioctl(ffd, FBIOPAN_DISPLAY, &v); /* returns at the vsync */
+        pthread_mutex_lock(&fmtx);
+        if (gen != flip_gen) {          /* came back after all, but another thread has taken over */
+            pthread_mutex_unlock(&fmtx);
+            return 0;
+        }
+        pthread_mutex_unlock(&fmtx);
         vs_inflight = 0;
         vs_refresh(mono_us());
         measure_vsync();
         pthread_mutex_lock(&fmtx);
         pending = -1;
+        flip_stuck = 0;
         pthread_cond_broadcast(&fcond);
         pthread_mutex_unlock(&fmtx);
     }
     return 0;
 }
 
+/* waits, with fmtx held, for the flip in course; 0: it did not come back in time */
+static int flip_wait(void)
+{
+    struct timespec ts;
+    unsigned long th;
+    if (pending < 0)
+        return 1;
+    if (flip_stuck)
+        return 0;
+    clock_gettime(1, &ts);
+    ts.tv_nsec += FLIP_LIMIT * 1000;
+    if (ts.tv_nsec >= 1000000000) {
+        ts.tv_nsec -= 1000000000;
+        ts.tv_sec++;
+    }
+    while (pending >= 0)
+        if (pthread_cond_timedwait(&fcond, &fmtx, &ts) == 110 && pending >= 0) {      /* ETIMEDOUT */
+            flip_stuck_n++;
+            if (flip_gen < 2 && !flip_stop && !pthread_create(&th, 0, flip_thread, (void *)(long)(flip_gen + 1))) {
+                flip_gen++;             /* the new thread finds 'pending' and tries again */
+                pthread_cond_broadcast(&fcond);
+            } else
+                flip_stuck = 1;         /* do not wait again until it comes back */
+            return 0;
+        }
+    return 1;
+}
+
 static void flip_setup(int fd)
 {
+    int attr[4];
     struct fbvar cur;
     unsigned long th;
     flip_state = -1;
@@ -817,6 +870,9 @@ static void flip_setup(int fd)
     }
     fvar = cur;
     ffd = fd;
+    pthread_condattr_init(attr);
+    pthread_condattr_setclock(attr, 1);     /* CLOCK_MONOTONIC, for flip_wait */
+    pthread_cond_init(&fcond, attr);
     if (pthread_create(&th, 0, flip_thread, 0))
         return;
     flip_state = 1;
@@ -843,10 +899,15 @@ int ioctl(int fd, unsigned long req, void *arg)
     pthread_mutex_lock(&fmtx);
     if (pending >= 0) {                /* the previous flip has not reached the screen yet */
         s64 t0 = mono_us();
-        while (pending >= 0)
-            pthread_cond_wait(&fcond, &fmtx);
+        int ok = flip_wait();
         flip_waits++;
         flip_wait_us += (u32)(mono_us() - t0);
+        if (!ok) {                     /* this picture is dropped: the next one goes to the same page */
+            flip_drop_n++;
+            pthread_mutex_unlock(&fmtx);
+            v->yoffset ^= page_h;
+            return 0;
+        }
     }
     pending = (int)(page * page_h);
     pthread_cond_broadcast(&fcond);
@@ -1006,6 +1067,8 @@ static void write_log(void)
     }
     if (split_n)
         log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
+    if (flip_stuck_n)
+        log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
     log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",
                    gl_mode, gl_mode < 0 ? " (DraStic code differs: off)" : "", gl_calls, gl_verts, gl_bad, gl_badv);
@@ -1095,9 +1158,11 @@ __attribute__((destructor)) static void dsfast_end(void)
     if (flip_state != 1)
         return;
     pthread_mutex_lock(&fmtx);
-    while (pending >= 0)
-        pthread_cond_wait(&fcond, &fmtx);
-    pending = 0x7fffffff;              /* keeps the flip thread from flipping again */
+    flip_stop = 1;                     /* no new tries from here */
+    if (!flip_wait()) {                /* the driver holds a flip: another one could stay there too */
+        pthread_mutex_unlock(&fmtx);
+        return;
+    }
     pthread_mutex_unlock(&fmtx);
     fvar.yoffset = 0;
     real_ioctl(ffd, FBIOPAN_DISPLAY, &fvar);
