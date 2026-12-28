@@ -407,6 +407,7 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 alt_off_n, alt_late_n;
+static u32 f3d_xn[6], f3d_xbad[6], f3d_chk_on;
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
 /* Automatic frameskip, how late is too late. A game that has time to spare on average (heavy = 0) pays a peak back by
@@ -1059,6 +1060,9 @@ static void write_log(void)
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
     log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u\n", alt_off_n, alt_late_n);
+    if (f3d_chk_on)
+        log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u\n",
+                   f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5]);
     log_printf(f, "automatic frameskip: mode %d, frames with load %u, left out evenly %u\n", auto_mode, heavy_n, steady_n);
     log_fclose(f);
 }
@@ -2021,12 +2025,12 @@ typedef void (*fl4_fn)(u8 *, u8 *, u8 *, u32, u32, u8 *, u32, u32, u32, u32);
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
 
 /* 0: can do it; else reason (for the counters) */
-static int f3d_check(u8 *rt, u8 *poly)
+static int f3d_check(u8 *rt, u8 *poly, int ext)
 {
     u32 attr = *(u32 *)(poly + 4);
     u8 *tc = *(u8 **)(poly + 0xc);
     u32 w, h;
-    if ((attr >> 4) & 3)
+    if (((attr >> 4) & 3) && !(ext && ((attr >> 4) & 3) == 2))
         return 1;                                   /* decal / toon / shadow */
     if (!tc)
         return 3;
@@ -2299,12 +2303,17 @@ typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 extern f3d_fn f3d_pick(int v) __attribute__((visibility("hidden")));
 static int f3d_ver = 10;
 static f3d_fn f3d_draw;
+typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
+extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
+static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
+static int f3d_xoff;             /* TEST: DSFAST_F3DX=0 leaves them to DraStic */
 static int *f3d_fast_tex;          /* the choice in the menu (libSDL2) */
 static const char *f3d_tex_name(void) { return !f3d_draw ? "not drawn here" : f3d_ver == 10 ? "fast" : "full"; }
 static void f3d_menu(void)         /* each frame, between two pictures */
 {
     int v = f3d_fast_tex && !*f3d_fast_tex ? 9 : 10;
     if (f3d_fast_tex && v != f3d_ver)
+        f3d_xdraw = f3d_xoff ? 0 : f3d_xpick(v);
         f3d_draw = f3d_pick(f3d_ver = v);
 }
 
@@ -2362,9 +2371,23 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
     u32 f5 = flags & 31;
     int why, cs = f5 == 0x0e ? 1 : f5 == 0x0a ? 2 : f5 == 0x0f ? 4 : f5 == 0x0b ? 8 : 0, gour = (cs & 10) != 0, alpha = (cs & 12) != 0;
     u8 *ids = rt + 0x20000 + (scan << 9);
+    int ext = 0, notex = 0;
+    const u32 *wc = 0;
+    if (f3d_xdraw && (f3d_mode == 3 || f3d_mode == 4)) {
+        u32 kind = (*(u32 *)(poly + 4) >> 4) & 3, f4 = flags & 15;
+        if ((flags & 0x30) == 0x30)
+            wc = (const u32 *)a8;
+        notex = f4 == 0x0d;
+        if ((kind == 2 || notex || wc) && !(kind & 1) && (!(flags & 0x30) || wc) && (f4 >= 0x0d || f4 == 0x0a || f4 == 0x0b)) {
+            ext = 1;
+            gour = !(f4 & 4);
+            alpha = f4 & 1;
+            cs = 1;
+        }
+    }
     if (!(cs & f3d_cases))
         cs = 0;
-    if (f3d_timed && cs && !f3d_check(rt, poly)) {   /* modes 5/6/7: time the flush alone */
+    if (f3d_timed && cs && !f3d_check(rt, poly, 0)) {   /* modes 5/6/7: time the flush alone */
         s64 t0 = mono_us();
         u32 r, px = 0;
         for (r = 0; r < height; r++)
@@ -2387,19 +2410,20 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         return;
     }
     if (f3d_mode == 8) {
-        if (cs && !f3d_check(rt, poly))
+        if (cs && !f3d_check(rt, poly, 0))
             f3d_dump_call(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         else
             ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
-    if (!cs || (why = f3d_check(rt, poly))) {
+    if (!cs || (why = notex ? 0 : f3d_check(rt, poly, ext))) {
         F3D_COUNT(cs ? f3d_why[why & 7]++ : f3d_other++);
         ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
     if (f3d_mode == 1 || f3d_mode == 3) {
-        if ((f3d_mode == 3 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
+        if ((ext ? f3d_xdraw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids, notex, wc)
+                 : f3d_mode == 3 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
                            : f3d_draw_0e(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)))) &&
             (*(u32 *)(poly + 4) & 0x8000))
             *(u32 *)(rt + 0x24000 + 0xc) = 1;
@@ -2420,7 +2444,9 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         memcpy(c, rc, bytes);
         memcpy(d, rd, bytes);
         memcpy(ic, ids, height << 9);
-        if (f3d_mode == 4)
+        if (ext)
+            f3d_xdraw(rt, edge, poly, height, c, d, gour, alpha, ic, notex, wc);
+        else if (f3d_mode == 4)
             f3d_draw(rt, edge, poly, height, c, d, gour, alpha, ic);
         else
             f3d_draw_0e(rt, edge, poly, height, c, d);
@@ -2450,6 +2476,13 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
             __sync_fetch_and_add(&f3d_aw[(flags & 31) == 0x0b], bad);
         }
         __sync_fetch_and_add(&f3d_vcalls, 1);
+        if (ext) {
+            u32 q = notex ? 0 : wc ? 1 : 2 + gour + 2 * alpha, ib = 0;
+            for (i = 0; alpha && i < (height << 9); i++)
+                ib += ic[i] != ids[i];
+            __sync_fetch_and_add(&f3d_xn[q], 1);
+            __sync_fetch_and_add(&f3d_xbad[q], bad + ib);
+        }
         if (*(u32 *)(poly + 4) & 0x8000) __sync_fetch_and_add(&f3d_vfog, 1);
         __sync_fetch_and_add(&f3d_vrows, height);
         if (bad)
@@ -2631,6 +2664,7 @@ static void f3d_setup(void)
     if (!e || (*e < '1' || *e > '8') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
+    f3d_chk_on = f3d_mode == 4;
     {
         char *k = getenv("DSFAST_F3DV");
         int *(*get_ft)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_fast_textures");
@@ -2638,6 +2672,8 @@ static void f3d_setup(void)
             f3d_ver = *k == '1' ? 10 : *k - '0';
         else if (get_ft)
             f3d_fast_tex = get_ft();
+        f3d_xoff = getenv("DSFAST_F3DX") && getenv("DSFAST_F3DX")[0] == '0';
+        f3d_xdraw = f3d_xoff ? 0 : f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
         f3d_menu();
     }

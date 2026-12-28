@@ -61,11 +61,23 @@ static void f3d_v8_init(void)
             rowany = vorrq_u32(rowany, m0); \
             vst1_lane_u32((u32 *)(msk + k), vreinterpret_u32_u8(vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m0)))), 0); \
             vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv));
-static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int gour, int alpha, u8 *ids)
+static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int gour, int alpha, u8 *ids
+#ifdef F3D_EXT
+                    , int notex, const u32 *wc   /* no texture (0x0d); one depth for the whole polygon (flags 0x30) */
+#endif
+                    )
 {
+#ifndef F3D_EXT
+    enum { notex = 0 };
+#endif
     u32 attr = *(u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, pa = (attr >> 16) & 31;
     u32 fog = attr & 0x8000, eq = attr & 0x4000;
+#ifdef F3D_EXT
+    static const u32 none[16];
+    u8 *tc = notex ? (u8 *)none : *(u8 **)(poly + 0xc);
+#else
     u8 *tc = *(u8 **)(poly + 0xc);
+#endif
     u32 tw = *(unsigned short *)(tc + 0x24), th = *(unsigned short *)(tc + 0x26);
     u8 *data = *(u8 **)(tc + 0xc);
     u32 *pal = *(u32 **)(tc + 0x10), paletted = tc[0x2e];
@@ -79,6 +91,35 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     uint8x8_t vcr = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x420) >> 3)), vcg = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x422) >> 3)),
               vcb = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x582) >> 3)), vpa = vdup_n_u8((u8)pa), varef = vdup_n_u8(aref),
               vfog = vdup_n_u8(fog ? 0x80 : 0);
+#ifdef F3D_EXT
+    /* toon and highlight (polygon mode 2): the red of the vertex colour picks one of the 32 colours of the DS's toon
+       table (3 planes of 32 bytes here). Toon: that colour instead of the vertex one (render_polygon_toon_load).
+       Highlight (DISP3DCNT bit 1): the texture times the red, then that colour added, 63 at most. */
+    int toon = ((attr >> 4) & 3) == 2, high = toon && (*(u32 *)(f3d_v3dx(rt) + 0x40) & 2);
+    uint8x8x4_t TR = {{ vdup_n_u8(0) }}, TG = TR, TB = TR;
+    uint8x8_t har = vdup_n_u8(0), hag = har, hab = har, v63 = vdup_n_u8(63);
+    if (toon) {
+        const u8 *tb = *(u8 **)(rt + 0x24004) + 0x99b8;
+        uint8x8_t i5 = vshr_n_u8(vcr, 1);
+        u32 q;
+        for (q = 0; q < 4; q++) {
+            TR.val[q] = vld1_u8(tb + 8 * q);
+            TG.val[q] = vld1_u8(tb + 32 + 8 * q);
+            TB.val[q] = vld1_u8(tb + 64 + 8 * q);
+        }
+        har = vtbl4_u8(TR, i5);
+        hag = vtbl4_u8(TG, i5);
+        hab = vtbl4_u8(TB, i5);
+        if (!high) {
+            vcr = har; vcg = hag; vcb = hab;
+        } else if (notex) {
+            vcr = vmin_u8(vadd_u8(vcr, har), v63);
+            vcg = vmin_u8(vadd_u8(vcg, hag), v63);
+            vcb = vmin_u8(vadd_u8(vcb, hab), v63);
+        } else
+            vcg = vcb = vcr;
+    }
+#endif
     int16x8_t wm1 = vdupq_n_s16((short)(tw - 1)), hm1 = vdupq_n_s16((short)(th - 1)), wb = vdupq_n_s16((short)tw),
               hb = vdupq_n_s16((short)th), z16 = vdupq_n_s16(0);
     uint16x4_t vtw = vdup_n_u16((unsigned short)tw);
@@ -95,6 +136,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     for (r = 0; r < height; r++, color += 512, depth += 512, ids += 512) {
         u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
         s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
+#ifdef F3D_EXT
+        if (wc) {
+            w0 = (s32)*wc;
+            dw = 0;
+        }
+#endif
         float w0f = (float)w0, dwf = (float)dw, nw = (float)(s32)(w0 + dw) * (float)(s32)n;
         float32x4_t den0, den1, num0, num1, d8 = vdupq_n_f32(8.0f * dwf), n8 = vdupq_n_f32(8.0f * w0f);
         int32x4_t vdw4 = vdupq_n_s32(dw);
@@ -103,6 +150,25 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         u32 *cp = color + x0, *dp = depth + x0, k;
         if (!n)
             continue;
+#ifdef F3D_EXT
+        if (wc) {   /* t in equal steps (render_polygon_setup_perspective_steps_w_constant) */
+            static const s32 kk[4] = { 0, 1, 2, 3 };
+            s32 st = ((const s32 *)0x0aee0520)[n];
+            int32x4_t T0 = vmulq_n_s32(vld1q_s32(kk), st), T1 = vaddq_s32(T0, vdupq_n_s32(4 * st)), D = vdupq_n_s32(8 * st),
+                      hi16 = vdupq_n_s32((s32)0xffff0000);
+            for (k = 0; k + 4 < n; k += 8) {
+                int32x4_t c0 = vandq_s32(T0, hi16), c1 = vandq_s32(T1, hi16);
+                T0 = vaddq_s32(T0, D);
+                T1 = vaddq_s32(T1, D);
+                F3D_1A_BODY
+            }
+            if (k < n) {
+                int32x4_t c0 = vandq_s32(T0, hi16);
+                F3D_1A_TAIL
+            }
+            goto done_1a;
+        }
+#endif
 #ifdef F3D_PERSP
         {
         u32 wl = (u32)(dw < 0 ? w0 + dw : w0), ad = (u32)(dw < 0 ? -dw : dw);
@@ -161,7 +227,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             c0 = vshlq_n_s32(vcvtq_n_s32_f32(vmulq_f32(num0, e0), 15), 16);
             F3D_1A_TAIL
         }
-#ifdef F3D_PERSP
+#if defined(F3D_PERSP) || defined(F3D_EXT)
 done_1a:
 #endif
         /* pixels past the end of the row: never drawn */
@@ -260,6 +326,13 @@ done_1a:
                 T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
                 T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
                 T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
+#ifdef F3D_EXT
+                if (high) {
+                    T.val[0] = vmin_u8(vadd_u8(T.val[0], har), v63);
+                    T.val[1] = vmin_u8(vadd_u8(T.val[1], hag), v63);
+                    T.val[2] = vmin_u8(vadd_u8(T.val[2], hab), v63);
+                }
+#endif
                 ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
                 g = vcgt_u8(ao, varef);
                 T.val[3] = vorr_u8(ao, vfog);
@@ -303,12 +376,25 @@ done_1a:
         }
 #endif
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
-        if (!(f3d_skip & 1)) for (k = 0; k < n; k += 8) {
+        if (!(f3d_skip & 1) && !notex) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
             if (gour) {
                 vst1_u8(crb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_s16(vdR, t))), 3));
                 vst1_u8(cgb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vG0, vqdmulhq_s16(vdG, t))), 3));
                 vst1_u8(cbb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vB0, vqdmulhq_s16(vdB, t))), 3));
+#ifdef F3D_EXT
+                if (toon) {
+                    uint8x8_t rr = vld1_u8(crb + k), i5 = vshr_n_u8(rr, 1);
+                    if (high) {
+                        vst1_u8(cgb + k, rr);
+                        vst1_u8(cbb + k, rr);
+                    } else {
+                        vst1_u8(crb + k, vtbl4_u8(TR, i5));
+                        vst1_u8(cgb + k, vtbl4_u8(TG, i5));
+                        vst1_u8(cbb + k, vtbl4_u8(TB, i5));
+                    }
+                }
+#endif
             }
             uint8x8_t mb = vld1_u8(msk + k);
             int16x8_t m16 = vmovl_s8(vreinterpret_s8_u8(mb));
@@ -335,7 +421,7 @@ done_1a:
                                                             vreinterpret_u16_s16(vget_high_s16(tt)), vtw)));
         }
         /* pass 2 */
-        if (f3d_skip & 2) ;
+        if ((f3d_skip & 2) || notex) ;
         else if (paletted) {
             for (k = 0; k < n; k += 4) {
                 u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
@@ -351,7 +437,7 @@ done_1a:
         }
         /* pass 3 */
         if (!(f3d_skip & 4)) for (k = 0; k < n; k += 8) {
-            uint8x8x4_t T = vld4_u8((u8 *)(tex + k));
+            uint8x8x4_t T;
             uint8x8_t ao, am;
             uint16x8_t am16;
             uint32x4_t m0, m1, o0, o1;
@@ -360,11 +446,39 @@ done_1a:
                 vcr = vld1_u8(crb + k);
                 vcg = vld1_u8(cgb + k);
                 vcb = vld1_u8(cbb + k);
+#ifdef F3D_EXT
+                if (high) {
+                    uint8x8_t i5 = vshr_n_u8(vcr, 1);
+                    har = vtbl4_u8(TR, i5);
+                    hag = vtbl4_u8(TG, i5);
+                    hab = vtbl4_u8(TB, i5);
+                }
+#endif
             }
+#ifdef F3D_EXT
+            if (notex) {
+                T.val[0] = vcr;
+                T.val[1] = vcg;
+                T.val[2] = vcb;
+                ao = vpa;
+                goto shaded;
+            }
+#endif
+            T = vld4_u8((u8 *)(tex + k));
             T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
             T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
             T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
+#ifdef F3D_EXT
+            if (high) {
+                T.val[0] = vmin_u8(vadd_u8(T.val[0], har), v63);
+                T.val[1] = vmin_u8(vadd_u8(T.val[1], hag), v63);
+                T.val[2] = vmin_u8(vadd_u8(T.val[2], hab), v63);
+            }
+#endif
             ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
+#ifdef F3D_EXT
+shaded:
+#endif
             am = vand_u8(vcgt_u8(ao, varef), vld1_u8(msk + k));
             if (alpha) {
                 if (!vget_lane_u64(vreinterpret_u64_u8(am), 0))   /* none of the 8 drawn */
