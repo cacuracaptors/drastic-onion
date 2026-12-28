@@ -17,7 +17,7 @@ int main(int ac, char **av)
     if (!f) return 1;
     f3d_fn ref = f3d_pick(8); u32 dif[3][2] = { { 0 } };
     static u8 c8[1 << 17] __attribute__((aligned(64))), d8[1 << 17] __attribute__((aligned(64)));
-    fn[0] = f3d_pick(9); fn[1] = f3d_pick(10); fn[2] = f3d_pick(11);
+    fn[0] = f3d_pick(9); fn[1] = f3d_pick(10); fn[2] = f3d_pick(10);
     *(u8 **)(rt + 0x24000) = vb;
     while (n < maxc) {
         struct rec *r = &R[n]; u32 rb, tb, pb, tail, f5; u8 *skip;
