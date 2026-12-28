@@ -407,7 +407,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
-static u32 alt_off_n, alt_late_n, ov_n;
+static u32 alt_off_n, alt_late_n, ov_n, bins_us;
 static u32 f3d_xn[8], f3d_xbad[8], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
@@ -1005,7 +1005,8 @@ static void write_log(void)
                    l2x_why[1], l2x_why[2], l2x_why[3], l2x_why[4], l2x_why[5], l2x_why[6], l2x_why[7]);
     }
     if (split_n)
-        log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
+        log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
+    log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
         log_printf(f, "vertex lighting (NEON): mode %d%s, checked %u calls %u vertices, differing calls %u vertices %u\n",
                    gl_mode, gl_mode < 0 ? " (DraStic code differs: off)" : "", gl_calls, gl_verts, gl_bad, gl_badv);
     if (vs_mode)
@@ -1817,6 +1818,7 @@ static void helper_wake(void)
     __atomic_fetch_add(&helper_seq, 1, __ATOMIC_SEQ_CST);
     futex(&helper_seq, 1 | 128, 1, 0);           /* FUTEX_WAKE_PRIVATE */
 }
+
 static void bins_sort(void)                      /* emulation thread, before a new 3D frame; the last one is over */
 {
     int i, j;
@@ -1878,6 +1880,7 @@ static void dsfast_render_bins_4x(u8 *rt)
         wt_covered(rt);
 #endif
         bin_us[bin] = thread_us() - c;
+        __atomic_fetch_add(&bins_us, bin_us[bin], __ATOMIC_RELAXED);
         __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);
     }
     rt[0x240aa] = orig_base;
@@ -2496,6 +2499,26 @@ static void f3d_marks(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 *dep
                 depth[(r << 9) + k] &= 0x7fffffff;
         }
 }
+/* all the rows of a polygon, if its kind is drawn here (the same questions as f3d_flush, which also has the test modes) */
+static int f3d_whole(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, u32 a8)
+{
+    u32 f4 = flags & 15, kind = (*(u32 *)(poly + 4) >> 4) & 3, *color = (u32 *)(rt + (scan << 11)), *depth = (u32 *)(rt + 0x10000 + (scan << 11));
+    u8 *ids = rt + 0x20000 + (scan << 9);
+    const u32 *wc = (flags & 0x30) == 0x30 ? (const u32 *)a8 : 0;
+    int gour = !(f4 & 4), alpha = f4 & 1, notex = f4 == 0x0d, any;
+    if (f3d_xdraw && (kind == 2 || notex || wc)) {
+        if ((kind & 1) || ((flags & 0x30) && !wc) || !(f4 >= 0x0d || f4 == 0x0a || f4 == 0x0b) || (!notex && f3d_check(rt, poly, 1)))
+            return 0;
+        any = f3d_xdraw(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, wc);
+    } else {
+        if ((flags & 0x10) || !(f4 >= 0x0e || f4 == 0x0a || f4 == 0x0b) || f3d_check(rt, poly, 0))
+            return 0;
+        any = f3d_draw(rt, edge, poly, height, color, depth, gour, alpha, ids);
+    }
+    if (any && (*(u32 *)(poly + 4) & 0x8000))
+        *(u32 *)(rt + 0x24000 + 0xc) = 1;
+    return 1;
+}
 static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf, u32 pixels, u32 flags, u32 a8, u32 a9)
 {
     u32 f5 = flags & 31;
@@ -2797,6 +2820,59 @@ static void samp_write(void)
     close(fd);
 }
 
+/* render_polygon_setup_4x hands the polygon's rows to render_polygon_flush_4x in pieces of 512 pixels at most, the size of
+   its buffers. The drawing here goes row by row and needs no pieces: all the rows at once save its preparation (1 us) for
+   each one: a third of the calls in GTA, more than half in Mario Kart and Spirit Tracks. Shadows stay as they were
+   (their marks are kept per piece).  TEST: DSFAST_F3DW=0 off. */
+#define FN_SETUP_4X 0x080702a0u
+static u32 su4_tramp[4] __attribute__((aligned(16)));
+static u32 su4_n;
+static void f3d_rows(u8 *rt, u8 *edge, u8 *poly, u8 *buf, u32 scan, u32 height, u32 flags, u32 a8)
+{
+    if (f3d_mode == 3 && height && ((*(u32 *)(poly + 4) >> 4) & 3) != 3) {
+        F3D_COUNT(su4_n++);
+        if (f3d_whole(rt, edge, poly, scan, height, flags, a8))
+            return;
+    }
+    ((void (*)(u8 *, u8 *, u8 *, u8 *, u32, u32, u32, u32))(void *)su4_tramp)(rt, edge, poly, buf, scan, height, flags, a8);
+}
+
+/* the next polygons of the bin: their data is asked for while the current one is drawn. r4 = index of the next one,
+   r5 = the bin's list, r6 = how many (as video_3d_render_bins_4x keeps them).  TEST: DSFAST_PFP=0 off. */
+static u32 pf_tramp[4] __attribute__((aligned(16)));
+__attribute__((used)) static void pf_next(const u8 *poly, const u8 *verts, u32 next, const unsigned short *list, const u32 *count)
+{
+    u32 n = *count;
+    const u8 *base, *q;
+    if (next >= n)
+        return;
+    base = poly - 20u * list[next - 1];
+    if (next + 2 < n)
+        __builtin_prefetch(base + 20u * list[next + 2]);
+    if (next + 1 < n) {
+        q = base + 20u * list[next + 1];
+        __builtin_prefetch(verts + ((u32)*(const unsigned short *)(q + 0x12) << 4));
+        __builtin_prefetch(verts + ((u32)*(const unsigned short *)(q + 0x12) << 4) + 48);
+        if (*(const u8 *const *)(q + 0xc))
+            __builtin_prefetch(*(const u8 *const *)(q + 0xc) + 0xc);
+    }
+    q = *(const u8 *const *)(base + 20u * list[next] + 0xc);
+    if (q)
+        __builtin_prefetch(*(const u8 *const *)(q + 0x10));
+}
+__attribute__((naked)) static void pf_render_polygon_4x(void)
+{
+    __asm__("movw r12, #0x7e18\n\tmovt r12, #0x0807\n\tcmp lr, r12\n\t"
+            "addne r12, r12, #0xb4\n\tcmpne lr, r12\n\t"
+            "bne 1f\n\t"
+            "push {r0, r1, r2, r3, r6, lr}\n\tsub sp, sp, #8\n\t"
+            "str r6, [sp]\n\tmov r0, r1\n\tmov r1, r2\n\tmov r2, r4\n\tmov r3, r5\n\t"
+            "bl pf_next\n\t"
+            "add sp, sp, #8\n\tpop {r0, r1, r2, r3, r6, lr}\n"
+            "1:\tldr r12, 2f\n\tadd r12, pc, r12\n\tbx r12\n"
+            "2:\t.word pf_tramp - (1b + 12)\n");
+}
+
 static void f3d_setup(void)
 {
     char *e = getenv("DSFAST_FAST3D");
@@ -2833,6 +2909,27 @@ static void f3d_setup(void)
     mprotect((void *)((u32)fl4_tramp & ~4095u), 8192, 7);
     flush_icache(fl4_tramp, fl4_tramp + 4);
     patch(FN_FLUSH_4X, (void *)f3d_flush);
+    if (f3d_mode == 3 && *(u32 *)FN_SETUP_4X == 0xe16d42f4u && *(u32 *)(FN_SETUP_4X + 4) == 0xe1cd60f8u &&
+        !(getenv("DSFAST_F3DW") && getenv("DSFAST_F3DW")[0] == '0')) {
+        su4_tramp[0] = *(u32 *)FN_SETUP_4X;
+        su4_tramp[1] = *(u32 *)(FN_SETUP_4X + 4);
+        su4_tramp[2] = 0xe51ff004;
+        su4_tramp[3] = FN_SETUP_4X + 8;
+        mprotect((void *)((u32)su4_tramp & ~4095u), 8192, 7);
+        flush_icache(su4_tramp, su4_tramp + 4);
+        patch(FN_SETUP_4X, (void *)f3d_rows);
+    }
+    if (!pp_on && *(u32 *)FN_RENDER_POLYGON_4X == 0xe16d42f4u && *(u32 *)(FN_RENDER_POLYGON_4X + 4) == 0xe591c008u &&
+        *(u32 *)0x08077e14 == 0xebfff4a7u && *(u32 *)0x08077ec8 == 0xebfff47au &&
+        !(getenv("DSFAST_PFP") && getenv("DSFAST_PFP")[0] == '0')) {
+        pf_tramp[0] = *(u32 *)FN_RENDER_POLYGON_4X;
+        pf_tramp[1] = *(u32 *)(FN_RENDER_POLYGON_4X + 4);
+        pf_tramp[2] = 0xe51ff004;
+        pf_tramp[3] = FN_RENDER_POLYGON_4X + 8;
+        mprotect((void *)((u32)pf_tramp & ~4095u), 8192, 7);
+        flush_icache(pf_tramp, pf_tramp + 4);
+        patch(FN_RENDER_POLYGON_4X, (void *)pf_render_polygon_4x);
+    }
 }
 static void f3d_write(void)
 {
