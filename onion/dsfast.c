@@ -392,6 +392,7 @@ static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropp
 static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
+static s64 pair30_heavy = 16000;   /* us: a frame that does not fit in a refresh, or nearly (18000 left out the 17 ms ones) */
 static void frame_sync(void *sys, s64 work_us)
 {
     s64 *target = (s64 *)((char *)sys + 0x2aeae50);
@@ -402,7 +403,7 @@ static void frame_sync(void *sys, s64 work_us)
     s64 t, now, tgt;
 
     if (work_us > 0 && work_us < 150000) {
-        if ((work_us < 12000 && prev_work_us > 18000) || (work_us > 18000 && prev_work_us < 12000)) {
+        if ((work_us < 12000 && prev_work_us > pair30_heavy) || (work_us > pair30_heavy && prev_work_us < 12000)) {
             if (pair30_score < 16)
                 pair30_score += 2;
         } else if (pair30_score > 0) {
@@ -1450,6 +1451,8 @@ static void hide_setup(void)
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
     if (nop30 && nop30[0] == '1')
         no_pair30 = 1;
+    if (getenv("DSFAST_P30OLD"))      /* TEST */
+        pair30_heavy = 18000;
     if (noeb && noeb[0] == '1')
         no_skipeb = 1;
     if (get_dm)
@@ -2523,7 +2526,7 @@ static void f3d_setup(void)
     if (!e || (*e < '1' || *e > '8') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
-    { char *k = getenv("DSFAST_F3DV"); if (k && (*k == '5' || *k == '8' || *k == '9')) f3d_ver = *k - '0'; f3d_draw = f3d_pick(f3d_ver); }
+    { char *k = getenv("DSFAST_F3DV"); if (k && (*k == '5' || *k == '8' || *k == '9')) f3d_ver = *k - '0'; if (k && *k == '1') f3d_ver = 10; f3d_draw = f3d_pick(f3d_ver); }
     f3d_timed = f3d_mode >= 5 && f3d_mode <= 7;
     { char *k = getenv("DSFAST_F3DCASES"); if (k) { f3d_cases = 0; for (; *k; k++) f3d_cases |= *k == 'e' ? 1 : *k == 'a' ? 2 : *k == 'f' ? 4 : *k == 'b' ? 8 : 0; } }
     if (f3d_mode == 8) {   /* DSFAST_F3DDUMP: how many calls to record, in thousands */
