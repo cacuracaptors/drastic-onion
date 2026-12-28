@@ -15,6 +15,8 @@ int main(int ac, char **av)
     u32 hist[8] = { 0 }; unsigned long long hp[8] = { 0 };
     f3d_fn fn[3];
     if (!f) return 1;
+    f3d_fn ref = f3d_pick(8); u32 dif[3][2] = { { 0 } };
+    static u8 c8[1 << 17] __attribute__((aligned(64))), d8[1 << 17] __attribute__((aligned(64)));
     fn[0] = f3d_pick(9); fn[1] = f3d_pick(10); fn[2] = f3d_pick(11);
     *(u8 **)(rt + 0x24000) = vb;
     while (n < maxc) {
@@ -43,6 +45,11 @@ int main(int ac, char **av)
             memcpy(c, r->cb, rb); memcpy(d, r->db, rb);
             t = now_ns(); fn[v](rt, r->edge, r->poly, r->hd[2], (u32 *)c, (u32 *)d, (r->hd[1] & 31) == 0x0a, 0, ids); t = now_ns() - t;
             if (t < best[i]) best[i] = t;
+            if (!rep) {
+                u32 y, x; memcpy(c8, r->cb, rb); memcpy(d8, r->db, rb);
+                ref(rt, r->edge, r->poly, r->hd[2], (u32 *)c8, (u32 *)d8, (r->hd[1] & 31) == 0x0a, 0, ids);
+                for (y = 0; y < r->hd[2]; y++) { u32 w = N16(r->edge, 1584 + y * 4); for (x = 0; x < 512; x++) dif[v][w > 16] += ((u32 *)c)[y * 512 + x] != ((u32 *)c8)[y * 512 + x] || ((u32 *)d)[y * 512 + x] != ((u32 *)d8)[y * 512 + x]; }
+            }
         }
         for (i = 0; i < n; i++) {   /* by the average length of the rows of the call */
             u32 px = 0, rw = 0, a, b;
@@ -51,7 +58,7 @@ int main(int ac, char **av)
             a = px / rw; b = a <= 4 ? 1 : a <= 8 ? 2 : a <= 16 ? 3 : a <= 32 ? 4 : a <= 64 ? 5 : a <= 128 ? 6 : 7;
             cost[b] += best[i]; cn[b]++; cr[b] += rw; cp[b] += px; tot += best[i];
         }
-        printf("v%d total %.2f ms\n", 9 + v, tot / 1e6);
+        printf("v%d total %.2f ms; pixels different from DraStic: rows up to 16 %u, longer %u\n", 9 + v, tot / 1e6, dif[v][0], dif[v][1]);
         for (i = 1; i < 8; i++) if (cn[i]) printf("   average row %-6s calls %5u rows %6u px %8llu: %7.2f ms, %6.0f ns/call %5.0f ns/row %5.1f ns/px\n", (const char *[]){ "", "1-4", "5-8", "9-16", "17-32", "33-64", "65-128", "129+" }[i], cn[i], cr[i], cp[i], cost[i] / 1e6, cost[i] / cn[i], cost[i] / cr[i], cost[i] / cp[i]);
         free(best);
     }
