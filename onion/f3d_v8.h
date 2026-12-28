@@ -129,6 +129,11 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
+    /* The last 8 pixels of a row that ends at the right edge reach into the row below, whose first pixels are read and
+       stored back: harmless inside the rows of this call, but the row below the last one can belong to the bin that the
+       other core is drawing. That row is drawn in a copy. */
+    u32 ec[528] __attribute__((aligned(16))), ed[528] __attribute__((aligned(16))), en = 0, *ecp = 0, *edp = 0;
+    u8 ei[528] __attribute__((aligned(16))), *eip = 0;
     for (r = 0; r < height; r++, color += F3D_W, depth += F3D_W, ids += F3D_W) {
         u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
         s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
@@ -144,8 +149,21 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         int32x4_t vw0 = vdupq_n_s32(w0);
         uint32x4_t rowany = vdupq_n_u32(0);
         u32 *cp = color + x0, *dp = depth + x0, k;
+        u8 *ip = ids + x0;
         if (!n)
             continue;
+        if (r == height - 1 && x0 + ((n + 7) & ~7u) > F3D_W) {
+            en = n;
+            ecp = cp; edp = dp; eip = ip;
+            for (k = 0; k < n; k += 4) {   /* (reading past the end does no harm) */
+                vst1q_u32(ec + k, vld1q_u32(cp + k));
+                vst1q_u32(ed + k, vld1q_u32(dp + k));
+            }
+            if (alpha)
+                for (k = 0; k < n; k += 8)
+                    vst1_u8(ei + k, vld1_u8(ip + k));
+            cp = ec; dp = ed; ip = ei;
+        }
 #ifdef F3D_EXT
         if (wc) {   /* t in equal steps (render_polygon_setup_perspective_steps_w_constant) */
             static const s32 kk[4] = { 0, 1, 2, 3 };
@@ -423,7 +441,7 @@ shaded:
                     }
                 }
                 uint8x8x4_t C = vld4_u8((u8 *)(cp + k));
-                uint8x8_t da = vand_u8(C.val[3], v1f), oa = vmax_u8(ao, da), I = vld1_u8(ids + x0 + k), opq = vceq_u8(ao, v1f), m2, w8;
+                uint8x8_t da = vand_u8(C.val[3], v1f), oa = vmax_u8(ao, da), I = vld1_u8(ip + k), opq = vceq_u8(ao, v1f), m2, w8;
                 int16x8_t m16a, o16a, w16a;
                 uint32x4_t D0, D1, N0, N1, o0, o1, w0, w1;
                 any8 = vorr_u8(any8, am);
@@ -441,7 +459,7 @@ shaded:
                 C.val[2] = vbsl_u8(m2, T.val[2], C.val[2]);
                 C.val[3] = vbsl_u8(m2, oa, C.val[3]);
                 vst4_u8((u8 *)(cp + k), C);
-                vst1_u8(ids + x0 + k, vbsl_u8(vbic_u8(m2, opq), vpid8, I));
+                vst1_u8(ip + k, vbsl_u8(vbic_u8(m2, opq), vpid8, I));
                 if (pa != 31 && !dbit)   /* no pixel can be opaque: the depth does not change */
                     continue;
                 D0 = vld1q_u32(dp + k);
@@ -504,6 +522,20 @@ shaded:
             vst1q_u32(dp + k, vbslq_u32(m0, vld1q_u32(dv + k), vld1q_u32(dp + k)));
             vst1q_u32(dp + k + 4, vbslq_u32(m1, vld1q_u32(dv + k + 4), vld1q_u32(dp + k + 4)));
         }
+    }
+    if (en) {   /* back, to the last pixel and no further */
+        u32 k;
+        for (k = 0; k + 4 <= en; k += 4) {
+            vst1q_u32(ecp + k, vld1q_u32(ec + k));
+            vst1q_u32(edp + k, vld1q_u32(ed + k));
+        }
+        for (; k < en; k++) {
+            ecp[k] = ec[k];
+            edp[k] = ed[k];
+        }
+        if (alpha)
+            for (k = 0; k < en; k++)
+                eip[k] = ei[k];
     }
     anyv = vorrq_u32(anyv, vreinterpretq_u32_u8(vcombine_u8(any8, any8)));
     return anyfull || (vgetq_lane_u32(anyv, 0) | vgetq_lane_u32(anyv, 1) | vgetq_lane_u32(anyv, 2) | vgetq_lane_u32(anyv, 3)) != 0;
