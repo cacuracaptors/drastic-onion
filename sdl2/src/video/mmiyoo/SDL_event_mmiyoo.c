@@ -158,6 +158,8 @@ static SDL_Thread *thread = NULL;
 static uint32_t hotkey = 0;
 static uint32_t pre_keypad_bitmaps = 0;
 #ifdef MMIYOO
+static int show_both = 0;       /* MENU is down: the menu may open, and it shows both screens (libdsfast then draws the hidden one too) */
+__attribute__((visibility("default"))) int *mmiyoo_get_show_both(void) { return &show_both; }
 static volatile uint32_t menu_q[32], menu_w = 0, menu_r = 0;    /* presses while the menu is open */
 #endif
 
@@ -520,6 +522,9 @@ int EventUpdate(void *data)
                     }
 
                     hotkey_mask = 1;
+#ifdef MMIYOO
+                    show_both = !!(evt.keypad.bitmaps & (1u << MYKEY_MENU));
+#endif
                     if (nds.menu.enable || nds.menu.drastic.enable) {
                         hotkey_mask = 0;
 #ifdef MMIYOO
@@ -871,6 +876,7 @@ void mmiyoo_keys_clear(void)
     }
     hotkey = 0;
     pre_keypad_bitmaps = evt.keypad.bitmaps = 0;
+    show_both = 0;
     SDL_SemPost(event_sem);
 }
 #endif

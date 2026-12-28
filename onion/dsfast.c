@@ -1316,6 +1316,7 @@ static void copy_setup_late(void)
 static int *sdl_nds;             /* libSDL2 v1.8 'nds' struct, dis_mode at +0x10 */
 static int *sdl_dis_mode;        /* direct &nds.dis_mode when mmiyoo_get_dis_mode() is exported */
 static int no_skipeb;
+static int *sdl_both;            /* MENU is down: both screens are drawn, for the pictures of the menu and of the saved states */
 static u32 hide_tramp[4] __attribute__((aligned(16)));   /* render_scanline's first 2 instructions + jump back */
 static u8 *volatile hide_a, *volatile hide_a_cap;   /* engine A (the one with 3D) and its capture settings */
 static int hidden_screen(void)
@@ -1323,6 +1324,8 @@ static int hidden_screen(void)
     u8 h0 = *(u8 *)(DS_SCREENS + 0x19);
     u8 h1 = *(u8 *)(DS_SCREENS + 28 + 0x19);
     int dm;
+    if (sdl_both && *(volatile int *)sdl_both)
+        return -1;
     if (!no_skipeb) {
         if (h0 && !h1)
             return 1;
@@ -1493,6 +1496,7 @@ static void hide_setup(void)
 {
     int *(*get_dm)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_dis_mode");
     int *(*get_nds)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_nds");
+    int *(*get_sb)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_show_both");
     u8 *init = (u8 *)dlsym((void *)0, "SDL_Init");
     const char *noeb = getenv("DSFAST_NO_SKIPEB");
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
@@ -1508,6 +1512,8 @@ static void hide_setup(void)
         room_mode = getenv("DSFAST_ROOM")[0] - '0';
     if (noeb && noeb[0] == '1')
         no_skipeb = 1;
+    if (get_sb)
+        sdl_both = get_sb();
     if (get_dm)
         sdl_dis_mode = get_dm();
     if (get_nds)
