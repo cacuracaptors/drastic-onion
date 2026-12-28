@@ -201,82 +201,7 @@ static int gl_mode;
 static volatile u32 gl_calls, gl_verts, gl_bad, gl_badv;
 static u32 split_n, split_on;   /* 11: 3D frames, frames split (for dsfast.log) */
 
-/* ------------------------------------------------------------------ 5. sound at the rate it is played
-   DraStic's sound (44100 Hz stereo s16) goes through snd_pcm_writei of the SDL layer's own ALSA replacement.
-   With the limiter at the screen's rate (59.67 Hz) the emulation makes 0.55% less sound than the sound chip
-   plays, so the chip ran dry from time to time (a click). Here the sound is stretched (linear interpolation)
-   so that 44100 frames per real second come out: the factor follows how far the written sound is ahead of
-   real time, within +-1%. Measured: factor settles at 1.0053, level steady, no frame pacing cost. */
-typedef long snd_sframes;
-
-static snd_sframes (*real_writei)(void *pcm, const void *buf, unsigned long n);
-static short a_out[2 * 8192];
-static short a_last[2];
-static u32 a_pos;          /* position between a_last and the next input frame, 1/65536 */
-static s64 a_t0, a_tlast, a_written;
-snd_sframes snd_pcm_writei(void *pcm, const void *buffer, unsigned long size)
-{
-    const short *in = (const short *)buffer;
-    s64 now, level;
-    u32 step, n = 0;
-    s32 ratio_q16;
-    if (!real_writei)
-        real_writei = (snd_sframes (*)(void *, const void *, unsigned long))dlsym(RTLD_NEXT, "snd_pcm_writei");
-    if (!active || size < 2 || size > 4096)
-        return real_writei(pcm, buffer, size);
-    now = mono_us();
-    if (!a_t0 || now - a_tlast > 80000) {    /* start, or sound was stopped (menu, loading, savestate) */
-        a_t0 = now;
-        a_written = 0;
-        a_last[0] = in[0];
-        a_last[1] = in[1];
-        a_pos = 0;
-    }
-    a_tlast = now;
-    /* frames written ahead of what the chip has played since a_t0 */
-    {
-        u32 el = (u32)(now - a_t0);
-        level = a_written - (s64)(el / 10000 * 441 + el % 10000 * 441 / 10000);
-    }
-    if (level > 44100 || level < -44100) {   /* far off (fast forward...): start over */
-        a_t0 = now;
-        a_written = 0;
-        level = 0;
-    }
-    /* output frames per input frame: 1 + correction for the level, at most +-1% */
-    ratio_q16 = 65536 - (s32)level * 743 / 1000;   /* corrects the level over ~2 s */
-    if (ratio_q16 > 66191)
-        ratio_q16 = 66191;
-    if (ratio_q16 < 64881)
-        ratio_q16 = 64881;
-    step = 0xffffffffu / (u32)ratio_q16;   /* input advance per output frame, 1/65536 */
-    /* linear interpolation between a_last (input index -1) and in[0..size-1] */
-    for (;;) {
-        u32 idx = a_pos >> 16, f = a_pos & 0xffff;
-        s32 l0, r0, l1, r1;
-        if (idx >= size)
-            break;
-        if (idx == 0) {
-            l0 = a_last[0]; r0 = a_last[1];
-        } else {
-            l0 = in[2 * (idx - 1)]; r0 = in[2 * (idx - 1) + 1];
-        }
-        l1 = in[2 * idx]; r1 = in[2 * idx + 1];
-        if (n >= 8192)
-            break;
-        a_out[2 * n] = (short)(l0 + (((l1 - l0) * (s32)f) >> 16));
-        a_out[2 * n + 1] = (short)(r0 + (((r1 - r0) * (s32)f) >> 16));
-        n++;
-        a_pos += step;
-    }
-    a_pos -= size << 16;
-    a_last[0] = in[2 * (size - 1)];
-    a_last[1] = in[2 * (size - 1) + 1];
-    a_written += n;
-    if (n)
-        real_writei(pcm, a_out, n);
-    return (snd_sframes)size;
-}
+#include "sound.h"
 
 /* ------------------------------------------------------------------ 1. frame limiter */
 
@@ -407,6 +332,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
+static u32 tex_n;
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
@@ -1157,7 +1083,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; drawn again, new textures %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1756,6 +1682,24 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 static u32 hide3d_tramp[4] __attribute__((aligned(16)));
 static u32 hide3d_streak;
 static void bins_sort(void);
+/* The textures have changed since the last 3D picture was started: what DraStic's update_texture_cache looks at (banks of
+   video memory written to or given to another use). Called when a picture is not started, so that a change which is
+   undone before the next one is not missed (a bank taken away to be filled and given back). */
+static u32 tex_n;
+static int tex_changed(void *v3d)
+{
+    volatile u32 *t = (volatile u32 *)(*(u8 **)((u8 *)v3d + 0x35ab8c) + 0x4000);
+    u32 a = t[4], b = t[6], x = a ^ t[5], y = b ^ t[7];
+    if (x) {
+        t[2] |= x;
+        t[5] = a;
+    }
+    if (y) {
+        t[3] |= y;
+        t[7] = b;
+    }
+    return (t[2] | t[3]) != 0;
+}
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
@@ -1764,6 +1708,17 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
     pr_hist = pr_hist << 1 | (u32)chg;
     pr_now = 0;
     if (pr_pend) {
+        if (!chg && !alt_cur && !(dc & 0x4000) && tex_changed(v3d) && !arg && copy) {
+            /* same polygons, but the game was still loading their textures when the drawing began: the picture on
+               its way may have wrong ones. It is drawn again, and still shown at its time */
+            wait3d((u8 *)v3d + 0x103cc0);
+            tex_n++;
+            ov_now = 1;
+            bins_sort();
+            pic_new = 1;
+            ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, 0);
+            return;
+        }
         if (arg || (!chg && !alt_cur && !(dc & 0x4000)))
             return;                        /* nothing new: the picture on its way is the one to show */
         wait3d((u8 *)v3d + 0x103cc0);
@@ -1775,16 +1730,20 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         wait3d((u8 *)v3d + 0x103cc0);
         alt_pend = 0;
     }
-    if (alt_cur == 2)
+    if (alt_cur == 2) {
+        tex_changed(v3d);
         return;
+    }
     /* (v3d is the 'video' of start_rendering's caller; its settings of the 3D are at +0x35abc0: bit 14, a picture in the
        video memory behind the 3D, is read while it draws) */
     ov_now = alt_cur == 1 && copy;
     int hidden = hidden_screen();
     u8 *a = hide_a, *cap = hide_a_cap;
     if (hidden >= 0 && a && *(void **)(a + 0x1c) == *(void **)(DS_SCREENS + 28 * hidden + 4) && !(cap && cap[0x2d])) {
-        if (++hide3d_streak > 8)
+        if (++hide3d_streak > 8) {
+            tex_changed(v3d);
             return;
+        }
     } else
         hide3d_streak = 0;
 #ifdef DSFAST_WAITS
