@@ -64,6 +64,11 @@
  *     1800 MHz: skipped frames 223-283 -> ~110, shown 57 -> 58.5/s, exact flips 97.3 -> 98.8%;
  *     1600 MHz: skipped 749 -> 470, shown 51.7 -> 54.7/s, exact flips 92.0 -> 94.3%. At 7 ms and above
  *     repeated frames (slowdown) appear at 1600 MHz, so 6 ms is the limit.
+ *     RC2: 22 ms. With 3 pages, the video thread waited for (vid_room) and the pair pacing of 30-fps games, 6 ms
+ *     left out frames that would have been on time. High resolution, automatic, value 1, 6 -> 22 ms (2-4 rounds):
+ *     GTA 1800 MHz 58 -> 15 frames left out, 1600 MHz 121 -> 41; Mario Kart DS 1400 MHz 174 -> 96; Spirit Tracks'
+ *     opening 1600 MHz 2128 -> 1876, exact flips 1355 -> 1832; same game speed. At 32 ms Spirit Tracks slows
+ *     down by 2%, so 22 ms is the limit.
  *
  *
  * 13. A clock that never jumps back (see section 1): DraStic's own clock jumped back 4295 s every ~71.6 minutes
@@ -400,7 +405,7 @@ static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropp
 static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
-static s32 late_lim = -18000;      /* TEST: DSFAST_LATE=ms */
+static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static int is_30fps;               /* the pair pacing is at work */
 static int room_mode = 1;          /* TEST: DSFAST_ROOM=0 as before, see vid_room */
 static void frame_sync(void *sys, s64 work_us)
@@ -509,7 +514,7 @@ timer:
         } else {
             wait_us((u32)delta / 3);
         }
-    } else if (delta < late_lim)   /* 6 ms late (DraStic: 3 ms), see section 12 */
+    } else if (delta < late_lim)   /* 22 ms late (DraStic: 3 ms), see section 12 */
         late = 1;
     goto frameskip;
 
