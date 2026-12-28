@@ -510,6 +510,12 @@ done_1a:
 shaded:
 #endif
             am = vand_u8(vcgt_u8(ao, varef), vld1_u8(msk + k));
+#ifdef F3D_PXCOUNT   /* TEST: nearer, but the texel is transparent */
+            {
+                uint64x1_t z = vpaddl_u32(vpaddl_u16(vpaddl_u8(vand_u8(vbic_u8(vld1_u8(msk + k), vcgt_u8(ao, varef)), vdup_n_u8(1)))));
+                __sync_fetch_and_add(&f3d_cnt[3], (u32)vget_lane_u64(z, 0));
+            }
+#endif
             if (alpha) {
                 if (!vget_lane_u64(vreinterpret_u64_u8(am), 0))   /* none of the 8 drawn */
                     continue;
