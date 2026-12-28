@@ -413,8 +413,8 @@ static int is_30fps;               /* the pair pacing is at work */
 /* Automatic frameskip, how late is too late. A game that has time to spare on average (heavy = 0) pays a peak back by
    itself in the next frames: only a longer delay leaves a frame out. While the average of the frames that are drawn is
    over one refresh the delay can only grow: late_lim. TEST: DSFAST_AUTO=0 always late_lim, 1 by the load, 2 also every
-   second frame left out, evenly, while the load lasts; DSFAST_LATEHI=ms. */
-static int auto_mode = 1, heavy, steady;
+   second frame left out, evenly, while the load lasts; DSFAST_LATEHI=ms. Off until it is measured. */
+static int auto_mode, heavy, steady;
 static s32 late_hi = -135000;
 static u32 load_q5, heavy_n, steady_n;       /* average emulation time of the drawn frames, us * 32 */
 static void load_follow(void *sys, s64 work_us)
