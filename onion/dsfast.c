@@ -1336,6 +1336,7 @@ static int hidden_screen(void)
 }
 #include "line2x.h"
 #include "keep2d.h"
+#include "small.h"
 /* ------------------------------------------------------------------ 21. engine B on the hidden screen: its sprites
    Its lines are not drawn (13.), but start_frame still put its sprites in order every frame (video_2d_reorder_obj). While
    engine B is hidden that is left to the flag DraStic itself uses to do it at the next line drawn. */
@@ -3062,6 +3063,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     hide_setup();
     obj_init();
     k2_init();
+    small_init();
     steal3d_setup();
     split_setup();
     copy3d_setup();
