@@ -1530,11 +1530,18 @@ static void tri_there(u8 *W)
     tri_new = s;
     tri_have = alt_cur == 3 ? tri_have + 1 : 0;
 }
+__attribute__((naked)) static void tri_stub1(void)     /* the same in low resolution */
+{
+    __asm__("mov r0, r3\n\tmov r1, r7\n\tbl tri_choose\n\t"
+            "movw r12, #0x4b18\n\tmovt r12, #0x0807\n\tbx r12\n");
+}
 static void tri_setup(void)
 {
-    if (getenv("DSFAST_TRI") || *(u32 *)0x0807841cu != 0xe5932058u || *(u32 *)0x08078420u != 0xe1570002u || !(tri_mode))
+    if (getenv("DSFAST_TRI") || *(u32 *)0x0807841cu != 0xe5932058u || *(u32 *)0x08078420u != 0xe1570002u ||
+        *(u32 *)0x08074af8u != 0xe5932058u || *(u32 *)0x08074afcu != 0xe1570002u || !(tri_mode))
         return;
     patch(0x0807841cu, (void *)tri_stub);
+    patch(0x08074af8u, (void *)tri_stub1);
     tri_mode = 2;
 }
 static void early3d(void)                /* before the lines of a frame, engine A */
@@ -1745,8 +1752,7 @@ static void tex_setup(void)
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
-    int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D) &&
-              *(u32 *)(*(u8 **)((u8 *)v3d + 4) + 0x49c);        /* (high resolution: ov_sort is only there) */
+    int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
     pr_hist = pr_hist << 1 | (u32)chg;
     pr_now = 0;
     if (pr_pend) {
@@ -1786,7 +1792,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         pr_now = ov_now = 1;
     bins_sort();
     pic_new = 1;
-    tex_busy = ov_ok && !arg && CFG(g_sys, CFG_THREADED_3D) && *(u32 *)(*(u8 **)((u8 *)v3d + 4) + 0x49c);
+    tex_busy = ov_ok && !arg && CFG(g_sys, CFG_THREADED_3D);
     ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, arg);
 }
 /* ------------------------------------------------------------------ 11. 3D split over both cores when needed
@@ -1829,7 +1835,7 @@ static void split_finish_rendering(void *v3d)
     pr_waited = 0;
     pic_there();
     if (tri_mode == 2) {
-        if (alt_cur == 3 && !tri_buf && *(u32 *)(*(u8 **)((u8 *)g_sys + 0x26aff80 + 4) + 0x49c)) {
+        if (alt_cur == 3 && !tri_buf) {
             u8 *m = (u8 *)malloc(0xc0000 + 128);
             tri_buf = m ? (u8 *)(((u32)m + 127) & ~127u) : 0;
             if (!m)
@@ -1887,11 +1893,15 @@ extern void dsfast_engine_b_tramp(void);
 /* the copy of the polygons: DraStic's 'geometry' up to its command queue, only what the frame uses. On the 3D thread */
 #define FN_YSORT_4X 0x0807571cu
 #define FN_BIN_4X   0x08076010u
+#define FN_YSORT_1X 0x08071f04u
+#define FN_BIN_1X   0x080727f0u
 #define GEO_BYTES   0x61ab4u
 extern void *memcpy(void *d, const void *s, unsigned int n);
 static u32 ys_tramp[4] __attribute__((aligned(16))), bp_tramp[4] __attribute__((aligned(16)));
+static u32 ys1_tramp[4] __attribute__((aligned(16))), bp1_tramp[4] __attribute__((aligned(16)));
 static u8 *ov_mem, *ov_geo, *ov_from;
-static void ov_sort(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
+typedef void ov_fn(u8 *, u8 *, u8 *, u8 *, u32);
+static void ov_sort_(ov_fn *next, u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
 {
     u8 *v3d = bins - 0x180000, *g = geo;
     u32 i;
@@ -1914,15 +1924,30 @@ static void ov_sort(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
         ov_from = 0;
     for (i = 0; i < 4; i++)
         *(u8 **)(v3d + 0x198080 + i * 147648 + 0x24004) = g;
-    ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)ys_tramp)(g, bins, polys - geo + g, verts - geo + g, alpha);
+    next(g, bins, polys - geo + g, verts - geo + g, alpha);
 }
-static void ov_bins(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
+static void ov_bins_(ov_fn *next, u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
 {
     if (ov_from == geo)
-        ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)bp_tramp)(ov_geo, bins, polys - geo + ov_geo, verts - geo + ov_geo, alpha);
+        next(ov_geo, bins, polys - geo + ov_geo, verts - geo + ov_geo, alpha);
     else
-        ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)bp_tramp)(geo, bins, polys, verts, alpha);
+        next(geo, bins, polys, verts, alpha);
     tex_ready();
+}
+/* high and low resolution */
+static void ov_sort(u8 *g, u8 *b, u8 *p, u8 *v, u32 a) { ov_sort_((ov_fn *)(void *)ys_tramp, g, b, p, v, a); }
+static void ov_bins(u8 *g, u8 *b, u8 *p, u8 *v, u32 a) { ov_bins_((ov_fn *)(void *)bp_tramp, g, b, p, v, a); }
+static void ov_sort1(u8 *g, u8 *b, u8 *p, u8 *v, u32 a) { ov_sort_((ov_fn *)(void *)ys1_tramp, g, b, p, v, a); }
+static void ov_bins1(u8 *g, u8 *b, u8 *p, u8 *v, u32 a) { ov_bins_((ov_fn *)(void *)bp1_tramp, g, b, p, v, a); }
+static void ov_hook(u32 *tramp, u32 at, void *to)
+{
+    tramp[0] = *(u32 *)at;
+    tramp[1] = *(u32 *)(at + 4);
+    tramp[2] = 0xe51ff004;
+    tramp[3] = at + 8;
+    mprotect((void *)((u32)tramp & ~4095u), 8192, 7);
+    flush_icache(tramp, tramp + 4);
+    patch(at, to);
 }
 static void ov_setup(void)
 {
@@ -1934,22 +1959,14 @@ static void ov_setup(void)
     if (e)
         ov_mode = e[0] - '0';
     if (!ov_mode || *(u32 *)FN_YSORT_4X != 0xe16d42f4u || *(u32 *)(FN_YSORT_4X + 4) != 0xe281ca0au ||
-        *(u32 *)FN_BIN_4X != 0xe16d42f4u || *(u32 *)(FN_BIN_4X + 4) != 0xe1cd60f8u || !(ov_mem = (u8 *)malloc(GEO_BYTES + 128)))
+        *(u32 *)FN_BIN_4X != 0xe16d42f4u || *(u32 *)(FN_BIN_4X + 4) != 0xe1cd60f8u ||
+        *(u32 *)FN_YSORT_1X != 0xe16d42f4u || *(u32 *)(FN_YSORT_1X + 4) != 0xe2814a03u ||
+        *(u32 *)FN_BIN_1X != 0xe16d42f4u || *(u32 *)(FN_BIN_1X + 4) != 0xe1cd60f8u || !(ov_mem = (u8 *)malloc(GEO_BYTES + 128)))
         return;
-    ys_tramp[0] = *(u32 *)FN_YSORT_4X;
-    ys_tramp[1] = *(u32 *)(FN_YSORT_4X + 4);
-    ys_tramp[2] = 0xe51ff004;
-    ys_tramp[3] = FN_YSORT_4X + 8;
-    bp_tramp[0] = *(u32 *)FN_BIN_4X;
-    bp_tramp[1] = *(u32 *)(FN_BIN_4X + 4);
-    bp_tramp[2] = 0xe51ff004;
-    bp_tramp[3] = FN_BIN_4X + 8;
-    mprotect((void *)((u32)ys_tramp & ~4095u), 8192, 7);
-    mprotect((void *)((u32)bp_tramp & ~4095u), 8192, 7);
-    flush_icache(ys_tramp, ys_tramp + 4);
-    flush_icache(bp_tramp, bp_tramp + 4);
-    patch(FN_YSORT_4X, (void *)ov_sort);
-    patch(FN_BIN_4X, (void *)ov_bins);
+    ov_hook(ys_tramp, FN_YSORT_4X, (void *)ov_sort);
+    ov_hook(bp_tramp, FN_BIN_4X, (void *)ov_bins);
+    ov_hook(ys1_tramp, FN_YSORT_1X, (void *)ov_sort1);
+    ov_hook(bp1_tramp, FN_BIN_1X, (void *)ov_bins1);
     ov_ok = 1;
     tex_setup();
 }
