@@ -2369,7 +2369,7 @@ static void f3d_dump_call(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
 #endif
 /* the marks of the shadows (bit 31 of the depth), kept by rows in rt + 0x24008: a first marking polygon clears the ones
    left there, a drawn shadow says that they are used */
-static void f3d_marks(u8 *rt, u8 *poly, u32 scan, u32 height, u32 *depth)
+static void f3d_marks(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 *depth)
 {
     u32 *st = (u32 *)(rt + 0x24008), m = (height >= 32 ? ~0u : (1u << height) - 1) << scan, old = *st, r, k;
     if ((*(u32 *)(poly + 4) >> 24) & 63) {
@@ -2380,9 +2380,13 @@ static void f3d_marks(u8 *rt, u8 *poly, u32 scan, u32 height, u32 *depth)
         return;
     *st = old | m;
     for (r = 0; r < height; r++)
-        if (!(old >> (scan + r) & 1))
-            for (k = 0; k < 512; k++)
+        if (!(old >> (scan + r) & 1)) {   /* (DraStic does not clear them under this polygon: it wrote back what it had read) */
+            u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), x1 = x0 + *(unsigned short *)(edge + 1584 + r * 4);
+            for (k = 0; k < x0; k++)
                 depth[(r << 9) + k] &= 0x7fffffff;
+            for (k = x1; k < 512; k++)
+                depth[(r << 9) + k] &= 0x7fffffff;
+        }
 }
 static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf, u32 pixels, u32 flags, u32 a8, u32 a9)
 {
@@ -2442,7 +2446,7 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
     }
     if (f3d_mode == 1 || f3d_mode == 3 || (f3d_xsamp && (!ext || __sync_fetch_and_add(&f3d_xsn, 1) % f3d_xsamp))) {
         if (shadow)
-            f3d_marks(rt, poly, scan, height, (u32 *)(rt + 0x10000 + (scan << 11)));
+            f3d_marks(rt, edge, poly, scan, height, (u32 *)(rt + 0x10000 + (scan << 11)));
         if ((ext ? f3d_xdraw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids, notex, wc)
                  : f3d_mode >= 3 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
                            : f3d_draw_0e(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)))) &&
@@ -2467,7 +2471,7 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         memcpy(ic, ids, height << 9);
         u32 st0 = *(u32 *)(rt + 0x24008), st1 = st0;
         if (shadow) {
-            f3d_marks(rt, poly, scan, height, d);
+            f3d_marks(rt, edge, poly, scan, height, d);
             st1 = *(u32 *)(rt + 0x24008);
             *(u32 *)(rt + 0x24008) = st0;
         }
