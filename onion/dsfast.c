@@ -332,7 +332,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
-static u32 tex_n, tex_us;
+static u32 tex_n, tex_us, eb_n;
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
@@ -1117,7 +1117,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us; engine B moved to the other core %u times\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us, eb_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1213,19 +1213,32 @@ static signed char nice_hi[4] = { -5, -5, -8, 5 };   /* the helper: -6 with sect
 static int nice_state = -1;
 /* The two screens are drawn at the same time, one by the emulation and one by DraStic's 2D thread (engine B). In high
    resolution core 1 is full of 3D and the hidden screen is not drawn; in low resolution core 1 has time to spare and both
-   screens are in sight: there engine B goes to core 1, ahead of the 3D. TEST: DSFAST_EBC=0 always on core 0 */
-static int eb_core1 = 1;
+   screens are in sight: there engine B goes to core 1, unless the 3D is still being drawn when the lines begin, in most
+   frames (Mario Kart DS). TEST: DSFAST_EBC=0 always on core 0 */
+static int eb_core1 = 1, eb_at;
+static u32 eb_hist = 0xffff;            /* 1: the 3D was at work when the lines began */
+static void eb_follow(int hi)
+{
+    u32 x = eb_hist & 0xffff, c = 0;
+    int to;
+    for (; x; x &= x - 1)
+        c++;
+    to = !hi && eb_core1 && c <= (eb_at ? 9 : 3);
+    if (to != eb_at && nice_tid[1]) {
+        unsigned long m = to ? CORE1 : CORE0;
+        eb_at = to;
+        sys3(241, nice_tid[1], sizeof m, (long)&m);         /* sched_setaffinity */
+        sys3(97, 0, nice_tid[1], hi || to ? -5 : 0);
+        eb_n++;
+    }
+}
 static void nice_apply(int hi)
 {
     int i;
     nice_state = hi;
-    if (nice_tid[1] && eb_core1) {
-        unsigned long m = hi ? CORE0 : CORE1;
-        sys3(241, nice_tid[1], sizeof m, (long)&m);         /* sched_setaffinity */
-    }
     for (i = 0; i < 4; i++)
         if (nice_tid[i])
-            sys3(97, 0, nice_tid[i], hi ? nice_hi[i] : i == 1 && eb_core1 ? -5 : 0);   /* setpriority(PRIO_PROCESS, tid, n) */
+            sys3(97, 0, nice_tid[i], hi || (i == 1 && eb_at) ? nice_hi[i] : 0);   /* setpriority(PRIO_PROCESS, tid, n) */
 }
 static void nice_follow(void)
 {
@@ -1235,6 +1248,7 @@ static void nice_follow(void)
     hi = *(u8 *)(0x0aee952cu + 0x19) || *(u8 *)(0x0aee952cu + 28 + 0x19);
     if (hi != nice_state)
         nice_apply(hi);
+    eb_follow(hi);
 }
 struct tramp { void *(*fn)(void *); void *arg; unsigned long mask; int nice; int role; };
 extern void *malloc(unsigned int n);
@@ -1592,6 +1606,10 @@ static void tri_setup(void)
 }
 static void early3d(void)                /* before the lines of a frame, engine A */
 {
+    {
+        volatile u8 *th = (u8 *)g_sys + 0x26aff80 + 0x34d000 + 312;
+        eb_hist = eb_hist << 1 | (th[0] || th[1]);
+    }
     pr_kept = 1;
     if (pr_pend) {
         s64 t0 = mono_us();
