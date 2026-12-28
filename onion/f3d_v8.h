@@ -133,22 +133,16 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
-    const f3d_span *span = notex ? 0 : f3d_span_of(tc, tw, th);
     for (r = 0; r < height; r++, color += 512, depth += 512, ids += 512) {
         u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
         s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
-        u32 nn = n, off = 0;     /* the row as DraStic has it; the part of it that is worked out starts at off, n long */
 #ifdef F3D_EXT
         if (wc) {
             w0 = (s32)*wc;
             dw = 0;
         }
 #endif
-        if (span && alpha && n >= 24) {   /* only the part of the row that falls on the part of the texture that is not transparent */
-            n = f3d_crop(span, edge + r * 4, n, w0, dw, tw, th, sm, tm, &off);
-            x0 += off;
-        }
-        float w0f = (float)w0, dwf = (float)dw, nw = (float)(s32)(w0 + dw) * (float)(s32)nn;
+        float w0f = (float)w0, dwf = (float)dw, nw = (float)(s32)(w0 + dw) * (float)(s32)n;
         float32x4_t den0, den1, num0, num1, d8 = vdupq_n_f32(8.0f * dwf), n8 = vdupq_n_f32(8.0f * w0f);
         int32x4_t vdw4 = vdupq_n_s32(dw);
         int32x4_t vw0 = vdupq_n_s32(w0);
@@ -159,8 +153,8 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 #ifdef F3D_EXT
         if (wc) {   /* t in equal steps (render_polygon_setup_perspective_steps_w_constant) */
             static const s32 kk[4] = { 0, 1, 2, 3 };
-            s32 st = ((const s32 *)0x0aee0520)[nn];
-            int32x4_t T0 = vmulq_n_s32(vaddq_s32(vld1q_s32(kk), vdupq_n_s32((s32)off)), st), T1 = vaddq_s32(T0, vdupq_n_s32(4 * st)), D = vdupq_n_s32(8 * st),
+            s32 st = ((const s32 *)0x0aee0520)[n];
+            int32x4_t T0 = vmulq_n_s32(vld1q_s32(kk), st), T1 = vaddq_s32(T0, vdupq_n_s32(4 * st)), D = vdupq_n_s32(8 * st),
                       hi16 = vdupq_n_s32((s32)0xffff0000);
             for (k = 0; k + 4 < n; k += 8) {
                 int32x4_t c0 = vandq_s32(T0, hi16), c1 = vandq_s32(T1, hi16);
@@ -178,12 +172,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 #ifdef F3D_PERSP
         {
         u32 wl = (u32)(dw < 0 ? w0 + dw : w0), ad = (u32)(dw < 0 ? -dw : dw);
-        if (nn >= F3D_PERSP && (u64)ad * nn <= wl) {
-            static const s32 kk[4] = { 0, 1, 2, 3 };
-            float in = f3d_inv[nn], C = dwf / (w0f + 0.5f * dwf);
+        if (n >= F3D_PERSP && (u64)ad * n <= wl) {
+            static const s32 kk[4] = { 0, 1, 2, 3 }, kk2[4] = { 0, 1, 4, 9 };
+            float in = f3d_inv[n], C = dwf / (w0f + 0.5f * dwf);
             float32x2_t ab = vset_lane_f32(C * in * in, vdup_n_f32((1.0f - C) * in), 1);
             int32x2_t AB = vcvt_n_s32_f32(ab, 30);   /* t(k) = A k + B k^2, in 1 / 2^30 */
-            int32x4_t K = vaddq_s32(vld1q_s32(kk), vdupq_n_s32((s32)off)), K2 = vmulq_s32(K, K), DD = vshlq_n_s32(vdupq_lane_s32(AB, 1), 7);
+            int32x4_t K = vld1q_s32(kk), K2 = vld1q_s32(kk2), DD = vshlq_n_s32(vdupq_lane_s32(AB, 1), 7);
             int32x4_t T0 = vmlaq_lane_s32(vmulq_lane_s32(K, AB, 0), K2, AB, 1);
             int32x4_t s4 = vaddq_s32(vshlq_n_s32(vdupq_lane_s32(AB, 0), 2), vshlq_n_s32(vdupq_lane_s32(AB, 1), 4)),
                       e4 = vshlq_n_s32(vmulq_lane_s32(K, AB, 1), 3);   /* t(k + 4) - t(k) = 4A + 16B + 8Bk */
@@ -205,13 +199,10 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         }
         }
 #endif
-        {
-            float32x4_t o = vdupq_n_f32((float)(s32)off), qa = vaddq_f32(ka, o), qb = vaddq_f32(kb, o);
-            den0 = vmlsq_f32(vdupq_n_f32(nw), qa, vdupq_n_f32(dwf));
-            den1 = vmlsq_f32(vdupq_n_f32(nw), qb, vdupq_n_f32(dwf));
-            num0 = vmulq_f32(qa, vdupq_n_f32(w0f));
-            num1 = vmulq_f32(qb, vdupq_n_f32(w0f));
-        }
+        den0 = vmlsq_f32(vdupq_n_f32(nw), ka, vdupq_n_f32(dwf));
+        den1 = vmlsq_f32(vdupq_n_f32(nw), kb, vdupq_n_f32(dwf));
+        num0 = vmulq_f32(ka, vdupq_n_f32(w0f));
+        num1 = vmulq_f32(kb, vdupq_n_f32(w0f));
         /* pass 1a: perspective step t, w, depth test, depth value to write */
         for (k = 0; k + 4 < n; k += 8) {
             float32x4_t e0 = vrecpeq_f32(den0), e1 = vrecpeq_f32(den1);
@@ -274,9 +265,6 @@ done_1a:
         /* edge marking: the first lo and the last hi pixels get 0x40 as the top byte */
         if (emark) {
             u32 lo = *(unsigned short *)(edge + 1760 + r * 4), hi = *(unsigned short *)(edge + 1762 + r * 4), i;
-            u32 h0 = hi <= nn ? nn - hi : nn;     /* the first of the last hi */
-            lo = lo > off ? lo - off : 0;
-            h0 = h0 > off ? h0 - off : 0;
             if (lo > n)
                 lo = n;
             /* dv = w | pid, pid only in bits 24-29: dv & 0xffffff == w & 0xffffff */
@@ -284,7 +272,7 @@ done_1a:
             for (i = 0; i < lo; i++)
                 dv[i] = (dv[i] & 0xffffff) | 0x40000000 | pid;
 #pragma clang loop vectorize(disable)
-            for (i = h0; i < n; i++)
+            for (i = (hi <= n ? n - hi : n); i < n; i++)
                 dv[i] = (dv[i] & 0xffffff) | 0x40000000 | pid;
         }
 #ifdef F3D_PXCOUNT   /* TEST: pixels asked for, pixels nearer than what was there (opaque, translucent) */
@@ -321,7 +309,7 @@ done_1a:
         }
 #ifdef F3D_HALFT   /* the texture is stretched 2x or more along the row: texel and colour every 2 pixels
                       (even screen columns, so that the texels keep straight sides), depth of all */
-        if (!alpha && !gour && nn >= F3D_HALFT && (u32)(du < 0 ? -du : du) <= 8 * nn && (u32)(dvv < 0 ? -dvv : dvv) <= 8 * nn) {
+        if (!alpha && !gour && n >= F3D_HALFT && (u32)(du < 0 ? -du : du) <= 8 * n && (u32)(dvv < 0 ? -dvv : dvv) <= 8 * n) {
             u32 o = x0 & 1, m = n + o, h = (m + 1) >> 1;
             const short *t2 = ts - o;
             const u8 *mk = msk - o;
