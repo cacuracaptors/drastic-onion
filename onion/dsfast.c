@@ -332,7 +332,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
-static u32 tex_n;
+static u32 tex_n, tex_us;
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
@@ -1085,7 +1085,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; drawn again, new textures %u\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1687,8 +1687,7 @@ static void bins_sort(void);
 /* The textures have changed since the last 3D picture was started: what DraStic's update_texture_cache looks at (banks of
    video memory written to or given to another use). Called when a picture is not started, so that a change which is
    undone before the next one is not missed (a bank taken away to be filled and given back). */
-static u32 tex_n;
-static int tex_changed(void *v3d)
+static void tex_changed(void *v3d)
 {
     volatile u32 *t = (volatile u32 *)(*(u8 **)((u8 *)v3d + 0x35ab8c) + 0x4000);
     u32 a = t[4], b = t[6], x = a ^ t[5], y = b ^ t[7];
@@ -1700,7 +1699,46 @@ static int tex_changed(void *v3d)
         t[3] |= y;
         t[7] = b;
     }
-    return (t[2] | t[3]) != 0;
+}
+/* DraStic's 3D thread converts the textures of the picture (video memory -> 32 bit) while it sorts the polygons, at the
+   beginning. The game goes on meanwhile, and may take a bank of textures away to load others: the picture had wrong ones
+   for a frame (GTA; DraStic too), two in the pairs above. Now the game waits there until they are converted: rare. */
+#define FN_REMAP_VRAM 0x0802f694u
+static u32 rv_tramp[4] __attribute__((aligned(16)));
+static volatile int tex_busy;
+static void tex_remap(u8 *video, u32 a, u32 bank, u32 value)
+{
+    if (tex_busy && bank < 7 && *(u32 *)(video + bank * 16 + 12) != value) {
+        volatile u8 *th = video + 0x34d000 + 312;          /* asked for, at work */
+        s64 t0 = mono_us(), t = t0;
+        while (tex_busy && (th[0] || th[1]) && t - t0 < 100000) {
+            struct timespec ts = { 0, 1000000 };
+            futex(&tex_busy, 0 | 128, 1, &ts);
+            t = mono_us();
+        }
+        tex_n++;
+        tex_us += (u32)(t - t0);
+    }
+    ((void (*)(u8 *, u32, u32, u32))(void *)rv_tramp)(video, a, bank, value);
+}
+static void tex_ready(void)              /* on the 3D thread */
+{
+    if (tex_busy) {
+        tex_busy = 0;
+        futex(&tex_busy, 1 | 128, 1, 0);
+    }
+}
+static void tex_setup(void)
+{
+    if (*(u32 *)FN_REMAP_VRAM != 0xe302c008u || getenv("DSFAST_TEX"))
+        return;
+    rv_tramp[0] = *(u32 *)FN_REMAP_VRAM;
+    rv_tramp[1] = *(u32 *)(FN_REMAP_VRAM + 4);
+    rv_tramp[2] = 0xe51ff004;
+    rv_tramp[3] = FN_REMAP_VRAM + 8;
+    mprotect((void *)((u32)rv_tramp & ~4095u), 8192, 7);
+    flush_icache(rv_tramp, rv_tramp + 4);
+    patch(FN_REMAP_VRAM, (void *)tex_remap);
 }
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
@@ -1710,19 +1748,10 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
     pr_hist = pr_hist << 1 | (u32)chg;
     pr_now = 0;
     if (pr_pend) {
-        if (!chg && !alt_cur && !(dc & 0x4000) && tex_changed(v3d) && !arg && copy) {
-            /* same polygons, but the game was still loading their textures when the drawing began: the picture on
-               its way may have wrong ones. It is drawn again, and still shown at its time */
-            wait3d((u8 *)v3d + 0x103cc0);
-            tex_n++;
-            ov_now = 1;
-            bins_sort();
-            pic_new = 1;
-            ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, 0);
-            return;
-        }
-        if (arg || (!chg && !alt_cur && !(dc & 0x4000)))
+        if (arg || (!chg && !alt_cur && !(dc & 0x4000))) {
+            tex_changed(v3d);
             return;                        /* nothing new: the picture on its way is the one to show */
+        }
         wait3d((u8 *)v3d + 0x103cc0);
         pr_pend = 0;
         pr_miss++;
@@ -1755,6 +1784,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         pr_now = ov_now = 1;
     bins_sort();
     pic_new = 1;
+    tex_busy = ov_ok && !arg && CFG(g_sys, CFG_THREADED_3D) && *(u32 *)(*(u8 **)((u8 *)v3d + 4) + 0x49c);
     ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, arg);
 }
 /* ------------------------------------------------------------------ 11. 3D split over both cores when needed
@@ -1890,6 +1920,7 @@ static void ov_bins(u8 *geo, u8 *bins, u8 *polys, u8 *verts, u32 alpha)
         ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)bp_tramp)(ov_geo, bins, polys - geo + ov_geo, verts - geo + ov_geo, alpha);
     else
         ((void (*)(u8 *, u8 *, u8 *, u8 *, u32))(void *)bp_tramp)(geo, bins, polys, verts, alpha);
+    tex_ready();
 }
 static void ov_setup(void)
 {
@@ -1918,6 +1949,7 @@ static void ov_setup(void)
     patch(FN_YSORT_4X, (void *)ov_sort);
     patch(FN_BIN_4X, (void *)ov_bins);
     ov_ok = 1;
+    tex_setup();
 }
 
 static void hide_setup(void)
