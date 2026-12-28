@@ -133,6 +133,11 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
+#ifdef F3D_HALFT
+    int dup = 0;
+#else
+    enum { dup = 0 };
+#endif
     for (r = 0; r < height; r++, color += 512, depth += 512, ids += 512) {
         u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
         s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
@@ -309,12 +314,13 @@ done_1a:
         }
 #ifdef F3D_HALFT   /* the texture is stretched 2x or more along the row: texel and colour every 2 pixels
                       (even screen columns, so that the texels keep straight sides), depth of all */
-        if (!alpha && !gour && n >= F3D_HALFT && (u32)(du < 0 ? -du : du) <= 8 * n && (u32)(dvv < 0 ? -dvv : dvv) <= 8 * n) {
+        dup = 0;
+        if (!notex && n >= F3D_HALFT && (u32)(du < 0 ? -du : du) <= 8 * n && (u32)(dvv < 0 ? -dvv : dvv) <= 8 * n) {
             u32 o = x0 & 1, m = n + o, h = (m + 1) >> 1;
             const short *t2 = ts - o;
             const u8 *mk = msk - o;
             const u32 *dn = dv - o;
-            u32 *c2 = cp - o, *d2 = dp - o;
+            u32 *c2 = cp - o, *d2 = dp - o, *half = alpha || gour ? adr : tex;
             if (o) {
                 ts[-1] = ts[0];
                 msk[-1] = 0;
@@ -338,14 +344,27 @@ done_1a:
                 for (k = 0; k < h; k += 4) {
                     u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
                     u32 i0 = data[a0], i1 = data[a1], i2 = data[a2], i3 = data[a3];
-                    tex[k] = pal[i0]; tex[k + 1] = pal[i1]; tex[k + 2] = pal[i2]; tex[k + 3] = pal[i3];
+                    half[k] = pal[i0]; half[k + 1] = pal[i1]; half[k + 2] = pal[i2]; half[k + 3] = pal[i3];
                 }
             else {
                 u32 *d32 = (u32 *)data;
                 for (k = 0; k < h; k += 4) {
                     u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
-                    tex[k] = d32[a0]; tex[k + 1] = d32[a1]; tex[k + 2] = d32[a2]; tex[k + 3] = d32[a3];
+                    half[k] = d32[a0]; half[k + 1] = d32[a1]; half[k + 2] = d32[a2]; half[k + 3] = d32[a3];
                 }
+            }
+            if (alpha || gour) {       /* translucent or shaded: each texel for its two pixels, the rest as always */
+                k = 0;
+                if (o)
+                    tex[k++] = half[0];
+                for (; k < n; k += 8) {
+                    uint32x4_t q = vld1q_u32(half + ((k + o) >> 1));
+                    uint32x4x2_t z = vzipq_u32(q, q);
+                    vst1q_u32(tex + k, z.val[0]);
+                    vst1q_u32(tex + k + 4, z.val[1]);
+                }
+                dup = 1;
+                goto half_done;
             }
             for (k = 0; k < m; k += 16) {
                 uint8x8x4_t T = vld4_u8((u8 *)(tex + k / 2));
@@ -405,8 +424,11 @@ done_1a:
             continue;
         }
 #endif
+#ifdef F3D_HALFT
+half_done:
+#endif
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
-        if (!(f3d_skip & 1) && !notex) for (k = 0; k < n; k += 8) {
+        if (!(f3d_skip & 1) && !notex && (!dup || gour)) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
             if (gour) {
                 vst1_u8(crb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_s16(vdR, t))), 3));
@@ -426,6 +448,8 @@ done_1a:
                 }
 #endif
             }
+            if (dup)
+                continue;
             uint8x8_t mb = vld1_u8(msk + k);
             int16x8_t m16 = vmovl_s8(vreinterpret_s8_u8(mb));
             uint32x4_t m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(m16))), m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(m16)));
@@ -451,7 +475,7 @@ done_1a:
                                                             vreinterpret_u16_s16(vget_high_s16(tt)), vtw)));
         }
         /* pass 2 */
-        if ((f3d_skip & 2) || notex) ;
+        if ((f3d_skip & 2) || notex || dup) ;
         else if (paletted) {
             for (k = 0; k < n; k += 4) {
                 u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
