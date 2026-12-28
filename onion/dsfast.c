@@ -1875,6 +1875,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
 #define CFG_BATCH_3D 0x7b4
 static u32 split_hist;
 static u32 batch3d_max = 3;
+static int split_low;
 static volatile int main_waits;                 /* section 18: the emulation is waiting for the 3D */
 static void helper_wake(void);
 /* DraStic's wait for its 3D thread. main_waits: core 0's half of the picture is only drawn while the emulation waits */
@@ -1930,6 +1931,10 @@ static void split_finish_rendering(void *v3d)
         c++;
     if (g_sys) {
         u32 n = batch3d_max;
+        /* low resolution: the helper on core 0 would draw while the emulation works, not only while it waits as in high
+           resolution, and core 1 has time to spare. TEST: DSFAST_SPLIT1=1 as before */
+        if (split_low == 0 && !*(u32 *)(*(u8 **)((u8 *)g_sys + 0x26aff80 + 4) + 0x49c))
+            n = 1;
         CFG(g_sys, CFG_BATCH_3D) = c >= 4 ? n : c == 0 ? 1 : CFG(g_sys, CFG_BATCH_3D) == n ? n : 1;
         split_n++;
         if (CFG(g_sys, CFG_BATCH_3D) > 1)
@@ -2071,6 +2076,7 @@ static void hide_setup(void)
     }
     if (getenv("DSFAST_EBC"))
         eb_core1 = getenv("DSFAST_EBC")[0] - '0';
+    split_low = getenv("DSFAST_SPLIT1") != 0;
     if (getenv("DSFAST_ROOM"))
         room_mode = getenv("DSFAST_ROOM")[0] - '0';
     if (noeb && noeb[0] == '1')
