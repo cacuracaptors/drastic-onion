@@ -1269,6 +1269,7 @@ static void vid_room(void)
         t = mono_us();
     }
     vid_waiter = 0;
+    vid_replace = 0;                   /* (the thread may have finished by itself: the next frame must not give way) */
     vid_waits++;
     vid_wait_us += (u32)(t - t0);
 }
