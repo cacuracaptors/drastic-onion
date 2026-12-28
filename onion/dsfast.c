@@ -407,6 +407,7 @@ static s64 prev_work_us;
 static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
+static u32 vrj_calls, vrj_pages, vrj_split;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
 static volatile int hold_on;       /* the 30-fps pairs, or the 3D of one screen every second frame */
@@ -1097,7 +1098,8 @@ static void write_log(void)
                    l2x_why[1], l2x_why[2], l2x_why[3], l2x_why[4], l2x_why[5], l2x_why[6], l2x_why[7]);
     }
     if (split_n)
-        log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
+        log_printf(f, "video memory mapped again: %u pages in %u calls, %u of them in parts\n", vrj_pages, vrj_calls, vrj_split);
+    log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
     log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
@@ -1582,6 +1584,58 @@ static void early3d(void)                /* before the lines of a frame, engine 
 #include "line2x.h"
 #include "keep2d.h"
 #include "small.h"
+/* ------------------------------------------------------------------ 25. windows of the video memory, in one go
+   When a game gives a bank of video memory to another use, DraStic maps it again where it is now seen, with one system
+   call for each 16 KB (24 us each). A capture swaps banks of 128 KB every frame (3D on both screens). Pages that stay
+   together are asked for together here.  TEST: DSFAST_VRJOIN=0. */
+#define FN_VIDEO_RENDER_SCANLINES 0x08035e38u
+#define REMAP_VRAM ((int (*)(u8 *, u32, u32, u32))0x0800c17cu)      /* memory, address, bytes, place in the file */
+static u32 vrs_tramp[4] __attribute__((aligned(16)));
+static void vram_join(u8 *video, u32 line)
+{
+    u32 coarse = *(u32 *)(video + 0x1178), k, j, n, i;
+    if (coarse) {
+        u8 *mem = *(u8 **)video;
+        const u32 *map = (const u32 *)(video + 0x98);
+        u32 from = *(u32 *)(mem + 0xfc814), base = *(u32 *)(mem + 0xfc810);
+        for (k = 0; k < 16; k++) {
+            u32 w = *(u32 *)(video + 0x1138 + 4 * k);
+            if (!(coarse >> k & 1))
+                continue;
+            for (j = 0; j < 32; j += n) {
+                u32 pg = k * 32 + j;
+                n = 1;
+                if (!(w >> j & 1))
+                    continue;
+                while (j + n < 32 && (w >> (j + n) & 1) && map[pg + n] == map[pg])
+                    n++;
+                vrj_calls++;
+                vrj_pages += n;
+                if (REMAP_VRAM(mem, from + (pg << 14), n << 14, map[pg] - base + (pg << 14)) && n > 1) {
+                    vrj_split++;
+                    for (i = 0; i < n; i++)
+                        REMAP_VRAM(mem, from + ((pg + i) << 14), 0x4000, map[pg] - base + ((pg + i) << 14));
+                }
+            }
+            *(u32 *)(video + 0x1138 + 4 * k) = 0;
+        }
+        *(u32 *)(video + 0x1178) = 0;
+    }
+    ((void (*)(u8 *, u32))(void *)vrs_tramp)(video, line);
+}
+static void vram_join_setup(void)
+{
+    if (getenv("DSFAST_VRJOIN") || *(u32 *)FN_VIDEO_RENDER_SCANLINES != 0xe2803a01u ||
+        *(u32 *)(FN_VIDEO_RENDER_SCANLINES + 4) != 0xe16d42f4u || *(u32 *)0x0800c17cu != 0xe16d41f4u)
+        return;
+    vrs_tramp[0] = *(u32 *)FN_VIDEO_RENDER_SCANLINES;
+    vrs_tramp[1] = *(u32 *)(FN_VIDEO_RENDER_SCANLINES + 4);
+    vrs_tramp[2] = 0xe51ff004;
+    vrs_tramp[3] = FN_VIDEO_RENDER_SCANLINES + 8;
+    mprotect((void *)((u32)vrs_tramp & ~4095u), 8192, 7);
+    flush_icache(vrs_tramp, vrs_tramp + 4);
+    patch(FN_VIDEO_RENDER_SCANLINES, (void *)vram_join);
+}
 /* ------------------------------------------------------------------ 21. engine B on the hidden screen: its sprites
    Its lines are not drawn (13.), but start_frame still put its sprites in order every frame (video_2d_reorder_obj). While
    engine B is hidden that is left to the flag DraStic itself uses to do it at the next line drawn. */
@@ -2115,6 +2169,7 @@ static void split_setup(void)
     flush_icache(split_tramp, split_tramp + 4);
     patch(FN_VIDEO_3D_FINISH_RENDERING, (void *)split_finish_rendering);
     ov_setup();
+    vram_join_setup();
 }
 
 /* ------------------------------------------------------------------ 18. 3D 4x skipped-frame copy bypass

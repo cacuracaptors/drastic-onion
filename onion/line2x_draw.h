@@ -31,8 +31,8 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_all(unsigned char *d, const
         p = vld4q_u8(a);
         q = vld4q_u8(b);
         bad = vorrq_u8(bad, vorrq_u8(veorq_u8(p.val[3], k), veorq_u8(q.val[3], k)));
-        L2X_PUT(d, vshlq_n_u8(p.val[0], 2), vshlq_n_u8(q.val[0], 2), vshlq_n_u8(p.val[1], 2), vshlq_n_u8(q.val[1], 2),
-                vshlq_n_u8(p.val[2], 2), vshlq_n_u8(q.val[2], 2));
+        L2X_PUT(d, vqshlq_n_u8(p.val[0], 2), vqshlq_n_u8(q.val[0], 2), vqshlq_n_u8(p.val[1], 2), vqshlq_n_u8(q.val[1], 2),
+                vqshlq_n_u8(p.val[2], 2), vqshlq_n_u8(q.val[2], 2));
         a += 64;
         b += 64;
         d += 128;
@@ -63,9 +63,9 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_mixed(unsigned char *d, con
         tr = vld1q_u8(t);
         tg = vld1q_u8(t + 256);
         tb = vld1q_u8(t + 512);
-        L2X_PUT(d, vbslq_u8(vp, vshlq_n_u8(p.val[0], 2), tr), vbslq_u8(vq, vshlq_n_u8(q.val[0], 2), tr),
-                vbslq_u8(vp, vshlq_n_u8(p.val[1], 2), tg), vbslq_u8(vq, vshlq_n_u8(q.val[1], 2), tg),
-                vbslq_u8(vp, vshlq_n_u8(p.val[2], 2), tb), vbslq_u8(vq, vshlq_n_u8(q.val[2], 2), tb));
+        L2X_PUT(d, vbslq_u8(vp, vqshlq_n_u8(p.val[0], 2), tr), vbslq_u8(vq, vqshlq_n_u8(q.val[0], 2), tr),
+                vbslq_u8(vp, vqshlq_n_u8(p.val[1], 2), tg), vbslq_u8(vq, vqshlq_n_u8(q.val[1], 2), tg),
+                vbslq_u8(vp, vqshlq_n_u8(p.val[2], 2), tb), vbslq_u8(vq, vqshlq_n_u8(q.val[2], 2), tb));
         a += 64;
         b += 64;
         t += 16;
@@ -91,8 +91,8 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_runs(unsigned char *d, cons
         q = vld4q_u8(b);
         if (g & 1) {
             bad = vorrq_u8(bad, vorrq_u8(veorq_u8(p.val[3], k), veorq_u8(q.val[3], k)));
-            L2X_PUT(d, vshlq_n_u8(p.val[0], 2), vshlq_n_u8(q.val[0], 2), vshlq_n_u8(p.val[1], 2), vshlq_n_u8(q.val[1], 2),
-                    vshlq_n_u8(p.val[2], 2), vshlq_n_u8(q.val[2], 2));
+            L2X_PUT(d, vqshlq_n_u8(p.val[0], 2), vqshlq_n_u8(q.val[0], 2), vqshlq_n_u8(p.val[1], 2), vqshlq_n_u8(q.val[1], 2),
+                    vqshlq_n_u8(p.val[2], 2), vqshlq_n_u8(q.val[2], 2));
         } else {
             uint8x16_t mm = vld1q_u8(m + i), vp = vtstq_u8(p.val[3], p.val[3]), vq = vtstq_u8(q.val[3], q.val[3]),
                        tr = vld1q_u8(t + i), tg = vld1q_u8(t + 256 + i), tb = vld1q_u8(t + 512 + i);
@@ -100,9 +100,9 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_runs(unsigned char *d, cons
             bad = vorrq_u8(bad, veorq_u8(q.val[3], vandq_u8(vq, k)));
             vp = vandq_u8(vp, mm);
             vq = vandq_u8(vq, mm);
-            L2X_PUT(d, vbslq_u8(vp, vshlq_n_u8(p.val[0], 2), tr), vbslq_u8(vq, vshlq_n_u8(q.val[0], 2), tr),
-                    vbslq_u8(vp, vshlq_n_u8(p.val[1], 2), tg), vbslq_u8(vq, vshlq_n_u8(q.val[1], 2), tg),
-                    vbslq_u8(vp, vshlq_n_u8(p.val[2], 2), tb), vbslq_u8(vq, vshlq_n_u8(q.val[2], 2), tb));
+            L2X_PUT(d, vbslq_u8(vp, vqshlq_n_u8(p.val[0], 2), tr), vbslq_u8(vq, vqshlq_n_u8(q.val[0], 2), tr),
+                    vbslq_u8(vp, vqshlq_n_u8(p.val[1], 2), tg), vbslq_u8(vq, vqshlq_n_u8(q.val[1], 2), tg),
+                    vbslq_u8(vp, vqshlq_n_u8(p.val[2], 2), tb), vbslq_u8(vq, vqshlq_n_u8(q.val[2], 2), tb));
         }
         a += 64;
         b += 64;

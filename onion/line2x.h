@@ -3,7 +3,8 @@
    column, upper/lower line): layer masks, 2D pixels, 6-bit planes, 3D over them, and the planes back to 32-bit pixels.
    Only the 3D differs between the 4. Here the 2D of the line is made once (and only when some of it shows) and the 4
    quarters go straight from the 3D picture to the screen. Same pixels. Lines with colour effects, translucent 3D over
-   the 2D, display capture, brightness, 3D scroll or 2x captured layers stay with DraStic.
+   the 2D, captures that blend, brightness, 3D scroll or 2x captured layers stay with DraStic. (Same pixels but one: a
+   colour of 64, one over the maximum, which highlights and fog give now and then, came out black; here it is 63.)
    DSFAST_L2X=0 off, 2 = DraStic draws, ours is compared. */
 #include <arm_neon.h>
 #ifndef HIDDEN
@@ -77,8 +78,8 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     L2X_ENC(v, vis, set);
     L2X_SEL(v, l2x_pl, set, sp + 152 / 4, 0, 0, sp[140 / 4] & ~1u);
     for (j = 0; j < 768; j += 32) {
-        vst1q_u8(l2x_pl + j, vshlq_n_u8(vld1q_u8(l2x_pl + j), 2));
-        vst1q_u8(l2x_pl + j + 16, vshlq_n_u8(vld1q_u8(l2x_pl + j + 16), 2));
+        vst1q_u8(l2x_pl + j, vqshlq_n_u8(vld1q_u8(l2x_pl + j), 2));
+        vst1q_u8(l2x_pl + j + 16, vqshlq_n_u8(vld1q_u8(l2x_pl + j + 16), 2));
     }
     if (!dsfast_l2x_mixed((u8 *)d0, (const u8 *)p3, l2x_pl, l2x_m) ||
         !dsfast_l2x_mixed((u8 *)d1, (const u8 *)(p3 + 512), l2x_pl, l2x_m)) {
@@ -122,9 +123,9 @@ static void l2x_convert(u8 *a, u8 *b, u8 *d)
     if (d == l2x_done0 || d == l2x_done1)
         return;
     do {
-        uint8x16x2_t z0 = vzipq_u8(vshlq_n_u8(vld1q_u8(a + 512), 2), vshlq_n_u8(vld1q_u8(b + 512), 2));
-        uint8x16x2_t z1 = vzipq_u8(vshlq_n_u8(vld1q_u8(a + 256), 2), vshlq_n_u8(vld1q_u8(b + 256), 2));
-        uint8x16x2_t z2 = vzipq_u8(vshlq_n_u8(vld1q_u8(a), 2), vshlq_n_u8(vld1q_u8(b), 2));
+        uint8x16x2_t z0 = vzipq_u8(vqshlq_n_u8(vld1q_u8(a + 512), 2), vqshlq_n_u8(vld1q_u8(b + 512), 2));
+        uint8x16x2_t z1 = vzipq_u8(vqshlq_n_u8(vld1q_u8(a + 256), 2), vqshlq_n_u8(vld1q_u8(b + 256), 2));
+        uint8x16x2_t z2 = vzipq_u8(vqshlq_n_u8(vld1q_u8(a), 2), vqshlq_n_u8(vld1q_u8(b), 2));
         uint8x16x4_t o;
         o.val[3] = vdupq_n_u8(255);
         o.val[0] = z0.val[0];
