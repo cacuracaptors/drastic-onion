@@ -3161,12 +3161,48 @@ void GFX_Init(void)
     pthread_create(&thread, NULL, video_handler, (void *)NULL);
 }
 
+#if defined(MMIYOO) && !defined(UNITTEST)
+/* The screen was cleared here, and stayed black until the next program (GameSwitcher, MainUI) drew something. On a
+   640x480 screen the last picture is left where it is: copied to page 0, the one the next program starts from.
+   (752x560: the mode changes on the way out and would show it garbled, so it is still cleared.) */
+static int keep_last_picture(void)
+{
+    struct fb_var_screeninfo v;
+    uint32_t page = 0;
+    uint8_t *m = NULL;
+
+    if (FB_W != 640 || FB_H != 480) {
+        return 0;
+    }
+    usleep(20000);      /* the last flip may still be on its way */
+    if (ioctl(gfx.fb_dev, FBIOGET_VSCREENINFO, &v)) {
+        return 0;
+    }
+    page = FB_W * FB_H * FB_BPP;
+    if (v.yoffset) {
+        if ((v.yoffset * FB_W * FB_BPP + page) > gfx.finfo.smem_len) {
+            return 0;
+        }
+        m = mmap(NULL, gfx.finfo.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, gfx.fb_dev, 0);
+        if (m == MAP_FAILED) {
+            return 0;
+        }
+        memcpy(m, m + v.yoffset * FB_W * FB_BPP, page);
+        munmap(m, gfx.finfo.smem_len);
+    }
+    return 1;
+}
+#endif
+
 void GFX_Quit(void)
 {
     void *ret = NULL;
 
     is_running = 0;
     pthread_join(thread, &ret);
+#if defined(MMIYOO) && !defined(UNITTEST)
+    if (!keep_last_picture())
+#endif
     GFX_Clear();
     fb_quit();
 
