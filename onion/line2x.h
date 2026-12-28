@@ -21,6 +21,9 @@ static int l2x_ref_on;
 /* the 2 loops: line2x_draw.h, compiled with the drawing (f3d_draw.c) */
 HIDDEN extern int dsfast_l2x_all(u8 *d, const u8 *a);
 HIDDEN extern int dsfast_l2x_mixed(u8 *d, const u8 *a, const u8 *t, const u8 *m);
+HIDDEN extern void dsfast_l2x_cap(const u8 *d0, const u8 *d1, unsigned short *lo, unsigned short *hi);
+#define L2X_CAP3D ((void (*)(u8 *, unsigned short *, const u8 *))0x080c0c48u)   /* render_scanline_capture_direct_3d */
+static unsigned short l2x_cref[1024] __attribute__((aligned(16))), *l2x_clo, *l2x_chi;
 #define L2X_ENC ((void (*)(u8 *, u8 *, u8 *))0x080bec3cu)
 #define L2X_SEL ((void (*)(u8 *, u8 *, u8 *, void *, void *, void *, u32))0x080462b0u)
 /* sp: render_scanline_2d's frame; st: its aligned storage; v: the 2D engine. 1 = the line is done */
@@ -31,7 +34,7 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     u8 *cap = (u8 *)sp[60 / 4], *vis = st + 3488, *set = st + 4288;
     u32 br = *(unsigned short *)(v + 134), win = *(u32 *)(v + 112), pitch = (*(u32 *)(v + 32) >> 3) * 4;
     u32 full = ~0u, *d0 = (u32 *)l2x_dst, *d1 = (u32 *)(l2x_dst + pitch), *w = (u32 *)vis;
-    int i, j;
+    int i, j, cp = cap && cap[0x2d] && sp[92 / 4] < cap[0x2c];     /* the line is also captured */
     if (!l2x_mode || !d0 || v[0x97] || !p3)
         return 0;
     if (l2x_skip) {                /* translucent 3D a few lines ago: the next ones will have it too */
@@ -41,7 +44,7 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     }
     i = sp[32 / 4] != 1 ? 1 : sp[68 / 4] ? 2 : sp[48 / 4] || sp[144 / 4] || sp[148 / 4] ? 3 : (sp[28 / 4] & 15) ? 4 :
         ((win >> 16) & 3) != 1 || (((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) ? 5 :
-        cap && cap[0x2d] && sp[92 / 4] < cap[0x2c] ? 6 : ((int (*)(void))0x080a8a00u)() != 4 ? 7 : 0;
+        cp && (cap[0x2f] || cap[0x2d] > 2 || *(unsigned short *)(cap + 0x28) != 256 || !*(u32 *)(cap + 0x14) || !*(u32 *)(cap + 0x18)) ? 6 : ((int (*)(void))0x080a8a00u)() != 4 ? 7 : 0;
     if (i) {
         l2x_why[i]++;
         l2x_other++;
@@ -86,13 +89,31 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     l2x_mix++;
     k2_keep(2);
 done:
+    if (cp) {        /* as render_scanline_2d after its loop, without a blend: the picture (1) or its 3D alone (2) */
+        u32 o = (sp[92 / 4] * 256 + *(u32 *)(cap + 0x24)) & 0xffff;
+        unsigned short *lo = *(unsigned short **)(cap + 0x14) + o, *hi = *(unsigned short **)(cap + 0x18) + 3 * o;
+        l2x_ncap++;
+        if (l2x_mode == 2) {
+            l2x_clo = lo;
+            l2x_chi = hi;
+            lo = l2x_cref;
+            hi = l2x_cref + 256;
+        }
+        if (cap[0x2d] == 1)
+            dsfast_l2x_cap((const u8 *)d0, (const u8 *)d1, lo, hi);
+        else {
+            L2X_CAP3D(cap, lo, (const u8 *)p3);
+            for (i = 0; i < 3; i++)
+                L2X_CAP3D(cap, hi + 256 * i, (const u8 *)(p3 + 256 * (i + 1)));
+        }
+    }
     if (l2x_mode == 2) {
         l2x_ref_on = 1;
         return 0;
     }
     l2x_done0 = (u8 *)d0;
     l2x_done1 = (u8 *)d1;
-    return 1;
+    return 1 + cp;
 }
 /* render_scanline_color_convert_direct_32_2x */
 static void l2x_convert(u8 *a, u8 *b, u8 *d)
@@ -126,6 +147,13 @@ static void l2x_check(u8 *v, u8 *dst)
     int i;
     for (i = 0; i < 512; i++)
         bad |= (((u32 *)dst)[i] ^ l2x_ref[i]) | (((u32 *)(dst + pitch))[i] ^ l2x_ref[512 + i]);
+    if (l2x_clo) {
+        u32 d = 0;
+        for (i = 0; i < 1024; i++)
+            d |= l2x_cref[i] ^ (i < 256 ? l2x_clo[i] : l2x_chi[i - 256]);
+        l2x_cbad += d != 0;
+        l2x_clo = 0;
+    }
     l2x_ref_on = 0;
     l2x_chk++;
     if (bad)
@@ -144,6 +172,8 @@ __asm__(
 "   cmp r0, #0\n"
 "   movw r3, #0xc060\n"            /* the loop */
 "   movwne r3, #0xc540\n"          /* after it */
+"   cmp r0, #2\n"
+"   movweq r3, #0xbd40\n"          /* after the capture too */
 "   movt r3, #0x0804\n"
 "   bx r3\n"
 );

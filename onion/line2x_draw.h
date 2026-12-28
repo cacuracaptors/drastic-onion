@@ -110,3 +110,28 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_runs(unsigned char *d, cons
     }
     return l2x_zero(bad);
 }
+
+/* display capture (the DS copies the picture to its video memory, 15 bits): a line of 512 x 2 as DraStic keeps it, the
+   even columns of the upper line in lo, the other 3 quarters in hi */
+__attribute__((visibility("hidden"))) void dsfast_l2x_cap(const unsigned char *d0, const unsigned char *d1, unsigned short *lo,
+                                                          unsigned short *hi)
+{
+    const uint16x8_t one = vdupq_n_u16(0x8000);
+    int i, k;
+    for (i = 0; i < 256; i += 16, d0 += 128, d1 += 128)
+        for (k = 0; k < 2; k++) {
+            const unsigned char *d = k ? d1 : d0;
+            uint8x16x4_t a = vld4q_u8(d), b = vld4q_u8(d + 64);
+            uint8x16x2_t B = vuzpq_u8(a.val[0], b.val[0]), G = vuzpq_u8(a.val[1], b.val[1]), R = vuzpq_u8(a.val[2], b.val[2]);
+            int q;
+            for (q = 0; q < 2; q++) {
+                uint8x16_t r = vshrq_n_u8(R.val[q], 3), g = vshrq_n_u8(G.val[q], 3), l = vshrq_n_u8(B.val[q], 3);
+                uint16x8_t x = vorrq_u16(one, vmovl_u8(vget_low_u8(r))), y = vorrq_u16(one, vmovl_u8(vget_high_u8(r)));
+                unsigned short *o = (k | q ? hi + (2 * k + q - 1) * 256 : lo) + i;
+                x = vorrq_u16(x, vorrq_u16(vshll_n_u8(vget_low_u8(g), 5), vshlq_n_u16(vmovl_u8(vget_low_u8(l)), 10)));
+                y = vorrq_u16(y, vorrq_u16(vshll_n_u8(vget_high_u8(g), 5), vshlq_n_u16(vmovl_u8(vget_high_u8(l)), 10)));
+                vst1q_u16(o, x);
+                vst1q_u16(o + 8, y);
+            }
+        }
+}
