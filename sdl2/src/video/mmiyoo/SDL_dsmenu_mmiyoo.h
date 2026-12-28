@@ -225,6 +225,12 @@ static void dsm_v_text(int id, char *o, int n)
     if (id == MI_LANG) {
         snprintf(o, n, "%s", nds.lang.trans[DEF_LANG_SLOT]);
         if (o[0] >= 'a' && o[0] <= 'z') o[0] -= 32;
+        s = dsm_v_tr(o);                       /* a language file may have its own name in it */
+        if (s != o) {
+            char t[64];
+            snprintf(t, sizeof(t), "%s", s);
+            snprintf(o, n, "%s", t);
+        }
         return;
     }
     v = dm_get(id, &lo, &hi);

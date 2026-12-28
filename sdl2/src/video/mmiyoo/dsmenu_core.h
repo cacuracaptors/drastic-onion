@@ -415,8 +415,9 @@ static void dsm_draw(void)
     vis = (lh - 12) / rh;
     lh = vis * rh + 12;
     n = dsm_list(it);
-    sel = dsm_sub ? dsm_ssel : dsm_sel[dsm_pg];
-    top = dsm_sub ? &dsm_stop : &dsm_top[dsm_pg];
+    i = dsm_sub == SUB_CHEATS || dsm_sub == SUB_BUTTONS;       /* (the name is typed below its own page) */
+    sel = i ? dsm_ssel : dsm_sel[dsm_pg];
+    top = i ? &dsm_stop : &dsm_top[dsm_pg];
     if (sel < *top) *top = sel;
     if (sel >= *top + vis) *top = sel - vis + 1;
     if (*top > n - vis) *top = n > vis ? n - vis : 0;
