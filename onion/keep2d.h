@@ -260,6 +260,24 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
     }
     k2_tot += k2_bytes >> 10;
     k2_bytes = 0;
+    if (!v[0x97] && *(u32 *)(v + 0x1c)) {
+        if (k2_on == 2 && rep_mode && k2_mode == 1 && h >= 0 && pic_shown && pic_last == pic_seq && !CFG(g_sys, FAST_FORWARD)) {
+            /* the picture on the screen is this one: the lines' events only, as in a frame left out */
+            void *dst = *(void **)(v + 0x1c);
+            k2_on = 0;
+            *(void **)(v + 0x1c) = 0;
+            ((void (*)(u8 *, u32, u32, u8 *))(void *)k2_tramp)(v, first, last, cap);
+            if (!*(void **)(v + 0x1c))
+                *(void **)(v + 0x1c) = dst;
+            k2_back(v, &k2_st[192]);
+            F(g_sys, SKIP_NEXT) = 1;
+            rep_set = 1;
+            rep_n++;
+            return;
+        }
+        pic_shown = k2_on != 0 && h >= 0;
+        pic_last = pic_seq;
+    }
     ((void (*)(u8 *, u32, u32, u8 *))(void *)k2_tramp)(v, first, last, cap);
     if (k2_on == 1) {
         k2_save(v, &k2_st[192]);
