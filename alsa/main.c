@@ -44,6 +44,12 @@
     #define SAMPLES         8192
 #endif
 
+#ifdef MMIYOO
+    #define SEND_BLOCK      768
+#else
+    #define SEND_BLOCK      SAMPLES
+#endif
+
 #define QUEUE_SIZE          (2 * 1024 * 1024)
 
 #ifdef MMIYOO
@@ -393,7 +399,10 @@ static void *audio_handler(void *threadid)
 #ifdef MMIYOO
     MI_AUDIO_Frame_t aoTestFrame = {0};
 #endif
-    int r = 0, len = pcm_buf_len, idx = 0;
+    /* Miyoo Mini: small blocks (17 ms). With 8192 frames the sound of 186 ms was complete before any of it was
+       sent, while the chip ran dry */
+    int block = SEND_BLOCK * 2 * CHANNELS;
+    int r = 0, len = block, idx = 0;
 
     while (pcm_ready) {
         r = queue_get(&queue, &pcm_buf[idx], len);
@@ -402,24 +411,24 @@ static void *audio_handler(void *threadid)
             len-= r;
             if (len == 0) {
                 idx = 0;
-                len = pcm_buf_len;
+                len = block;
 #if defined(MMIYOO) && !defined(UNITTEST)
                 aoTestFrame.eBitwidth = stGetAttr.eBitwidth;
                 aoTestFrame.eSoundmode = stGetAttr.eSoundmode;
-                aoTestFrame.u32Len = pcm_buf_len;
+                aoTestFrame.u32Len = block;
                 aoTestFrame.apVirAddr[0] = pcm_buf;
                 aoTestFrame.apVirAddr[1] = NULL;
                 MI_AO_SendFrame(AoDevId, AoChn, &aoTestFrame, 1);
 #endif
 
 #if defined(TRIMUI) || defined(FUNKEYS) || defined(PANDORA)
-                write(dsp_fd, pcm_buf, pcm_buf_len);
+                write(dsp_fd, pcm_buf, block);
 #endif
 
 #ifdef QX1000
                 if (pa.mainloop) {
                     pa_threaded_mainloop_lock(pa.mainloop);
-                    pa_stream_write(pa.stream, pcm_buf, pcm_buf_len, NULL, 0, PA_SEEK_RELATIVE);
+                    pa_stream_write(pa.stream, pcm_buf, block, NULL, 0, PA_SEEK_RELATIVE);
                     pa_threaded_mainloop_unlock(pa.mainloop);
                 }
 #endif
@@ -594,7 +603,7 @@ int snd_pcm_start(snd_pcm_t *pcm)
         MI_AUDIO_Frame_t silence = {0};
         silence.eBitwidth = stGetAttr.eBitwidth;
         silence.eSoundmode = stGetAttr.eSoundmode;
-        silence.u32Len = pcm_buf_len;
+        silence.u32Len = SEND_BLOCK * 2 * CHANNELS;
         silence.apVirAddr[0] = pcm_buf;
         MI_AO_SendFrame(AoDevId, AoChn, &silence, 1);
     }
