@@ -34,6 +34,7 @@ static int dsm_v_action(int id);                          /* A: DR_* or -1 = not
 static int dsm_v_cheats(void);                            /* how many lines */
 static int dsm_v_cheat(int n, const char **name, const char **note, int *folder);   /* 1 on, 0 off */
 static const unsigned short *dsm_v_shot(int slot, int screen);    /* 256x192 RGB565 or 0 */
+static int dsm_v_wait(void);                              /* the picture is still to be read */
 static void dsm_v_slot(int slot, char *out, int size);    /* date of the state, "" = empty */
 static int dsm_v_num(int id);                             /* the value as a number (layout, slot, colour...) */
 static void dsm_v_status(char *left, int ls, char *clock, int cs, int *battery);
@@ -308,7 +309,7 @@ static void dsm_screens(int x, int y, int w, int id, unsigned int acc)
         if (slot >= 0) {
             dsm_v_slot(slot, b, sizeof b);
             if (!b[0] || !dsm_v_shot(slot, 0)) {
-                const char *e = dsm_v_tr(b[0] ? "No picture" : "Empty");
+                const char *e = dsm_v_tr(!b[0] ? "Empty" : dsm_v_wait() ? "\xe2\x80\xa6" : "No picture");
                 dsm_text(DF_M, sx + (sw - dsm_tw(DF_M, e)) / 2, y0 + 56, e, PALE, 0);
             }
             if (b[0]) {

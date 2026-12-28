@@ -157,6 +157,9 @@ static SDL_sem *event_sem = NULL;
 static SDL_Thread *thread = NULL;
 static uint32_t hotkey = 0;
 static uint32_t pre_keypad_bitmaps = 0;
+#ifdef MMIYOO
+static volatile uint32_t menu_q[32], menu_w = 0, menu_r = 0;    /* presses while the menu is open */
+#endif
 
 extern int FB_W;
 extern int FB_H;
@@ -442,6 +445,8 @@ int EventUpdate(void *data)
             uint16_t seen[16];
             int seen_n = 0, seen_i = 0;
 
+            uint32_t was = 0;
+
             while (has_held || (read(event_fd, &ev, sizeof(struct input_event)) == sizeof(struct input_event))) {
                 if (has_held) {
                     ev = held;
@@ -457,6 +462,7 @@ int EventUpdate(void *data)
                     }
                     seen[seen_n++] = ev.code;
                 }
+                was = evt.keypad.bitmaps;
                 if ((ev.type == EV_KEY) && (ev.value != 2)) {
                     //printf(PREFIX"code:%d, value:%d\n", ev.code, ev.value);
                     if (ev.code == l1)      { set_key(MYKEY_L1,    ev.value); }
@@ -516,6 +522,13 @@ int EventUpdate(void *data)
                     hotkey_mask = 1;
                     if (nds.menu.enable || nds.menu.drastic.enable) {
                         hotkey_mask = 0;
+#ifdef MMIYOO
+                        if (evt.keypad.bitmaps & ~was) {
+                            menu_q[menu_w & 31] = evt.keypad.bitmaps & ~was;
+                            __sync_synchronize();
+                            menu_w++;
+                        }
+#endif
                     }
 
                     if (hotkey_mask && hit_hotkey(MYKEY_UP)) {
@@ -838,6 +851,14 @@ int EventUpdate(void *data)
 uint32_t mmiyoo_keys(void)
 {
     return evt.keypad.bitmaps;
+}
+
+uint32_t mmiyoo_press(void)
+{
+    if (menu_w - menu_r > 32) {
+        menu_r = menu_w - 32;
+    }
+    return (menu_r == menu_w) ? 0 : menu_q[menu_r++ & 31];
 }
 
 void mmiyoo_keys_clear(void)

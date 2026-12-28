@@ -36,11 +36,13 @@
 
 extern void mmiyoo_keys_clear(void);
 extern uint32_t mmiyoo_keys(void);
+extern uint32_t mmiyoo_press(void);
 extern int dtr_fastforward(uint8_t v);
 
 static uint16_t *dm_game[2], *dm_shot[2];      /* the picture of the game now; of a state */
 static int dm_shot_slot = -1, dm_shot_ok, dm_cfg_dirty, dm_local, dm_reset, dm_cheat_dirty;
 static uint32_t dm_clock, dm_clock0;
+static int dm_shot_want, dm_shot_go;           /* a picture is read from the card only when the player stops on it */
 
 static int dm_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 static void dm_local_path(char *o, int n) { snprintf(o, n, "%s/config/%s.cfg", DS_ROOT, DS_NAME); }
@@ -410,7 +412,11 @@ static const unsigned short *dsm_v_shot(int slot, int i)
 {
     int n;
     if (slot < 0) return dm_game[i];
-    if (slot != dm_shot_slot) {                /* read from the card once per slot */
+    if (slot != dm_shot_slot && !dm_shot_go) {
+        dm_shot_want = 1;
+        return NULL;
+    }
+    if (slot != dm_shot_slot) {                /* once per slot */
         dm_shot_slot = slot;
         dm_shot_ok = 0;
         for (n = 0; n < 60 && savestate_busy; n++) usleep(50000);
@@ -423,6 +429,7 @@ static const unsigned short *dsm_v_shot(int slot, int i)
     }
     return dm_shot_ok ? dm_shot[i] : NULL;
 }
+static int dsm_v_wait(void) { return dm_shot_want; }
 static void dsm_v_slot(int slot, char *o, int n)
 {
     time_t t = dm_state_time(slot);
@@ -506,7 +513,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
         { MYKEY_UP, DK_UP }, { MYKEY_DOWN, DK_DOWN }, { MYKEY_LEFT, DK_LEFT }, { MYKEY_RIGHT, DK_RIGHT }, { MYKEY_A, DK_A }, { MYKEY_B, DK_B },
         { MYKEY_X, DK_X }, { MYKEY_L1, DK_L }, { MYKEY_R1, DK_R }, { MYKEY_L2, DK_L }, { MYKEY_R2, DK_R }
     };
-    uint32_t prev, now, t0, rep = 0, rep_key = 0, last;
+    uint32_t prev, now, t0, rep = 0, rep_key = 0, last, m, idle, draws = 0, spent = 0;
     int i, r = DR_STAY, dirty = 1, menu_down = 0;
     char b[MAX_PATH * 2];
 
@@ -535,40 +542,51 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
     dsm_pg = dsm_sub = dsm_ask = 0;
     dsm_sel[0] = 0;
     dsm_msg[0] = 0;
+    while (mmiyoo_press()) ;
     prev = mmiyoo_keys();
-    last = dm_ms();
+    idle = last = dm_ms();
     while (r == DR_STAY && dsm_px) {
         if (dirty) {
+            t0 = dm_ms();
+            dm_shot_want = 0;
             dm_show();
-            dirty = 0;
+            dm_shot_go = dirty = 0;
+            draws++;
+            spent += dm_ms() - t0;
         }
         usleep(3000);
         now = mmiyoo_keys();
         t0 = dm_ms();
+        while (r == DR_STAY && (m = mmiyoo_press())) {           /* every press counts, also the ones that came while drawing */
+            for (i = 0; i < (int)(sizeof(K) / sizeof(K[0])) && r == DR_STAY; i++)
+                if (m & (1u << K[i].bit)) {
+                    r = dsm_key(K[i].key);
+                    rep_key = 1u << K[i].bit;
+                    rep = t0 + 320;
+                }
+            if (m & (1u << MYKEY_MENU)) menu_down = 1;
+            idle = t0;
+            dirty = 1;
+        }
         for (i = 0; i < (int)(sizeof(K) / sizeof(K[0])) && r == DR_STAY; i++) {
-            uint32_t m = 1u << K[i].bit;
-            int hit = (now & m) && !(prev & m);
-            if (hit) {
-                rep_key = m;
-                rep = t0 + 320;
-            } else if ((now & m) && rep_key == m && K[i].key <= DK_RIGHT && (int32_t)(t0 - rep) >= 0) {
-                hit = 1;
+            m = 1u << K[i].bit;
+            if ((now & m) && rep_key == m && K[i].key <= DK_RIGHT && (int32_t)(t0 - rep) >= 0) {
                 rep = t0 + 65;
-            }
-            if (hit) {
                 r = dsm_key(K[i].key);
+                idle = t0;
                 dirty = 1;
             }
         }
-        if ((now & ~prev) & (1u << MYKEY_MENU)) menu_down = 1;
         if (menu_down && ((prev & ~now) & (1u << MYKEY_MENU))) r = DR_CLOSE;   /* a click on MENU (not the one that opened it) */
         if ((prev & ~now) & rep_key) rep_key = 0;
+        if (dm_shot_want && !dirty && t0 - idle > 200) dm_shot_go = dirty = 1;
         if (prev == now && t0 - last > 5000) {                   /* the clock */
             last = t0;
             dirty = 1;
         }
         prev = now;
     }
+    printf(PREFIX"menu: %u pictures, %u ms in all\n", (unsigned)draws, (unsigned)spent);
     if (dm_clock != dm_clock0) set_cpuclock(dm_clock);
     if (dm_cheat_dirty) {
         ((void (*)(uint32_t))0x080a3290)(DS_CARD + 0x14);        /* update_cheat_listing */

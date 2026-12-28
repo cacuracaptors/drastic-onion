@@ -35,6 +35,7 @@ static int dsm_v_cheats(void) { return 14; }
 static int dsm_v_cheat(int n, const char **a, const char **b, int *f) { static char s[40]; *f = n % 5 == 0; snprintf(s, 40, *f ? "Folder %d" : "Infinite lives and health %d", n); *a = s; *b = ""; return n & 1; }
 static unsigned short shot[2][256 * 192];
 static const unsigned short *dsm_v_shot(int s, int i) { return s == 3 ? 0 : shot[i]; }
+static int dsm_v_wait(void) { return 0; }
 static void dsm_v_slot(int s, char *o, int n) { if (s == 3) o[0] = 0; else snprintf(o, n, "27/12  23:1%d", s % 10); }
 static int dsm_v_num(int id) { return id == MI_LOAD ? V[MI_SAVE] : V[id]; }
 static void dsm_v_status(char *l, int ls, char *c, int cs, int *b) { snprintf(l, ls, "Grand Theft Auto - Chinatown Wars"); snprintf(c, cs, "23:24"); *b = 72; }
