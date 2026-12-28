@@ -337,6 +337,32 @@ static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
 static volatile int hold_on;       /* a picture for the screen every second frame, no more: 30-fps pairs, 3D on both screens */
+/* How even the speed of the game is: every 15 frames (a quarter of a second), the real time they took. spd_hist: under 85%
+   of the DS's speed, 85-92, 92-97, 97-103 (right), 103-108, over 108; spd_chg: change from one quarter to the next */
+static u32 spd_hist[6], spd_chg, spd_n, spd_min = 1000;
+static void speed_follow(s64 now)
+{
+    static s64 from;
+    static u32 n, before;
+    u32 d, v;
+    if (!from || now - from > 2000000 || n >= 15) {
+        d = from ? (u32)(now - from) : 0;
+        if (n >= 15 && d < 1000000) {
+            v = 15 * 16713u * 100 / (d / 10);          /* 1000 = the DS's own */
+            spd_hist[v < 850 ? 0 : v < 920 ? 1 : v < 970 ? 2 : v < 1030 ? 3 : v < 1080 ? 4 : 5]++;
+            if (before)
+                spd_chg += v > before ? v - before : before - v;
+            if (v < spd_min && spd_n > 8)
+                spd_min = v;
+            before = v;
+            spd_n++;
+        } else
+            before = 0;
+        from = now;
+        n = 0;
+    }
+    n++;
+}
 static u32 left_hist;              /* 1: the frame brought no picture (the same as before, or left out) */
 static volatile u32 pic_drawn;     /* the frame whose lines were drawn last */
 static int rep_set;                /* SKIP_NEXT was set by k2_lines, for the frame that ends here only */
@@ -640,6 +666,7 @@ void dsfast_system_frame_sync(void *sys)
 #endif
     frame_ready();
     sync_count++;
+    speed_follow(t);
     left_hist = left_hist << 1 | (F(sys, SKIP_NEXT) != 0);
     if (rep_set)
         rep_set = F(sys, SKIP_NEXT) = 0;
@@ -1029,6 +1056,9 @@ static void write_log(void)
         log_printf(f, "video memory mapped again: %u pages in %u calls, %u of them in parts\n", vrj_pages, vrj_calls, vrj_split);
     log_printf(f, "sound: %u ms still to be played on average before each write; ran dry %u times, %u ms in all, longest %u ms; made longer %u times (%u ms), shorter %u times (%u ms), writes left out %u\n",
                s_calls ? s_lev_sum / s_calls * 160 / 441 : 0, s_dry_n, s_dry_us / 1000, s_dry_max / 1000, s_more_n, s_more * 10 / 441, s_less_n, s_less * 10 / 441, s_skip_n);
+    log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
+               spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
+               spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
