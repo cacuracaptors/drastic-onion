@@ -1025,6 +1025,8 @@ static void write_log(void)
     }
     if (split_n)
         log_printf(f, "video memory mapped again: %u pages in %u calls, %u of them in parts\n", vrj_pages, vrj_calls, vrj_split);
+    log_printf(f, "sound: %u ms still to be played on average before each write; ran dry %u times, %u ms in all, longest %u ms; made longer %u times (%u ms), shorter %u times (%u ms), writes left out %u\n",
+               s_calls ? s_lev_sum / s_calls * 160 / 441 : 0, s_dry_n, s_dry_us / 1000, s_dry_max / 1000, s_more_n, s_more * 10 / 441, s_less_n, s_less * 10 / 441, s_skip_n);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);

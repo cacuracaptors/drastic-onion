@@ -4,7 +4,7 @@
    makes less (59.67 Hz limiter: 0.55% less; a heavy stretch: much less) the chip ran dry, which is a click each time.
    Here the sound still to be played (in the chip, asked from the driver, and on its way to it) is kept near S_TARGET:
    - slowly, by linear interpolation, within +-1%;
-   - when it falls under S_LOW, a piece of the last sound, 5 to 18 ms, is played once more. The length is the one
+   - when the next write could come too late (the longest time between the last ones), a piece of the last sound, 5 to 18 ms, is played once more. The length is the one
      where the wave repeats itself best and the seams are crossfaded, so the pitch stays the same;
    - over S_HIGH (the game catching up) a piece is left out in the same way; over S_MAX (fast forward) whole writes. */
 typedef long snd_sframes;
@@ -13,17 +13,19 @@ static snd_sframes (*real_writei)(void *pcm, const void *buf, unsigned long n);
 #define S_HIST   1024
 #define S_ROOM   8192
 #define S_SEAM   256
-#define S_TARGET 3500      /* 79 ms */
-#define S_LOW    1550      /* 35 ms */
-#define S_HIGH   6200      /* 140 ms */
+#define S_TARGET ((s32)s_blk + 2700)     /* 79 ms */
+#define S_SPARE  ((s32)s_blk + 32)       /* 18 ms: a block on its way to the chip */
+#define S_HIGH   (S_TARGET + 2700)       /* 140 ms */
 #define S_MAX    15000     /* 340 ms */
+static volatile u32 s_blk = 768;            /* frames sent to the chip at a time (alsa/main.c) */
 static short s_buf[2 * (S_HIST + S_ROOM)];      /* the last sound sent, then the sound of this write */
-static short s_out[2 * (S_ROOM + S_HIST)];
+static short s_out[2 * (S_ROOM + 2 * S_HIST)];
 static short s_gap[2 * S_SEAM];                 /* what would have followed, when writes are left out */
 static short a_last[2];
 static u32 a_pos;          /* position between a_last and the next input frame, 1/65536 */
 static s64 a_tlast;
 static u32 s_avg;          /* frames still to be played before each write, average * 16 */
+static u32 s_iv;           /* the longest time between the last writes, frames * 16, going down slowly */
 static int s_left;         /* writes left out in a row */
 /* written by the sound thread (MI_AO_SendFrame), read by the emulation: s_seq is odd while they change */
 static volatile u32 s_seq, s_sent, s_end;       /* frames sent to the chip, time when it will have played them (us) */
@@ -43,6 +45,7 @@ int MI_AO_SendFrame(int dev, int chn, void *frame, int ms)
     }
     now = (u32)mono_us();
     end = s_end;
+    s_blk = len;
     if (state && state(dev, chn, st) == 0) {
         u32 busy = st[2] / 4;                    /* total, free, busy: bytes */
         if (busy <= 16 && started && (u32)((u32)a_tlast - now + 80000) < 160000 && (s32)(now - end) > 0) {
@@ -206,6 +209,10 @@ snd_sframes snd_pcm_writei(void *pcm, const void *buffer, unsigned long size)
         }
         s_calls--;
     }
+    else {
+        u32 iv = (u32)(now - a_tlast) * 7 / 10;  /* (44.1 / 1000 * 16) */
+        s_iv = iv > s_iv ? iv : s_iv - (s_iv >> 5);
+    }
     a_tlast = now;
     s_calls++;
     if (s_calls) {
@@ -251,7 +258,7 @@ snd_sframes snd_pcm_writei(void *pcm, const void *buffer, unsigned long size)
         if (s_left) {
             s_left = 0;
             s_seam(cur, s_gap, cur);
-        } else if (level < S_LOW) {
+        } else if (level < (s32)(s_iv >> 4) + S_SPARE) {
             n = s_fit(n, S_TARGET - level);
             out = s_out;
         } else if (level > S_HIGH) {
