@@ -1491,15 +1491,15 @@ static int alt_mode = 1;
    a frame late. Its 3D is waited for before the lines that use it (early3d), as DraStic does without its 3D thread. */
 static int alt_cur, alt_pend, ov_mode = 1, ov_ok, ov_now;
 static u32 alt_run, alt_last_late;
+static u32 alt_pow;                /* the screen of engine A in the frame that begins (POWCNT1, bit 15) */
 static void alt_follow(void *sys)
 {
-    static u32 before;
     u8 *vid = (u8 *)sys + 0x26aff80, *io = *(u8 **)vid;
     int last;
     u32 pow = *(unsigned short *)(io + 0x1b344) >> 15, cap = *(u32 *)(io + 0x1b0a4) >> 31, a;
     int h;
-    alt_run = pow != before && cap ? alt_run + 1 : 0;
-    before = pow;
+    alt_run = pow != alt_pow && cap ? alt_run + 1 : 0;
+    alt_pow = pow;
     last = alt_cur;
     alt_cur = 0;
     if (!alt_mode || alt_run < 4 || CFG(sys, FAST_FORWARD))
@@ -1548,15 +1548,24 @@ static u32 pr_waited;
    can come 2 frames late instead of DraStic's 1: an even number, so it is the 3D of the screen being drawn, and nobody
    waits more than before. TEST: DSFAST_TRI=0. */
 #define V3D_SCAN(W) (*(u8 **)((W) + 0x249398))
-static int tri_mode = 1, tri_have;
-static u8 *tri_buf, *tri_new, *tri_old, *tri_keep;
-static int tri_on(void) { return alt_cur == 3 && tri_buf && tri_have >= 2; }
-/* which picture the 3D is drawn into: neither the last one nor, here, the one before (the original has 2 of them) */
+/* Each picture belongs to a screen: with frames left out (frameskip) "2 frames ago" was the other one's now and then. The
+   last picture of each screen is kept, the third one is drawn into. */
+static int tri_mode = 1, tri_started;
+static u32 tri_tag;                /* the screen of the picture being drawn */
+static u8 *tri_buf, *tri_scr[2], *tri_keep;
+static int tri_on(void) { return alt_cur == 3 && tri_buf && tri_scr[0] && tri_scr[1]; }
+/* which picture the 3D is drawn into (the original has 2 of them) */
 __attribute__((used)) static u8 *tri_choose(u32 *f, u8 *a)
 {
-    u8 *scan = (u8 *)f[22], *b = a + 0xc0000, *to = scan == a ? b : a;
-    if (tri_buf && alt_cur == 3)
-        to = tri_new != a && tri_old != a ? a : tri_new != b && tri_old != b ? b : tri_buf;
+    u8 *scan = (u8 *)f[22], *b = a + 0xc0000, *to = scan == a ? b : a, *x = tri_scr[0], *y = tri_scr[1];
+    if (tri_buf && alt_cur == 3 && (x || y)) {
+        if (!x || !y) {                /* the first ones: not the one there is, nor the last one drawn */
+            if (!x)
+                x = y;
+            y = scan;
+        }
+        to = x != a && y != a ? a : x != b && y != b ? b : tri_buf;
+    }
     f[21] = (u32)to;
     return to;
 }
@@ -1565,15 +1574,14 @@ __attribute__((naked)) static void tri_stub(void)
     __asm__("mov r0, r3\n\tmov r1, r7\n\tbl tri_choose\n\t"
             "movw r12, #0x843c\n\tmovt r12, #0x0807\n\tbx r12\n");
 }
-/* a new 3D picture is finished */
+/* a 3D picture is finished */
 static void tri_there(u8 *W)
 {
-    u8 *s = V3D_SCAN(W);
-    if (s == tri_new)
-        return;
-    tri_old = tri_new;
-    tri_new = s;
-    tri_have = alt_cur == 3 ? tri_have + 1 : 0;
+    if (alt_cur != 3)
+        tri_scr[0] = tri_scr[1] = 0;
+    else if (tri_started)
+        tri_scr[tri_tag] = V3D_SCAN(W);
+    tri_started = 0;
 }
 __attribute__((naked)) static void tri_stub1(void)     /* the same in low resolution */
 {
@@ -1602,7 +1610,7 @@ static void early3d(void)                /* before the lines of a frame, engine 
     if (tri_on()) {
         u8 *W = (u8 *)g_sys + 0x26aff80 + 0x103cc0;
         tri_keep = V3D_SCAN(W);            /* put back by late3d */
-        V3D_SCAN(W) = tri_old;
+        V3D_SCAN(W) = tri_scr[alt_pow];
         tri_n++;
     } else if (alt_cur == 3 && CFG(g_sys, CFG_THREADED_3D))
         wait3d((u8 *)g_sys + 0x26aff80 + 0x103cc0);
@@ -1814,10 +1822,12 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         wait3d((u8 *)v3d + 0x103cc0);
         alt_pend = 0;
     }
-    if (alt_cur == 2) {
+    if (alt_cur == 2 || (alt_cur == 3 && arg && tri_buf)) {    /* (a frame left out: nothing is drawn over the pictures) */
         tex_changed(v3d);
         return;
     }
+    tri_started = 1;
+    tri_tag = alt_pow;
     /* (v3d is the 'video' of start_rendering's caller; its settings of the 3D are at +0x35abc0: bit 14, a picture in the
        video memory behind the 3D, is read while it draws) */
     ov_now = alt_cur == 1 && copy;
