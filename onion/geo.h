@@ -6,7 +6,8 @@
    latest: when it reads GXSTAT, a count or a matrix, at the end of the frame (the lists change hands), when the 3D starts,
    and for states. Same commands, same order, same results.
    A game that reads GXSTAT all the time (GTA Chinatown Wars, 300 times a frame) would only wait: while the waits take more
-   than 6 tenths of the work, or it asks more than 100 times a frame, it is done as before.
+   than 6 tenths of the work, or it asks more than 100 times a frame, it is done as before. Also while the 3D of one
+   screen takes core 1 for two frames (3D on both screens, one hidden, high resolution): there is no room left on it.
    TEST: DSFAST_GEO=0 off, 2 never turned off by itself. */
 #define GT_CMDS 0x61ab4u                 /* the queue: commands, their parameters; pointers: 2 to the end of the complete */
 #define GT_PARS 0x69ab4u                 /* commands, 2 to the end of all */
@@ -23,7 +24,7 @@ static u32 gt_t[GT_HOOKS][4] __attribute__((aligned(16)));
 static u8 *gt_g, *gt_s, *gt_p;           /* DraStic's, ours; gt_p: ours while at work, or 0 */
 static volatile int gt_head, gt_tail, gt_sleeps, gt_waits;
 static int gt_mode = 1;
-static u32 gt_work, gt_wait, gt_reads, gt_fr, gt_off;     /* of this window of 64 frames */
+static u32 gt_work, gt_wait, gt_reads, gt_fr, gt_off, gt_busy;     /* of this window of 64 frames */
 extern void *memmove(void *d, const void *s, unsigned int n);
 extern void *calloc(unsigned int n, unsigned int m);
 
@@ -209,18 +210,19 @@ static void gt_frame(u8 *g)
     ((void (*)(u8 *))(void *)gt_t[7])(g);
     gt_frames++;
     gt_on_n += gt_p != 0;
+    gt_busy += alt_cur == 1;
     if (++gt_fr < 64)
         return;
     gt_work_sum += gt_work >> 6;
     gt_wait_sum += gt_wait >> 6;
     gt_windows += gt_p != 0;
-    if (gt_p && gt_mode == 1 && (gt_reads > 6400 || (gt_work > 6400 && gt_wait / 6 > gt_work / 10))) {
+    if (gt_p && gt_mode == 1 && (gt_reads > 6400 || gt_busy > 16 || (gt_work > 6400 && gt_wait / 6 > gt_work / 10))) {
         gt_end();
-        gt_off = 28;                                /* half a minute, then it is tried again */
+        gt_off = gt_busy > 16 ? 4 : 28;             /* half a minute, then it is tried again */
         gt_offs++;
-    } else if (!gt_p && gt_reads <= 6400 && (!gt_off || !--gt_off))
+    } else if (!gt_p && gt_reads <= 6400 && gt_busy <= 16 && (!gt_off || !--gt_off))
         gt_begin(g);
-    gt_work = gt_wait = gt_reads = gt_fr = 0;
+    gt_work = gt_wait = gt_reads = gt_fr = gt_busy = 0;
 }
 /* states and reset: with everything in DraStic's own */
 static u32 gt_load(u8 *g, u32 a, u32 b, u32 c)
