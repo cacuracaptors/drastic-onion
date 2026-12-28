@@ -232,6 +232,36 @@ done_1a:
 #endif
         /* pixels past the end of the row: never drawn */
         vst1_u8(msk + n, vdup_n_u8(0));
+#ifdef F3D_EXT
+        /* shadows (polygon mode 3): polygons with id 0 only mark, in bit 31 of the depth, the pixels where they fail the
+           depth test; the ones with another id are drawn where that mark is, except on their own id
+           (render_polygon_stencil_test). The rows' marks are cleared in f3d_flush. */
+        if (((attr >> 4) & 3) == 3) {
+            uint32x4_t top = vdupq_n_u32(0x80000000u), idm = vdupq_n_u32(0x3f000000u);
+            if (!pid) {
+                vst1_u8(msk + n, vdup_n_u8(0xff));
+                for (k = 0; k < n; k += 8) {
+                    uint8x8_t f = vmvn_u8(vld1_u8(msk + k));
+                    int16x8_t w;
+                    if (!vget_lane_u64(vreinterpret_u64_u8(f), 0))
+                        continue;
+                    w = vmovl_s8(vreinterpret_s8_u8(f));
+                    vst1q_u32(dp + k, vorrq_u32(vld1q_u32(dp + k), vandq_u32(vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(w))), top)));
+                    vst1q_u32(dp + k + 4, vorrq_u32(vld1q_u32(dp + k + 4), vandq_u32(vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(w))), top)));
+                }
+                continue;
+            }
+            rowany = vdupq_n_u32(0);
+            for (k = 0; k < n; k += 8) {
+                uint32x4_t D0 = vld1q_u32(dp + k), D1 = vld1q_u32(dp + k + 4);
+                uint32x4_t q0 = vbicq_u32(vtstq_u32(D0, top), vceqq_u32(vandq_u32(D0, idm), pidv)),
+                           q1 = vbicq_u32(vtstq_u32(D1, top), vceqq_u32(vandq_u32(D1, idm), pidv));
+                uint8x8_t g = vand_u8(vld1_u8(msk + k), vmovn_u16(vcombine_u16(vmovn_u32(q0), vmovn_u32(q1))));
+                rowany = vorrq_u32(rowany, vreinterpretq_u32_u8(vcombine_u8(g, g)));
+                vst1_u8(msk + k, g);
+            }
+        }
+#endif
         /* edge marking: the first lo and the last hi pixels get 0x40 as the top byte */
         if (emark) {
             u32 lo = *(unsigned short *)(edge + 1760 + r * 4), hi = *(unsigned short *)(edge + 1762 + r * 4), i;
