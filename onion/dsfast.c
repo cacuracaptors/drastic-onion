@@ -333,6 +333,7 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 tex_n, tex_us, eb_n;
+static u32 gt_batches, gt_frames, gt_on_n, gt_work_sum, gt_wait_sum, gt_windows, gt_offs;     /* section 26 */
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
@@ -1059,6 +1060,8 @@ static void write_log(void)
     log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
                spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
+    log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
+               gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
@@ -1757,6 +1760,7 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
 static u32 hide3d_tramp[4] __attribute__((aligned(16)));
 static u32 hide3d_streak;
 static void bins_sort(void);
+static void gt_sync(void);
 /* The textures have changed since the last 3D picture was started: what DraStic's update_texture_cache looks at (banks of
    video memory written to or given to another use). Called when a picture is not started, so that a change which is
    undone before the next one is not missed (a bank taken away to be filled and given back). */
@@ -1815,6 +1819,7 @@ static void tex_setup(void)
 }
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
+    gt_sync();
     u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
     int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
     pr_hist = pr_hist << 1 | (u32)chg;
@@ -2037,6 +2042,7 @@ static void ov_setup(void)
     tex_setup();
 }
 
+#include "geo.h"
 static void hide_setup(void)
 {
     int *(*get_dm)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_dis_mode");
@@ -3724,6 +3730,7 @@ __attribute__((constructor)) static void dsfast_init(void)
         start_sec = ts.tv_sec;
     }
     hide_setup();
+    gt_setup();
     obj_init();
     k2_init();
     small_init();
