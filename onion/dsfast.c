@@ -407,7 +407,7 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 alt_off_n, alt_late_n;
-static u32 f3d_xn[6], f3d_xbad[6], f3d_chk_on;
+static u32 f3d_xn[6], f3d_xbad[6], f3d_chk_on, f3d_xsamp, f3d_xsn;   /* TEST: DSFAST_F3DXS=n, mode 4: only 1 in n of the new kinds checked */
 static int too_late;               /* over the limit of the automatic frameskip, see section 24 */
 static int is_30fps;               /* the pair pacing is at work */
 /* Automatic frameskip, how late is too late. A game that has time to spare on average (heavy = 0) pays a peak back by
@@ -2312,9 +2312,10 @@ static const char *f3d_tex_name(void) { return !f3d_draw ? "not drawn here" : f3
 static void f3d_menu(void)         /* each frame, between two pictures */
 {
     int v = f3d_fast_tex && !*f3d_fast_tex ? 9 : 10;
-    if (f3d_fast_tex && v != f3d_ver)
+    if (f3d_fast_tex && v != f3d_ver) {
         f3d_xdraw = f3d_xoff ? 0 : f3d_xpick(v);
         f3d_draw = f3d_pick(f3d_ver = v);
+    }
 }
 
 
@@ -2421,9 +2422,9 @@ static void f3d_flush(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf,
         ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
-    if (f3d_mode == 1 || f3d_mode == 3) {
+    if (f3d_mode == 1 || f3d_mode == 3 || (f3d_xsamp && (!ext || __sync_fetch_and_add(&f3d_xsn, 1) % f3d_xsamp))) {
         if ((ext ? f3d_xdraw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids, notex, wc)
-                 : f3d_mode == 3 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
+                 : f3d_mode >= 3 ? f3d_draw(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)), gour, alpha, ids)
                            : f3d_draw_0e(rt, edge, poly, height, (u32 *)(rt + (scan << 11)), (u32 *)(rt + 0x10000 + (scan << 11)))) &&
             (*(u32 *)(poly + 4) & 0x8000))
             *(u32 *)(rt + 0x24000 + 0xc) = 1;
@@ -2665,6 +2666,8 @@ static void f3d_setup(void)
         return;
     f3d_mode = *e - '0';
     f3d_chk_on = f3d_mode == 4;
+    if (f3d_chk_on && getenv("DSFAST_F3DXS"))
+        f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 5;
     {
         char *k = getenv("DSFAST_F3DV");
         int *(*get_ft)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_fast_textures");
