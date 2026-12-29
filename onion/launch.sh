@@ -122,9 +122,8 @@ restore_system() {
 }
 trap restore_system EXIT INT TERM
 
-l_triggers_swapped=$(jq ".swap_l1l2" "/mnt/SDCARD/Emu/NDS/resources/settings.json")
-
-if [ $l_triggers_swapped -eq 1 ]; then
+# (grep: jq took 0.36 s to read this one number)
+if grep -q '"swap_l1l2" *: *1' $settings; then
     touch /tmp/drastic_swap_l1l2
 else
     rm -f /tmp/drastic_swap_l1l2
