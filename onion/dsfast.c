@@ -1511,7 +1511,9 @@ static void wait3d(void *v3d);
 static int pr_mode = 1, pr_now, pr_pend, pr_kept;
 /* The picture on the screen, for k2_lines: pic_seq changes when a new 3D picture is there to be used. In such a game the frame
    with the heavy work shows again the picture of the one before; when the 2D is the same too, nothing is put together or
-   sent to the screen. TEST: DSFAST_REP=0. */
+   sent to the screen. Only after 32 frames taking turns without a miss: Spirit Tracks makes a picture every 2 frames and now
+   and then after 3, and the ones that followed a frame without a picture came to the screen one refresh early or late (of
+   1546 pictures 235 stayed 1 refresh or 4; as in low resolution with this: 26). TEST: DSFAST_REP=0. */
 static int rep_mode = 1, pic_new, pic_shown;
 static u32 pic_seq, pic_last;
 static void pic_there(void)

@@ -267,7 +267,7 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
     k2_tot += k2_bytes >> 10;
     k2_bytes = 0;
     if (*(u32 *)(v + 0x1c)) {
-        if (k2_on == 2 && rep_mode && k2_mode == 1 && h >= 0 && pic_shown && pic_last == pic_seq && !CFG(g_sys, FAST_FORWARD)) {
+        if (k2_on == 2 && rep_mode && (pr_hist == 0x55555555u || pr_hist == 0xaaaaaaaau) && k2_mode == 1 && h >= 0 && pic_shown && pic_last == pic_seq && !CFG(g_sys, FAST_FORWARD)) {
             /* the picture on the screen is this one: the lines' events only, as in a frame left out */
             void *dst = *(void **)(v + 0x1c);
             k2_on = 0;
