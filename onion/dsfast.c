@@ -2407,16 +2407,23 @@ extern f3d_zxfn f3d_zxpick(int v, int lo) __attribute__((visibility("hidden")));
 static f3d_zfn f3d_zdraw[2];                 /* depth by Z instead of W; high, low resolution */
 static f3d_zxfn f3d_zxdraw[2];
 static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
+extern int f3d_level(u8 *, u8 *, u8 *, u32, u32 *, u32 *, u8 *, const u32 *, int, int, int, int) __attribute__((visibility("hidden")));
+static int f3d_lev = 1;                      /* upright polygons, f3d_level.h. TEST: DSFAST_F3DL=0 off */
 /* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
 LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo)
 {
-    int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2);
+    int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
+        (f3d_ver != 8 || (flags & 0x20)), k;   /* (the exact drawing: only the ones that DraStic also draws in equal steps) */
     if (!(flags & 8)) {
         u32 z = flags & 0x10 ? (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9 : 0;      /* (a8: its first vertex) */
         const u32 *zc = flags & 0x10 ? &z : 0;
+        if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, zc, 1, flags & 0x20, alpha, lo)) >= 0)
+            return k;
         return ext ? f3d_zxdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, notex, 0, zc, flags & 0x20)
                    : f3d_zdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, zc, flags & 0x20);
     }
+    if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, flags & 0x30 ? a8 : 0, 0, flags & 0x30, alpha, lo)) >= 0)
+        return k;
     return ext ? (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
                : (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
 }
@@ -2688,6 +2695,7 @@ static void f3d_setup(void)
     if (!e || (*e != '3' && *e != '4') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
+    f3d_lev = !(getenv("DSFAST_F3DL") && getenv("DSFAST_F3DL")[0] == '0');
     f3d_chk_on = f3d_mode == 4;
     if (f3d_chk_on && getenv("DSFAST_F3DXS"))
         f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 5;
