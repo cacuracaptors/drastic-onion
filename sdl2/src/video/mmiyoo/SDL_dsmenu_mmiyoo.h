@@ -403,12 +403,20 @@ static int dsm_v_step(int id, int dir)
 {
     int lo, hi, v;
     if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {      /* the button that had this key gets the one this had */
-        uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS), old = k[id - MI_BTN0];
-        int i, at = -1;
-        for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == old) at = i;
+        static uint16_t base[N_BTN], last[N_BTN];     /* as they were before this one was changed: the ones passed on the way stay */
+        static int whose = -1;
+        uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
+        int i, at = 0;
+        if (whose != id || memcmp(k, last, sizeof(last))) {
+            memcpy(base, k, sizeof(base));
+            whose = id;
+        }
+        for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == k[id - MI_BTN0]) at = i;
         at = (at + dir + N_BTN) % N_BTN;
-        for (i = 0; i < N_BTN; i++) if (k[i] == DM_CODE[at]) k[i] = old;
+        memcpy(k, base, sizeof(base));
+        for (i = 0; i < N_BTN; i++) if (k[i] == DM_CODE[at]) k[i] = base[id - MI_BTN0];
         k[id - MI_BTN0] = DM_CODE[at];
+        memcpy(last, k, sizeof(last));
         dm_cfg_dirty = 1;
         return 1;
     }
