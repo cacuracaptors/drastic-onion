@@ -5,6 +5,7 @@
 # It answers in $W/state, one line, read by the menu: checking | newest | newer VERSION | got PERCENT | done VERSION |
 # error net|server|download|space|install. DSFAST_DIR (launch.sh) is the folder of launch.sh and libs/: Emu/NDS, or
 # Emu/NDS/dsfast for RedOnion's package.
+# (TEST: DSFAST_UPD_API, the address asked; DSFAST_UPD_HAVE, the version installed.)
 # curl, jq and 7z are the ones of OnionOS / RedOnion. The connection is checked against cacert.pem (Mozilla's list) and
 # the zip against the SHA-256 that GitHub gives. The files in use are changed by name: the game that is open keeps the old
 # ones until it closes.
@@ -36,7 +37,7 @@ check() {
     tag=$(jq -r '.tag_name // empty' $W/rel.json 2> /dev/null)
     [ "$code" = 200 ] && [ -n "$tag" ] || { say error server; return; }
     touch $W/asked
-    [ "$(number "$tag")" -gt "$(number "$1")" ] || { say newest; return; }
+    [ "$(number "$tag")" -gt "$(number "${DSFAST_UPD_HAVE:-$1}")" ] || { say newest; return; }
     jq -r '[.assets[] | select(.name | startswith("DraStic-dsfast-Onion") and endswith(".zip"))][0] | .browser_download_url, .size, (.digest // "")' \
         $W/rel.json > $W/asset 2> /dev/null
     grep -q "^https://github.com/" $W/asset || { say error server; return; }
@@ -60,7 +61,7 @@ get() {
     web -f --speed-limit 512 --speed-time 30 -o "$U/upd.zip" "$url" 2> $W/err &
     p=$!
     while kill -0 $p 2> /dev/null; do
-        n=$(wc -c < "$U/upd.zip" 2> /dev/null)
+        n=$([ -f "$U/upd.zip" ] && wc -c < "$U/upd.zip")
         say got $((${n:-0} * 100 / size))
         sleep 1
     done
