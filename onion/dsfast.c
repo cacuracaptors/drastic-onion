@@ -1714,7 +1714,7 @@ static void hide_render_scanline(u8 *v2d, u8 *dst, u32 line, u8 *cap)
     if (k2_on && !v2d[0x97] && k2_scanline(v2d, dst, line))
         return;                        /* 22. */
     ((void (*)(u8 *, u8 *, u32, u8 *))(void *)hide_tramp)(v2d, dst, line, cap);
-    if (k2_y >= 0)
+    if (k2_y >= 0 && !v2d[0x97])
         k2_after(v2d, dst);
     if (l2x_ref_on && !v2d[0x97])
         l2x_check(v2d, dst);

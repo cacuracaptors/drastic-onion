@@ -232,10 +232,16 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
     u8 *video = *(u8 **)v, *mem;
     k2_sum s;
     int h = hidden_screen();
-    if (!v[0x97])                    /* engine A only: B is drawn on another thread, and one signal wakes one waiter */
-        early3d();
+    if (v[0x97]) {
+        /* Engine B: straight to DraStic. With both screens in sight (while MENU is down) it is drawn on the other thread at the
+           same time as A, and what is below belongs to A: once B took k2_on for its own at its end, got A's registers, passed
+           for A from then on and waited for the 3D as well; one signal wakes one waiter, and the emulation stopped */
+        ((void (*)(u8 *, u32, u32, u8 *))(void *)k2_tramp)(v, first, last, cap);
+        return;
+    }
+    early3d();
     k2_on = 0;
-    if (!v[0x97] && l2x_mode == 1 && *(u32 *)(v + 0x1c) &&
+    if (l2x_mode == 1 && *(u32 *)(v + 0x1c) &&
         !(h >= 0 && *(void **)(v + 0x1c) == *(void **)(DS_SCREENS + 28 * h + 4))) {
         s32 *dma = (s32 *)(*(u8 **)video + 0xfc000);
         mem = *(u8 **)(video + 4);
@@ -260,7 +266,7 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
     }
     k2_tot += k2_bytes >> 10;
     k2_bytes = 0;
-    if (!v[0x97] && *(u32 *)(v + 0x1c)) {
+    if (*(u32 *)(v + 0x1c)) {
         if (k2_on == 2 && rep_mode && k2_mode == 1 && h >= 0 && pic_shown && pic_last == pic_seq && !CFG(g_sys, FAST_FORWARD)) {
             /* the picture on the screen is this one: the lines' events only, as in a frame left out */
             void *dst = *(void **)(v + 0x1c);
@@ -280,8 +286,7 @@ static void k2_lines(u8 *v, u32 first, u32 last, u8 *cap)
         pic_drawn = sync_count;
     }
     ((void (*)(u8 *, u32, u32, u8 *))(void *)k2_tramp)(v, first, last, cap);
-    if (!v[0x97])
-        late3d();
+    late3d();
     if (k2_on == 1) {
         k2_save(v, &k2_st[192]);
         k2_rec = s;
