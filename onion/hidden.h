@@ -47,6 +47,26 @@ static void hid_turn(struct hid *s, u8 *rt, u32 bin)
         u32 a, b;
         for (j = i; j < n && !hid_fixed(s->op0 + (u32)l[j] * 20); j++)
             ;
+        if (hid_rev == 2) {                  /* TEST: by distance (ties not kept) */
+            static u32 key[2][2048];
+            u32 *k = key[s - hid_st];
+            const u8 *verts = g + (g[0x9a88] ^ 1u) * 0x18004 + 0x9a9c;
+            for (a = i; a < j; a++) {
+                const u8 *p = s->op0 + (u32)l[a] * 20, *q = verts + (u32)*(const unsigned short *)(p + 18) * 16;
+                u32 m = *(const u32 *)(p + 8) & 15, w = 0xffffffffu;
+                unsigned short t = l[a];
+                for (b = 0; b < m; b++, q += 16)
+                    if (*(const u32 *)q < w)
+                        w = *(const u32 *)q;
+                for (b = a; b > i && k[b - 1] > w; b--) {
+                    k[b] = k[b - 1];
+                    l[b] = l[b - 1];
+                }
+                k[b] = w;
+                l[b] = t;
+            }
+            continue;
+        }
         for (a = i, b = j; a + 1 < b; a++) {
             unsigned short t = l[a];
             l[a] = l[--b];
@@ -169,7 +189,7 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     if ((e && *e == '0') || pf_tramp[0] != 0xe16d42f4u || pf_tramp[1] != 0xe591c008u)
         return;
     if (getenv("DSFAST_REV"))
-        hid_rev = getenv("DSFAST_REV")[0] != '0';
+        hid_rev = getenv("DSFAST_REV")[0] - '0';
     if (k)
         for (hid_k = 0; *k >= '0' && *k <= '9'; k++)
             hid_k = hid_k * 10 + *k - '0';
