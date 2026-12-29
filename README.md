@@ -41,7 +41,7 @@ To go back, reinstall the Onion package (it puts back the original `launch.sh`, 
 ## The menu (new look in RC2, same functions)
 
 DraStic used to have two menus: its own (MENU+SELECT) and the one of the SDL2 layer (MENU+START). They are now **one menu,
-which opens with either shortcut**, with five pages: Game, Screen, 3D / Speed, Controls and System. The change is only in how it looks
+which opens with either shortcut**, with six pages: Game, Screen, 3D, Speed, Controls and System. The change is only in how it looks
 and is organised: **everything that was in the two menus is still there**, with a line that explains each option.
 Move with the D-pad, change pages with L and R, choose with A, go back with B.
 
