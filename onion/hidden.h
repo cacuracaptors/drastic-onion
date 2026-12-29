@@ -1,20 +1,30 @@
-/* ------------------------------------------------------------------ 28. polygons behind what is already drawn
-   (Regis' idea.) Per bin (32 lines) of the high-resolution 3D: a map with the farthest depth of each 16x2 pixels, brought up to
-   date every few polygons and only where something was drawn. A polygon farther than all the cells it touches cannot
-   show: it is left out whole, before its edges are calculated.
-   Many games draw from the back to the front (Spirit Tracks: 40% of the polygons end up covered, only 5% are behind what
-   is already there). So the opaque polygons of the bin are drawn in the opposite order, and on a tie the later one wins
-   (nearer OR equal): the one that wins is the same as before, so is the picture. The ones with a test of their own (depth
-   "equal", decal, shadow) or drawn by DraStic keep their place: only the runs between them are turned round.
-   TEST: DSFAST_HID=0 off, 2 check; DSFAST_HIDK=n polygons between two updates of the map (0: no map); DSFAST_REV=0 same order. */
+/* ------------------------------------------------------------------ 28. the nearest first, and what is behind not at all
+   (Regis' idea.) DraStic draws the opaque polygons of each bin (32 lines) by their height on the screen: in Spirit Tracks 40%
+   of them end up covered, but only 5% are behind something that is already there when their turn comes. Here each bin's opaque
+   polygons are put from the nearest to the farthest, and a map with the farthest depth of each 16x2 pixels is brought up to date
+   every few polygons, only where something was drawn: a polygon farther than all the cells it touches is left out whole,
+   before its edges are calculated.
+   The picture is the same, ties included (on a tie the earlier polygon stays). Two polygons can tie only if they touch on the
+   screen and their depths meet. When the later one of such a pair goes first, the earlier one is drawn with "nearer or equal"
+   and wins the ties it won before; that works only if the earlier one has no such pair with one still before it, and then
+   nothing passes ahead of it. Polygons with a test of their own (depth "equal", decal, shadow) or drawn by DraStic keep
+   their place, and nothing crosses them.
+   TEST: DSFAST_HID=0 off, 2 check; DSFAST_HIDK=n polygons between two updates of the map (0: no map). */
 #include <arm_neon.h>
 #define HID_GAP(w) (((w) >> 9) + 0x200)      /* rounding of the depth along edges and rows; the "equal" test's 0x100 */
+#define HID_MAX 512                          /* longer lists are left as they are */
+extern u8 *f3d_le_rt[2] __attribute__((visibility("hidden")));
 static u32 pf_tramp[4];
 static u32 hid_tramp[4] __attribute__((aligned(16)));
-static int hid_on, hid_k = 8, hid_rev = 1;
-extern u8 *f3d_le_rt[2] __attribute__((visibility("hidden")));
-struct hbox { s32 x0, x1, y0, y1; u32 w0; };
-struct hid { u8 *rt, *op0, *op1; int off; u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells; u32 far_[16][32]; };
+static int hid_on, hid_k = 24;
+struct hbox { unsigned short x0, x1, y0, y1; u32 w0, w1; };
+struct hid {
+    u8 *rt, *op0;
+    int off;
+    u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells, moved, held, lists;
+    u32 far_[16][32];
+    u8 le[2048];                             /* by polygon: 1 "nearer or equal", 2 nothing may pass it */
+};
 static struct hid hid_st[2];
 static u32 hid_chk, hid_mism, hid_px;
 static struct hid *hid_slot(u8 *rt)          /* each of the two 3D threads has its own render target */
@@ -24,66 +34,89 @@ static struct hid *hid_slot(u8 *rt)          /* each of the two 3D threads has i
     hid_st[1].rt = rt;
     return &hid_st[1];
 }
+static inline __attribute__((always_inline)) void hid_box(const u8 *p, const u8 *verts, struct hbox *b)
+{
+    u32 i, n = *(const u32 *)(p + 8) & 15, x0 = 0xffff, x1 = 0, y0 = 0xffff, y1 = 0, w0 = 0xffffffffu, w1 = 0;
+    const u8 *v = verts + (u32)*(const unsigned short *)(p + 18) * 16;
+    for (i = 0; i < n; i++, v += 16) {
+        u32 w = *(const u32 *)v, x = *(const unsigned short *)(v + 4), y = *(const unsigned short *)(v + 6);
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (w < w0) w0 = w;
+        if (w > w1) w1 = w;
+    }
+    b->x0 = x0; b->x1 = x1; b->y0 = y0; b->y1 = y1;
+    b->w0 = w0; b->w1 = w1;
+}
 static int hid_fixed(const u8 *p)            /* must keep its place */
 {
     u32 a = *(const u32 *)(p + 4), w, h;
     const u8 *tc = *(u8 *const *)(p + 0xc);
-    if ((a & 0x4010) || !tc)
+    if ((a & 0x4010) || !tc || !(p[9] & 8))
         return 1;
     w = *(const unsigned short *)(tc + 0x24);
     h = *(const unsigned short *)(tc + 0x26);
     return !w || !h || (w & (w - 1)) || (h & (h - 1));
 }
-static void hid_turn(struct hid *s, u8 *rt, u32 bin)
+/* the list of the bin from the nearest to the farthest */
+static void hid_sort(struct hid *s, u8 *rt, u32 bin)
 {
+    static struct hbox box[2][HID_MAX];
+    struct hbox *bx = box[s - hid_st];
+    unsigned short ord[HID_MAX], tmp[HID_MAX];   /* places in the list, sorted */
+    u8 flag[HID_MAX];
     u8 *v = *(u8 **)(rt + 0x24000), *g = *(u8 **)(rt + 0x24004);
     unsigned short *l = (unsigned short *)(v + 0x283cc0 + bin * 0x1004);
-    u32 n = *(u32 *)((u8 *)l + 0x1000), i, j;
-    s->op0 = g + (g[0x9a88] ^ 1u) * 0xa004 + 0x39aa4;
-    s->op1 = s->op0 + 2048 * 20;
-    if (n > 2048)
+    u32 n = *(u32 *)((u8 *)l + 0x1000), i, start = 0, sel = g[0x9a88] ^ 1u;
+    const u8 *verts = g + sel * 0x18004 + 0x9a9c;
+    s->op0 = g + sel * 0xa004 + 0x39aa4;
+    s->lists = n <= HID_MAX;
+    if (n > HID_MAX)
         return;
-    for (i = 0; i < n; i = j + 1) {
-        u32 a, b;
-        for (j = i; j < n && !hid_fixed(s->op0 + (u32)l[j] * 20); j++)
-            ;
-        if (hid_rev == 2) {                  /* TEST: by distance (ties not kept) */
-            static u32 key[2][2048];
-            u32 *k = key[s - hid_st];
-            const u8 *verts = g + (g[0x9a88] ^ 1u) * 0x18004 + 0x9a9c;
-            for (a = i; a < j; a++) {
-                const u8 *p = s->op0 + (u32)l[a] * 20, *q = verts + (u32)*(const unsigned short *)(p + 18) * 16;
-                u32 m = *(const u32 *)(p + 8) & 15, w = 0xffffffffu;
-                unsigned short t = l[a];
-                for (b = 0; b < m; b++, q += 16)
-                    if (*(const u32 *)q < w)
-                        w = *(const u32 *)q;
-                for (b = a; b > i && k[b - 1] > w; b--) {
-                    k[b] = k[b - 1];
-                    l[b] = l[b - 1];
-                }
-                k[b] = w;
-                l[b] = t;
-            }
+    for (i = 0; i < n; i++) {
+        const u8 *p = s->op0 + (u32)l[i] * 20;
+        struct hbox *a = &bx[i];
+        u32 k, top;
+        flag[i] = 0;
+        ord[i] = i;
+        if (hid_fixed(p)) {
+            start = i + 1;
             continue;
         }
-        for (a = i, b = j; a + 1 < b; a++) {
-            unsigned short t = l[a];
-            l[a] = l[--b];
-            l[b] = t;
+        hid_box(p, verts, a);
+        for (k = i; k > start; k--) {        /* passes the farther ones */
+            u32 q = ord[k - 1];
+            const struct hbox *b = &bx[q];
+            if (b->w0 <= a->w0)
+                break;
+            if (b->w0 <= a->w1 + HID_GAP(a->w1) && b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
+                if (flag[q] & 2) {
+                    s->held++;
+                    break;
+                }
+                flag[q] |= 1;
+            }
+            ord[k] = q;
+        }
+        ord[k] = i;
+        s->moved += k != i;
+        for (top = k; top > start; top--) {  /* does it meet one that stays before it? */
+            const struct hbox *b = &bx[ord[top - 1]];
+            if (b->w0 <= a->w1 + HID_GAP(a->w1) && a->w0 <= b->w1 + HID_GAP(b->w1) &&
+                b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
+                flag[i] |= 2;
+                break;
+            }
         }
     }
-}
-static void hid_begin(u8 *rt, int off)
-{
-    struct hid *s = hid_slot(rt);
-    u32 i;
-    s->off = off;
-    s->n = 0;
-    s->dirty_y0 = s->dirty_x0 = 99;
-    s->dirty_y1 = s->dirty_x1 = 0;
-    for (i = 0; i < 512; i += 4)
-        vst1q_u32(&s->far_[0][0] + i, vdupq_n_u32(0xffffffffu));
+    for (i = 0; i < n; i++)
+        tmp[i] = l[i];
+    for (i = 0; i < n; i++) {
+        l[i] = tmp[ord[i]];
+        s->le[tmp[ord[i]] & 2047] = flag[ord[i]] & 1;
+    }
 }
 static void hid_scan(struct hid *s)
 {
@@ -113,32 +146,24 @@ static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 ma
 {
     struct hid *s = hid_st[0].rt == rt ? &hid_st[0] : &hid_st[1];
     if (s->rt == rt && !s->off) {
-        if (hid_rev)
-            f3d_le_rt[s - hid_st] = poly >= s->op0 && poly < s->op1 ? rt : 0;
-    }
-    if (s->rt == rt && !s->off && hid_k) {
-        u32 i, n = *(const u32 *)(poly + 8) & 15, a = *(const u32 *)(poly + 4);
-        const u8 *v = verts + (u32)*(const unsigned short *)(poly + 18) * 16;
-        u32 x0 = 0xffff, x1 = 0, y0 = 0xffff, y1 = 0, w = 0xffffffffu, x, y;
-        for (i = 0; i < n; i++, v += 16) {
-            u32 vw = *(const u32 *)v, vx = *(const unsigned short *)(v + 4), vy = *(const unsigned short *)(v + 6);
-            if (vx < x0) x0 = vx;
-            if (vx > x1) x1 = vx;
-            if (vy < y0) y0 = vy;
-            if (vy > y1) y1 = vy;
-            if (vw < w) w = vw;
-        }
-        x0 = x0 > 511 ? 31 : x0 >> 4;
-        x1 = x1 > 511 ? 31 : x1 >> 4;
-        y0 = y0 < min_y ? 0 : (y0 - min_y) >> 1;
-        y1 = y1 < min_y ? 0 : (y1 - min_y) >> 1;
+        u32 at = (u32)(poly - s->op0), a, w, x, y, x0, x1, y0, y1;
+        struct hbox b;
+        f3d_le_rt[s - hid_st] = s->lists && at < 2048 * 20 && s->le[at / 20] ? rt : 0;
+        if (!hid_k)
+            goto out;
+        a = *(const u32 *)(poly + 4);
+        hid_box(poly, verts, &b);
+        x0 = b.x0 > 511 ? 31 : b.x0 >> 4;
+        x1 = b.x1 > 511 ? 31 : b.x1 >> 4;
+        y0 = b.y0 < min_y ? 0 : (b.y0 - min_y) >> 1;
+        y1 = b.y1 < min_y ? 0 : (b.y1 - min_y) >> 1;
         if (y0 > 15) y0 = 15;
         if (y1 > 15) y1 = 15;
         s->seen++;
         if (s->n >= (u32)hid_k && s->dirty_y0 <= s->dirty_y1)
             hid_scan(s);
         if ((poly[9] & 8) && ((a >> 4) & 3) != 3) {          /* w-buffer, not a shadow */
-            w = w > HID_GAP(w) ? w - HID_GAP(w) : 0;
+            w = b.w0 > HID_GAP(b.w0) ? b.w0 - HID_GAP(b.w0) : 0;
             for (y = y0; y <= y1; y++)
                 for (x = x0; x <= x1; x++)
                     if (s->far_[y][x] > w)
@@ -153,27 +178,33 @@ draw:
         if (x0 < s->dirty_x0) s->dirty_x0 = x0;
         if (x1 > s->dirty_x1) s->dirty_x1 = x1;
     }
+out:
     ((rp4_fn)(void *)hid_tramp)(rt, poly, verts, min_y, max_y);
 }
-/* DSFAST_HID=2 (check): the bin is drawn as before, then with this, and the two are compared */
 static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
 {
     struct hid *s = hid_slot(rt);
-    hid_begin(rt, 0);
-    if (hid_rev)
-        hid_turn(s, rt, bin);
+    u32 i;
+    s->n = 0;
+    s->dirty_y0 = s->dirty_x0 = 99;
+    s->dirty_y1 = s->dirty_x1 = 0;
+    for (i = 0; i < 512; i += 4)
+        vst1q_u32(&s->far_[0][0] + i, vdupq_n_u32(0xffffffffu));
+    hid_sort(s, rt, bin);
+    s->off = 0;
     orig(rt);
-    s->off = 1;
+    s->off = 1;                              /* (outside of here the polygons are drawn as always) */
     f3d_le_rt[s - hid_st] = 0;
 }
+/* DSFAST_HID=2 (check): the bin is drawn as before, then with this, and the two are compared */
 static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *))
 {
-    static u32 keep[2][3 * 32 * 512];
-    u32 *k = keep[hid_slot(rt) == &hid_st[1]], *c = (u32 *)rt, i, bad = 0;
-    hid_begin(rt, 1);
+    static u32 keep[2][0x8000];
+    struct hid *s = hid_slot(rt);
+    u32 *k = keep[s - hid_st], *c = (u32 *)rt, i, bad = 0;
+    s->off = 1;
     orig(rt);
-    memcpy(k, c, 0x10000);
-    memcpy(k + 0x4000, c + 0x4000, 0x10000);
+    memcpy(k, c, 0x20000);
     hid_draw(rt, bin, orig);
     for (i = 0; i < 0x8000; i++)
         bad += c[i] != k[i];
@@ -188,11 +219,10 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     const char *e = getenv("DSFAST_HID"), *k = getenv("DSFAST_HIDK");
     if ((e && *e == '0') || pf_tramp[0] != 0xe16d42f4u || pf_tramp[1] != 0xe591c008u)
         return;
-    if (getenv("DSFAST_REV"))
-        hid_rev = getenv("DSFAST_REV")[0] - '0';
     if (k)
         for (hid_k = 0; *k >= '0' && *k <= '9'; k++)
             hid_k = hid_k * 10 + *k - '0';
+    hid_st[0].off = hid_st[1].off = 1;
     memcpy(hid_tramp, pf_tramp, 16);
     mprotect((void *)((u32)hid_tramp & ~4095u), 8192, 7);
     flush_icache(hid_tramp, hid_tramp + 4);
@@ -203,8 +233,9 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
 }
 static void hid_write(void *f)
 {
+    const struct hid *a = &hid_st[0], *b = &hid_st[1];
     if (hid_on)
-        log_printf(f, "polygons behind what is drawn: %u of %u left out; map: %u updates, %u cells; checked %u bins, different %u (%u words)\n",
-                   hid_st[0].skip + hid_st[1].skip, hid_st[0].seen + hid_st[1].seen, hid_st[0].scans + hid_st[1].scans,
-                   hid_st[0].cells + hid_st[1].cells, hid_chk, hid_mism, hid_px);
+        log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
+                   "checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
+                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, hid_chk, hid_mism, hid_px);
 }

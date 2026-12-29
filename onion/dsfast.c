@@ -2199,8 +2199,6 @@ static void dsfast_render_bins_4x(u8 *rt)
     u8 orig_inter = rt[0x240ab];
     s64 t = prof_on ? mono_us() : 0;
     if (orig_inter <= 1) {
-        if (hid_on)
-            hid_begin(rt, 1);                    /* (all the bins in one call: the map would mix them) */
 #ifdef DSFAST_WAITS
         s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
 #endif
