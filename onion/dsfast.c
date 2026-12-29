@@ -997,7 +997,6 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
-static void hid_write(void *f);
 static void ed_write(void *f);
 /* 22. (keep2d.h) */
 static int k2_mode = 1, k2_y = -1, k2_chk;
@@ -1044,7 +1043,6 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
-    hid_write(f);
     ed_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
@@ -2193,7 +2191,6 @@ static void bins_sort(void)                      /* emulation thread, before a n
 }
 static u32 thread_us(void) { struct timespec ts; clock_gettime(3, &ts); return (u32)ts.tv_sec * 1000000u + (u32)ts.tv_nsec / 1000; }
 
-#include "hidden.h"
 static void dsfast_render_bins_4x(u8 *rt)
 {
     void (*orig)(u8 *) = (void (*)(u8 *))(void *)steal_tramp;
@@ -2234,13 +2231,7 @@ static void dsfast_render_bins_4x(u8 *rt)
 #ifdef DSFAST_WAITS
         { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
 #endif
-        if (hid_on == 2)
-            hid_check(rt, bin, orig);
-        else {
-            if (hid_on)
-                hid_begin(rt, bin);
-            orig(rt);
-        }
+        orig(rt);
 #ifdef DSFAST_WAITS
         wt_bin(orig_base != 0, w0, c0, 1); }
         wt_covered(rt);
@@ -3812,8 +3803,6 @@ __attribute__((constructor)) static void dsfast_init(void)
     prof_setup();
     polyprof_setup();
     f3d_setup();
-    if (steal3d_on)
-        hid_setup();
     ed_setup();
     gl_setup();
     samp_setup();

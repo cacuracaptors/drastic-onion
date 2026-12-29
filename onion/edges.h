@@ -174,19 +174,24 @@ static void ov_hook(u32 *tramp, u32 at, void *to);
 static void ed_setup(void)
 {
     static const u32 at[4] = { 0x080c5658u, 0x080c59f8u, 0x080c5d98u, 0x080c55a0u };
+    static void *const fn[4] = { (void *)ed_identify_4x, (void *)ed_identify_top_4x, (void *)ed_identify_bottom_4x, (void *)ed_mark_4x };
     const char *e = getenv("DSFAST_EDGE");
     u32 i;
     if (e)
         ed_mode = e[0] - '0';
-    for (i = 0; i < 4; i++)                       /* push {..., lr}; vpush {d8-d15} ({d8-d11}) */
-        if (*(u32 *)(at[i] + 4) != (i == 3 ? 0xed2d8b08u : 0xed2d8b10u))
-            ed_mode = 0;
     if (!ed_mode)
         return;
-    ov_hook(ed_t0, at[0], (void *)ed_identify_4x);
-    ov_hook(ed_t1, at[1], (void *)ed_identify_top_4x);
-    ov_hook(ed_t2, at[2], (void *)ed_identify_bottom_4x);
-    ov_hook(ed_t3, at[3], (void *)ed_mark_4x);
+    for (i = 0; i < 4; i++) {
+        u32 *p = (u32 *)at[i], *t = i == 0 ? ed_t0 : i == 1 ? ed_t1 : i == 2 ? ed_t2 : ed_t3;
+        if (p[0] == 0xe51ff004u) {                /* replaced already (dsfast_neon.S): take its place */
+            t[0] = 0xe51ff004u;
+            t[1] = p[1];
+            mprotect((void *)((u32)t & ~4095u), 8192, 7);
+            flush_icache(t, t + 2);
+            patch(at[i], fn[i]);
+        } else if (p[1] == (i == 3 ? 0xed2d8b08u : 0xed2d8b10u))   /* push {..., lr}; vpush {d8-d15} ({d8-d11}) */
+            ov_hook(t, at[i], fn[i]);
+    }
 }
 static void ed_write(void *f)
 {
