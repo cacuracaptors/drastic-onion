@@ -2,7 +2,7 @@
    With the 3D at 512x384 DraStic composes every line of that screen 4 times, once per quarter of the pixels (even/odd
    column, upper/lower line): layer masks, 2D pixels, 6-bit planes, 3D over them, and the planes back to 32-bit pixels.
    Only the 3D differs between the 4. Here the 2D of the line is made once (and only when some of it shows) and the 4
-   quarters go straight from the 3D picture to the screen. Same pixels. Lines with colour effects, translucent 3D over
+   quarters go straight from the 3D picture to the screen. Same pixels. Lines that a colour effect changes, translucent 3D over
    the 2D, captures that blend, brightness, 3D scroll or 2x captured layers stay with DraStic. (Same pixels but one: a
    colour of 64, one over the maximum, which highlights and fog give now and then, came out black; here it is 63.)
    DSFAST_L2X=0 off, 2 = DraStic draws, ours is compared. */
@@ -27,6 +27,21 @@ HIDDEN extern void dsfast_l2x_cap(const u8 *d0, const u8 *d1, unsigned short *lo
 static unsigned short l2x_cref[1024] __attribute__((aligned(16))), *l2x_clo, *l2x_chi;
 #define L2X_ENC ((void (*)(u8 *, u8 *, u8 *))0x080bec3cu)
 #define L2X_SEL ((void (*)(u8 *, u8 *, u8 *, void *, void *, void *, u32))0x080462b0u)
+/* Does a colour effect change this line? f: 4 = blending (BLDCNT mode 1, with layers on both sides), 8 = fading, 1 = translucent sprites;
+   t: BLDCNT, the first layers in bits 0-5 and the second ones in 8-13; on: the layers with something in the line. Many games
+   leave the blending on all the time (New Super Mario Bros, Mario & Luigi, Pokemon Black, LEGO Batman), but it needs a pixel
+   of a first layer right over one of a second layer, and DraStic, as the DS, never blends an opaque pixel of the 3D (layer 0)
+   this way; the lines with translucent 3D go to DraStic further on */
+static int l2x_effect(u32 f, u32 t, u32 on)
+{
+    u32 a, b;
+    if (f != 4)
+        return f != 0;
+    on = (on & 31) | 32;                         /* the backdrop is always there */
+    a = t & on & 62;
+    b = t >> 8 & on;
+    return a && b && !(a == b && !(a & (a - 1)));
+}
 /* sp: render_scanline_2d's frame; st: its aligned storage; v: the 2D engine. 1 = the line is done */
 int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
 {
@@ -43,7 +58,7 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
         l2x_fall++;
         return 0;
     }
-    i = sp[32 / 4] != 1 ? 1 : sp[68 / 4] ? 2 : sp[48 / 4] || sp[144 / 4] || sp[148 / 4] ? 3 : (sp[28 / 4] & 15) ? 4 :
+    i = sp[32 / 4] != 1 ? 1 : sp[68 / 4] ? 2 : sp[48 / 4] || sp[144 / 4] || sp[148 / 4] ? 3 : l2x_effect(sp[28 / 4] & 15, sp[44 / 4], sp[140 / 4]) ? 4 :
         ((win >> 16) & 3) != 1 || (((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) ? 5 :
         cp && (cap[0x2f] || cap[0x2d] > 2 || *(unsigned short *)(cap + 0x28) != 256 || !*(u32 *)(cap + 0x14) || !*(u32 *)(cap + 0x18)) ? 6 : ((int (*)(void))0x080a8a00u)() != 4 ? 7 : 0;
     if (i) {
