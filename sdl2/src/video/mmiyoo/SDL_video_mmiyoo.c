@@ -80,7 +80,9 @@ int DUP_SIZE = 0;
 /* Ping-pong cached CMA screen slots in gfx.dup for zero-copy 1x and 4x capture */
 static void *sdl_disp_ptr[2] = {NULL, NULL};
 static void *sdl_small_ptr = NULL;         /* high resolution: this frame of the other screen, for the corner */
-#define SMALL_BYTES (256 * 192 * 4)
+#define SMALL_BYTES (512 * 384 * 4)
+static uint8_t *small_vir = NULL;          /* two pictures of it, in turns, as the big screen has: nothing is copied */
+static MI_PHY small_phy = 0;
 static uintptr_t dup_base_keep = 0;
 static size_t dup_size_keep = 0;
 int FONT_SIZE = 0;
@@ -1375,6 +1377,39 @@ static int pre_dis_mode = NDS_DIS_MODE_VH_S0;
    frame is ready). MIYOO_EARLYFLIP=0 waits for the accelerator as before. */
 static int ef_on = -1, ef_ok, ef_pending;
 static MI_U16 ef_fence;
+static int ov_want;
+
+/* It was drawn after each screen: twice per frame with two of them, 5 to 6 ms at 1600 MHz, and twice over the first one */
+static void draw_overlay(void)
+{
+#if defined(MMIYOO) && !defined(UNITTEST)
+    MI_U16 fence = 0;
+
+    if (!ov_want) {
+        return;
+    }
+    ov_want = 0;
+    gfx.hw.src.rt.s32Xpos = 0;
+    gfx.hw.src.rt.s32Ypos = 0;
+    gfx.hw.src.rt.u32Width = FB_W;
+    gfx.hw.src.rt.u32Height = FB_H;
+
+    gfx.hw.dst.rt.s32Xpos = 0;
+    gfx.hw.dst.rt.s32Ypos = 0;
+    gfx.hw.dst.rt.u32Width = FB_W;
+    gfx.hw.dst.rt.u32Height = FB_H;
+    gfx.hw.dst.surf.phyAddr = gfx.fb.phyAddr + (FB_W * gfx.vinfo.yoffset * FB_BPP);
+
+    gfx.hw.opt.u32GlobalSrcConstColor = 0xff000000;
+    gfx.hw.opt.eRotate = E_MI_GFX_ROTATE_180;
+    gfx.hw.opt.eMirror = E_MI_GFX_MIRROR_NONE;
+    gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE;
+    gfx.hw.opt.eDstDfbBldOp = E_MI_GFX_DFB_BLD_INVSRCALPHA;
+    gfx.hw.opt.eDFBBlendFlag = E_MI_GFX_DFB_BLEND_SRC_PREMULTIPLY | E_MI_GFX_DFB_BLEND_COLORALPHA | E_MI_GFX_DFB_BLEND_ALPHACHANNEL;
+    MI_GFX_BitBlit(&gfx.hw.overlay.surf, &gfx.hw.overlay.rt, &gfx.hw.dst.surf, &gfx.hw.dst.rt, &gfx.hw.opt, &fence);
+    MI_GFX_WaitAllDone(FALSE, fence);
+#endif
+}
 
 static int process_screen(void)
 {
@@ -1781,11 +1816,11 @@ static int process_screen(void)
             case NDS_DIS_MODE_HRES0:
             case NDS_DIS_MODE_HRES1:
                 if (nds.small_hires && sdl_small_ptr) {
-                    srt.w = 256;
-                    srt.h = 192;
+                    srt.w = 512;
+                    srt.h = 384;
                     drt.w = (nds.small_hires == 1) ? 170 : 256;
                     drt.h = (nds.small_hires == 1) ? 128 : 192;
-                    GFX_Copy(sdl_small_ptr, srt, drt, 256 * 4, 1, rotate);
+                    GFX_Copy(sdl_small_ptr, srt, drt, 512 * 4, 1, rotate);
                 }
                 break;
             }
@@ -1797,6 +1832,7 @@ static int process_screen(void)
         }
     }
 
+    draw_overlay();
     if (show_info_cnt > 0) {
         draw_info(NULL, show_info_buf, FB_W - get_font_width(show_info_buf), 0, 0xe0e000, 0x000000);
         show_info_cnt-= 1;
@@ -1864,6 +1900,9 @@ static inline int is_dup_ptr(const void *ptr)
 {
     uintptr_t p = (uintptr_t)ptr;
 
+    if (small_vir && (p >= (uintptr_t)small_vir) && (p < (uintptr_t)small_vir + 2 * SMALL_BYTES)) {
+        return 1;
+    }
     return dup_base_keep && (p >= dup_base_keep) && (p < (dup_base_keep + dup_size_keep));
 }
 
@@ -1912,15 +1951,36 @@ void sdl_update_screen(void)
         uint8_t *s1 = s0 + (512 * 384 * 4);
 
         sdl_small_ptr = NULL;
-        if (hres && s0 && nds.small_hires && (hres0 != hres1)) {
-            /* DraStic draws the next frame over it while this one goes to the screen: a copy, in turns (192 KB) */
-            static int turn = 0;
-            void *o = hres1 ? p0 : p1;
+        if (hres && s0 && nds.small_hires && (bpp == 4)) {
+            /* in high resolution DraStic draws both screens with 512x384 */
+            uint32_t *o_reg = (uint32_t *)((hres1 && p1) ? VAR_SDL_SCREEN0_PIXELS : VAR_SDL_SCREEN1_PIXELS);
+            uint8_t *o = (uint8_t *)(uintptr_t)(*o_reg);
 
-            if (o && (bpp == 4)) {
-                turn ^= 1;
-                sdl_small_ptr = s0 + (2 * 512 * 384 * 4) + (turn * SMALL_BYTES);
-                neon_memcpy(sdl_small_ptr, o, SMALL_BYTES);
+            if (!small_vir && !small_phy) {
+                void *v = NULL;
+
+                if (MI_SYS_MMA_Alloc(NULL, 2 * SMALL_BYTES, &small_phy) == 0) {
+                    if (MI_SYS_Mmap(small_phy, 2 * SMALL_BYTES, &v, TRUE) == 0) {
+                        small_vir = v;
+                    }
+                }
+                else {
+                    small_phy = 1;   /* no memory for it: not tried again */
+                }
+            }
+            if (small_vir && o) {
+                if ((o == small_vir) || (o == small_vir + SMALL_BYTES)) {
+                    sdl_small_ptr = o;
+                    *o_reg = (uint32_t)(uintptr_t)((o == small_vir) ? small_vir + SMALL_BYTES : small_vir);
+                }
+                else {
+                    neon_memcpy(small_vir, o, SMALL_BYTES);
+                    sdl_small_ptr = small_vir;
+                    *o_reg = (uint32_t)(uintptr_t)(small_vir + SMALL_BYTES);
+                    if (!is_dup_ptr(o)) {
+                        free(o);
+                    }
+                }
             }
         }
         if (hres && s0 && (frame_bytes <= (512u * 384u * 4u))) {
@@ -4515,6 +4575,10 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
             src_vir = (uint8_t *)gfx.dup.virAddr + dup_off;
             src_phy = gfx.dup.phyAddr + dup_off;
         }
+        else if (small_vir && (pix_addr >= (uintptr_t)small_vir) && (pix_addr + copy_bytes <= (uintptr_t)small_vir + 2 * SMALL_BYTES)) {
+            src_vir = (void *)pixels;
+            src_phy = small_phy + (pix_addr - (uintptr_t)small_vir);
+        }
         else {
             neon_memcpy(gfx.tmp.virAddr, pixels, copy_bytes);
         }
@@ -4595,25 +4659,8 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
         srcrect.h = dstrect.h;
     }
 
-    if ((nds.menu.enable == 0) && (srcrect.w != 800) && ((srcrect.w == 256) || (srcrect.w == 512)) && (nds.overlay.sel < nds.overlay.max)) {
-        MI_GFX_WaitAllDone(FALSE, u16Fence);
-        gfx.hw.src.rt.s32Xpos = 0;
-        gfx.hw.src.rt.s32Ypos = 0;
-        gfx.hw.src.rt.u32Width = FB_W;
-        gfx.hw.src.rt.u32Height = FB_H;
-
-        gfx.hw.dst.rt.s32Xpos = 0;
-        gfx.hw.dst.rt.s32Ypos = 0;
-        gfx.hw.dst.rt.u32Width = FB_W;
-        gfx.hw.dst.rt.u32Height = FB_H;
-        gfx.hw.dst.surf.phyAddr = gfx.fb.phyAddr + (FB_W * gfx.vinfo.yoffset * FB_BPP);
-
-        gfx.hw.opt.u32GlobalSrcConstColor = 0xff000000;
-        gfx.hw.opt.eRotate = E_MI_GFX_ROTATE_180;
-        gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE;
-        gfx.hw.opt.eDstDfbBldOp = E_MI_GFX_DFB_BLD_INVSRCALPHA;
-        gfx.hw.opt.eDFBBlendFlag = E_MI_GFX_DFB_BLEND_SRC_PREMULTIPLY | E_MI_GFX_DFB_BLEND_COLORALPHA | E_MI_GFX_DFB_BLEND_ALPHACHANNEL;
-        MI_GFX_BitBlit(&gfx.hw.overlay.surf, &gfx.hw.overlay.rt, &gfx.hw.dst.surf, &gfx.hw.dst.rt, &gfx.hw.opt, &u16Fence);
+    if ((nds.menu.enable == 0) && ((srcrect.w == 256) || (srcrect.w == 512)) && (nds.overlay.sel < nds.overlay.max)) {
+        ov_want = 1;   /* over the whole page, once, when both screens are there: draw_overlay */
     }
     if (ef_ok && (dstrect.y >= 80) && !((nds.menu.enable == 0) && (nds.overlay.sel < nds.overlay.max))) {
         ef_fence = u16Fence;   /* waited for after the flip request (process_screen) or by the next copy */
@@ -5451,7 +5498,7 @@ int MMIYOO_VideoInit(_THIS)
     }
 #endif
 
-    DUP_SIZE = (TMP_SIZE > (2 * 512 * 384 * 4 + 2 * SMALL_BYTES)) ? TMP_SIZE : (2 * 512 * 384 * 4 + 2 * SMALL_BYTES);
+    DUP_SIZE = (TMP_SIZE > (2 * 512 * 384 * 4)) ? TMP_SIZE : (2 * 512 * 384 * 4);
 
     GFX_Init();
     read_config();

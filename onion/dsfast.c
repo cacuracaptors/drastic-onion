@@ -1438,7 +1438,7 @@ static int hidden_screen(void)
     int dm;
     if (sdl_both && *(volatile int *)sdl_both)
         return -1;
-    if (sdl_small && *(volatile int *)sdl_small && h0 != h1)
+    if (sdl_small && *(volatile int *)sdl_small && (h0 || h1))
         return -1;
     if (!no_skipeb) {
         if (h0 && !h1)
