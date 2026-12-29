@@ -84,6 +84,11 @@ static const int SMALL_W[] = { 170, 200, 221, 256 }, SMALL_H[] = { 128, 150, 166
 #define SMALL_BYTES (512 * 384 * 4)
 static uint8_t *small_vir = NULL;          /* two pictures of it, in turns, as the big screen has: nothing is copied */
 static MI_PHY small_phy = 0;
+static uintptr_t small_keep = 0;           /* where it was, also after it is gone: DraStic frees its screens later */
+static int small_none = 0;
+#ifndef UNITTEST
+static int gfx_mem(size_t size, MI_PHY *phy, void **vir, int tries);
+#endif
 static uintptr_t dup_base_keep = 0;
 static size_t dup_size_keep = 0;
 int FONT_SIZE = 0;
@@ -1390,6 +1395,9 @@ static void draw_overlay(void)
         return;
     }
     ov_want = 0;
+    if (!gfx.overlay.phyAddr) {
+        return;
+    }
     gfx.hw.src.rt.s32Xpos = 0;
     gfx.hw.src.rt.s32Ypos = 0;
     gfx.hw.src.rt.u32Width = FB_W;
@@ -1901,7 +1909,7 @@ static inline int is_dup_ptr(const void *ptr)
 {
     uintptr_t p = (uintptr_t)ptr;
 
-    if (small_vir && (p >= (uintptr_t)small_vir) && (p < (uintptr_t)small_vir + 2 * SMALL_BYTES)) {
+    if (small_keep && (p >= small_keep) && (p < small_keep + 2 * SMALL_BYTES)) {
         return 1;
     }
     return dup_base_keep && (p >= dup_base_keep) && (p < (dup_base_keep + dup_size_keep));
@@ -1957,16 +1965,15 @@ void sdl_update_screen(void)
             uint32_t *o_reg = (uint32_t *)((hres1 && p1) ? VAR_SDL_SCREEN0_PIXELS : VAR_SDL_SCREEN1_PIXELS);
             uint8_t *o = (uint8_t *)(uintptr_t)(*o_reg);
 
-            if (!small_vir && !small_phy) {
+            if (!small_vir && !small_none) {
                 void *v = NULL;
 
-                if (MI_SYS_MMA_Alloc(NULL, 2 * SMALL_BYTES, &small_phy) == 0) {
-                    if (MI_SYS_Mmap(small_phy, 2 * SMALL_BYTES, &v, TRUE) == 0) {
-                        small_vir = v;
-                    }
+                if (gfx_mem(2 * SMALL_BYTES, &small_phy, &v, 1)) {
+                    small_vir = v;
+                    small_keep = (uintptr_t)v;
                 }
                 else {
-                    small_phy = 1;   /* no memory for it: not tried again */
+                    small_none = 1;   /* no memory for it: not tried again */
                 }
             }
             if (small_vir && o) {
@@ -3097,6 +3104,42 @@ void disp_resize(void)
 #endif
 
 #ifdef MMIYOO
+/* Memory for the 2D accelerator: 21 MB in all, and other programs may have left theirs behind. Without room the allocation
+   leaves address 0, and clearing that stops the whole system inside the driver (not even kill -9 or the power off work):
+   seen when opening a game, 2 times in about 200. Waits for it a while; 0: there is none. */
+#ifndef UNITTEST
+static int gfx_mem(size_t size, MI_PHY *phy, void **vir, int tries)
+{
+    for (;;) {
+        *phy = 0;
+        *vir = NULL;
+        if ((MI_SYS_MMA_Alloc(NULL, size, phy) == 0) && *phy) {
+            if ((MI_SYS_Mmap(*phy, size, vir, TRUE) == 0) && *vir) {
+                return 1;
+            }
+            MI_SYS_MMA_Free(*phy);
+        }
+        *phy = 0;
+        *vir = NULL;
+        if (--tries <= 0) {
+            printf(PREFIX"No video memory for %u KB\n", (unsigned)(size >> 10));
+            return 0;
+        }
+        usleep(100000);
+    }
+}
+
+static void gfx_mem_free(size_t size, MI_PHY *phy, void **vir)
+{
+    if (*phy) {
+        MI_SYS_Munmap(*vir, size);
+        MI_SYS_MMA_Free(*phy);
+    }
+    *phy = 0;
+    *vir = NULL;
+}
+#endif
+
 int fb_init(void)
 {
 #ifndef UNITTEST
@@ -3115,16 +3158,19 @@ int fb_init(void)
     MI_SYS_Mmap(gfx.fb.phyAddr, gfx.finfo.smem_len, &gfx.fb.virAddr, TRUE);
     memset(&gfx.hw.opt, 0, sizeof(gfx.hw.opt));
 
-    MI_SYS_MMA_Alloc(NULL, DUP_SIZE, &gfx.dup.phyAddr);
-    MI_SYS_Mmap(gfx.dup.phyAddr, DUP_SIZE, &gfx.dup.virAddr, TRUE);
+    if (!gfx_mem(DUP_SIZE, &gfx.dup.phyAddr, &gfx.dup.virAddr, 50) || !gfx_mem(TMP_SIZE, &gfx.tmp.phyAddr, &gfx.tmp.virAddr, 50)) {
+        /* back to the system's menu instead of a black screen */
+        gfx_mem_free(DUP_SIZE, &gfx.dup.phyAddr, &gfx.dup.virAddr);
+        MI_SYS_Munmap(gfx.fb.virAddr, gfx.finfo.smem_len);
+        MI_GFX_Close();
+        MI_SYS_Exit();
+        fflush(stdout);
+        _exit(1);
+    }
     dup_base_keep = (uintptr_t)gfx.dup.virAddr;
     dup_size_keep = (size_t)DUP_SIZE;
-
-    MI_SYS_MMA_Alloc(NULL, TMP_SIZE, &gfx.tmp.phyAddr);
-    MI_SYS_Mmap(gfx.tmp.phyAddr, TMP_SIZE, &gfx.tmp.virAddr, TRUE);
-
-    MI_SYS_MMA_Alloc(NULL, TMP_SIZE, &gfx.overlay.phyAddr);
-    MI_SYS_Mmap(gfx.overlay.phyAddr, TMP_SIZE, &gfx.overlay.virAddr, TRUE);
+    gfx.overlay.phyAddr = 0;       /* only when there is one: reload_overlay */
+    gfx.overlay.virAddr = NULL;
 
     nds.screen.pixels[0] = gfx.dup.virAddr;
     nds.screen.pixels[1] = nds.screen.pixels[0] + (256 * 192);
@@ -3137,15 +3183,17 @@ int fb_quit(void)
 #ifndef UNITTEST
     MI_SYS_Munmap(gfx.fb.virAddr, TMP_SIZE);
 
-    MI_SYS_Munmap(gfx.dup.virAddr, DUP_SIZE);
-    MI_SYS_MMA_Free(gfx.dup.phyAddr);
-    gfx.dup.virAddr = NULL;
+    gfx_mem_free(DUP_SIZE, &gfx.dup.phyAddr, &gfx.dup.virAddr);
+    gfx_mem_free(TMP_SIZE, &gfx.tmp.phyAddr, &gfx.tmp.virAddr);
+    gfx_mem_free(TMP_SIZE, &gfx.overlay.phyAddr, &gfx.overlay.virAddr);
+    if (small_vir) {
+        void *v = small_vir;
 
-    MI_SYS_Munmap(gfx.tmp.virAddr, TMP_SIZE);
-    MI_SYS_MMA_Free(gfx.tmp.phyAddr);
-
-    MI_SYS_Munmap(gfx.overlay.virAddr, TMP_SIZE);
-    MI_SYS_MMA_Free(gfx.overlay.phyAddr);
+        small_vir = NULL;
+        small_none = 1;
+        sdl_small_ptr = NULL;
+        gfx_mem_free(2 * SMALL_BYTES, &small_phy, &v);
+    }
 
     MI_GFX_Close();
     MI_SYS_Exit();
@@ -3352,8 +3400,12 @@ void GFX_Clear(void)
 {
 #if defined(MMIYOO) && !defined(UNITTEST)
     MI_SYS_MemsetPa(gfx.fb.phyAddr, 0, FB_SIZE);
-    MI_SYS_MemsetPa(gfx.tmp.phyAddr, 0, TMP_SIZE);
-    MI_SYS_MemsetPa(gfx.dup.phyAddr, 0, DUP_SIZE);
+    if (gfx.tmp.phyAddr) {
+        MI_SYS_MemsetPa(gfx.tmp.phyAddr, 0, TMP_SIZE);
+    }
+    if (gfx.dup.phyAddr) {
+        MI_SYS_MemsetPa(gfx.dup.phyAddr, 0, DUP_SIZE);
+    }
 #endif
 }
 
@@ -5250,6 +5302,10 @@ int reload_overlay(void)
                     SDL_BlitSurface(t, NULL, nds.overlay.img, NULL);
                     SDL_FreeSurface(t);
 #ifndef UNITTEST
+                    if (!gfx.overlay.phyAddr && !gfx_mem(TMP_SIZE, &gfx.overlay.phyAddr, &gfx.overlay.virAddr, 5)) {
+                        pre_sel = -1;
+                        return -1;
+                    }
                     gfx.hw.overlay.surf.phyAddr = gfx.overlay.phyAddr;
                     gfx.hw.overlay.surf.eColorFmt = E_MI_GFX_FMT_ARGB8888;
                     gfx.hw.overlay.surf.u32Width = FB_W;
