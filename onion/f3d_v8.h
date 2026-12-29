@@ -8,17 +8,19 @@ static void f3d_v8_init(void)
         f3d_inv[i] = 1.0f / (float)i;
 }
 #endif
-/* v8 = v5 +
-   - pass 3: a group of 8 pixels that are all drawn is stored without reading the picture and the depth first (from the
-     Ocarina of Time port: +3% pixels there), and a group with none drawn is skipped; translucent polygons (0x0f / 0x0b)
-     do the same where the 8 pixels are opaque (the blend of an opaque pixel is the pixel itself, its id is not stored);
-   - 0x0a: the colour along the row with vqdmulh on 8 pixels at once: ((c << 15) + dc * t) >> 18 ==
+/* The picture is DraStic's, with the same arithmetic. What makes it faster:
+   - the pixels go row by row straight from the edges, without the lists of pixels in between;
+   - a group of 8 pixels that are all drawn is stored without reading the picture and the depth first (from the Ocarina of
+     Time port: +3% pixels there), and a group with none drawn is skipped; translucent polygons (0x0f / 0x0b) do the same
+     where the 8 pixels are opaque (the blend of an opaque pixel is the pixel itself, its id is not stored);
+   - several colours: the colour along the row with vqdmulh on 8 pixels at once: ((c << 15) + dc * t) >> 18 ==
      (c + ((2 * dc * t) >> 16)) >> 3 exactly (t >= 0), half the instructions.
-   Same picture bit for bit.
-   v9 = v8 with F3D_PERSP (rows of at least that many pixels): the step along the row is t(s) = s - s (1 - s) dw / (w1 - s dw), s = k / n.
+   F3D_PERSP (rows of at least that many pixels): the step along the row is t(s) = s - s (1 - s) dw / (w1 - s dw), s = k / n.
    Where w hardly changes (n |dw| <= min w: about 95% of the pixels in GTA) the divisor is taken as its middle value,
    and t is a parabola: two additions instead of a reciprocal with two Newton steps per pixel. It is at most
-   0.05 n (dw / w)^2 <= 0.05 / n pixels off (1/100 of a pixel), and exact at both ends. F3D_NAME: the function's name; F3D_ST4: the full group stored with vst4 (bench only) */
+   0.05 n (dw / w)^2 <= 0.05 / n pixels off (1/100 of a pixel), and exact at both ends. Without F3D_PERSP the picture is
+   DraStic's bit for bit: the _v8 / 8 functions, only for the checks.
+   F3D_NAME: the function's name; F3D_W: from a row to the next; F3D_EXT: with the extra kinds; F3D_Z: depth by Z */
 /* alpha (flags 0x0f / 0x0b): as render_polygon_alpha_blend (or alpha_pass when DISP3DCNT bit 3 is off), alpha_id_test
    and alpha_combine[_depth][_fog]; ids = the polygon-id byte plane of the first row (rows of 512) */
 /* the depth of 8 (4) pixels: W, along the perspective step; or, for games that use the DS's Z (F3D_Z: Castlevania Dawn of
@@ -160,10 +162,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
-    /* upright pictures (2D games made of polygons): in high resolution two rows show the same texels. Then the ones of the
+#if defined(F3D_Z) && F3D_W == 512
+    /* upright pictures (2D games made of polygons: those that use Z): in high resolution two rows show the same texels. Then the ones of the
        row before are used again, and for that a row like these is fetched whole, hidden pixels too */
     u32 pv_n = 0, pv_u = 0, pv_du = 0;
     s32 pv_v = 0, pv_w0 = 0, pv_dw = 0;
+#endif
     /* The last 8 pixels of a row that ends at the right edge reach into the row below, whose first pixels are read and
        stored back: harmless inside the rows of this call, but the row below the last one can belong to the bin that the
        other core is drawing. That row is drawn in a copy. */
@@ -338,21 +342,11 @@ done_1a:
             for (i = (hi <= n ? n - hi : n); i < n; i++)
                 dv[i] = (dv[i] & 0xffffff) | 0x40000000 | pid;
         }
-#ifdef F3D_PXCOUNT   /* TEST: pixels asked for, pixels nearer than what was there (opaque, translucent) */
-        {
-            u32 q, ps = 0;
-            for (q = 0; q < n; q++)
-                ps += msk[q] != 0;
-            __sync_fetch_and_add(&f3d_cnt[0], n);
-            __sync_fetch_and_add(&f3d_cnt[alpha ? 2 : 1], ps);
-        }
-#endif
         {
             uint32x2_t mm = vorr_u32(vget_low_u32(rowany), vget_high_u32(rowany));
             if (!(vget_lane_u32(mm, 0) | vget_lane_u32(mm, 1)))
                 continue;
         }
-        if (f3d_skip & 8) continue;
         /* the row has visible pixels: what passes 1b and 3 need */
         u32 uv0 = *(u32 *)(edge + 704 + r * 4), duv = *(u32 *)(edge + 880 + r * 4);
         s32 du = (short)duv, dvv = (short)(duv >> 16);
@@ -370,13 +364,17 @@ done_1a:
             vdG = vdupq_n_s16((short)(drg >> 16));
             vdB = vdupq_n_s16((short)dbb);
         }
+#if defined(F3D_Z) && F3D_W == 512
         const int level = !dvv && !gour && !notex, tv = (short)(V0 >> 16) >> 3;
         if (level && pv_n == n && pv_u == (uv0 & 0xffff) && pv_du == (duv & 0xffff) && pv_v == tv && pv_w0 == w0 && pv_dw == dw)
             goto have_tex;
         pv_n = level ? n : 0;
         pv_u = uv0 & 0xffff; pv_du = duv & 0xffff; pv_v = tv; pv_w0 = w0; pv_dw = dw;
+#else
+        const int level = 0;
+#endif
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
-        if (!(f3d_skip & 1) && (!notex || gour)) for (k = 0; k < n; k += 8) {
+        if (!notex || gour) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
             if (gour) {
                 vst1_u8(crb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_s16(vdR, t))), 3));
@@ -423,7 +421,7 @@ done_1a:
                                                             vreinterpret_u16_s16(vget_high_s16(tt)), vtw)));
         }
         /* pass 2 */
-        if ((f3d_skip & 2) || notex) ;
+        if (notex) ;
         else if (paletted) {
             for (k = 0; k < n; k += 4) {
                 u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
@@ -437,9 +435,11 @@ done_1a:
                 tex[k] = d32[a0]; tex[k + 1] = d32[a1]; tex[k + 2] = d32[a2]; tex[k + 3] = d32[a3];
             }
         }
+#if defined(F3D_Z) && F3D_W == 512
 have_tex:
+#endif
         /* pass 3 */
-        if (!(f3d_skip & 4)) for (k = 0; k < n; k += 8) {
+        for (k = 0; k < n; k += 8) {
             uint8x8x4_t T;
             uint8x8_t ao, am;
             uint16x8_t am16;
@@ -544,15 +544,6 @@ shaded:
             if (!all)
                 continue;
             T.val[3] = vorr_u8(ao, vfog);
-#ifdef F3D_ST4
-            if (all == ~0ull) {
-                vst4_u8((u8 *)(cp + k), T);
-                vst1q_u32(dp + k, vld1q_u32(dv + k));
-                vst1q_u32(dp + k + 4, vld1q_u32(dv + k + 4));
-                anyfull = 1;
-                continue;
-            }
-#endif
             /* interleave the 4 byte planes back into 8 pixels (as vst4 would) */
             {
                 uint8x8x2_t rg = vzip_u8(T.val[0], T.val[1]), ba = vzip_u8(T.val[2], T.val[3]);

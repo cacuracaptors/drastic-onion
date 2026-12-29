@@ -1,5 +1,5 @@
 /* libdsfast: speed fixes for DraStic r2.5.0.4 with steward-fu's SDL2 layer (v1.8) on the Miyoo Mini,
- * loaded with LD_PRELOAD by the DraStic launcher. Two fixes, no measurement code:
+ * loaded with LD_PRELOAD by the DraStic launcher:
  *
  * 1. Frame limiter (system_frame_sync, 0x08006850) rewritten in C with the original's behaviour, except
  *    for sleeping. The Miyoo's kernel timer ticks every 10 ms (no high resolution timers), so every
@@ -94,8 +94,8 @@
  *
  * 17. DSFAST_PROF=1: per-frame timing of the 2D, the 3D and the waits in dsfast.log, for studies.
  *
- * 18-20. (Beta 5) High-resolution 3D (hires_3d = 1): the 4x polygon flush is redrawn in NEON (f3d_v5.h, opaque,
- *     Gouraud and translucent polygons, checked bit-exact; launch.sh sets DSFAST_FAST3D=3) and the vertex
+ * 18-20. (Beta 5) High-resolution 3D (hires_3d = 1): the 4x polygon flush is redrawn in NEON (now f3d_v8.h,
+ *     see 18b; launch.sh sets DSFAST_FAST3D=3) and the vertex
  *     lighting loop runs in NEON (bit-exact). With ksielick's PR 7 (hidden Engine B skipped, 3D bins shared
  *     between the cores, thread priorities): GTA Chinatown Wars, recorded drive, 2315 -> 3359 frames on screen
  *     in 75 s, frames over 33 ms 150 -> 16. The thread priorities of PR 7 apply only while hires_3d is on: at 1x
@@ -130,9 +130,6 @@ static s64 mono_us(void) { struct timespec ts; clock_gettime(1, &ts); return (s6
 
 /* ------------------------------------------------------------------ 3. video thread wake-up */
 
-#ifdef DSFAST_WAITS
-#include "waits.h"
-#endif
 static volatile int frame_seq;
 static long futex(volatile int *addr, int op, int val, struct timespec *ts)
 {
@@ -146,11 +143,9 @@ static long futex(volatile int *addr, int op, int val, struct timespec *ts)
 }
 static volatile s64 last_frame_us;
 static u32 frames_n;
-static void samp_frame(void);
 static void frame_ready(void)
 {
     frames_n++;
-    samp_frame();
     last_frame_us = mono_us();
     __sync_fetch_and_add(&frame_seq, 1);
     futex(&frame_seq, 1 | 128, 0x7fffffff, 0);   /* FUTEX_WAKE_PRIVATE */
@@ -607,19 +602,6 @@ static void term_handler(int sig)
     else
         term_real(sig);              /* (the SDL layer's handler runs only once) */
 }
-#ifdef TEST_SIG   /* TEST builds: SIGUSR2 = a harmless probe; counts how often a signal finds the game's value in sp */
-static u32 sig_n, sig_bad, sig_last;
-static void sig_probe(int sig, void *si, void *uc)
-{
-    u32 sp = ((u32 *)uc)[21];
-    (void)sig; (void)si;
-    sig_n++;
-    if (sp < 0xb0000000u || sp >= 0xc0000000u) {
-        sig_bad++;
-        sig_last = sp;
-    }
-}
-#endif
 static void term_setup(void)
 {
     static int done;
@@ -635,11 +617,6 @@ static void term_setup(void)
     sa.h = (void *)term_handler;
     sa.flags = 0x10000000 | 0x08000000;   /* SA_RESTART | SA_ONSTACK */
     sigaction(15, &sa, 0);
-#ifdef TEST_SIG
-    sa.h = (void *)sig_probe;
-    sa.flags |= 4;                        /* SA_SIGINFO */
-    sigaction(12, &sa, 0);
-#endif
 }
 
 static void alt_follow(void *sys);
@@ -662,9 +639,6 @@ void dsfast_system_frame_sync(void *sys)
     prev_t = t;
     if (counted)
         count_work((u32)work_us);
-#ifdef DSFAST_WAITS
-    wt_frame_end(t);
-#endif
     frame_ready();
     sync_count++;
     speed_follow(t);
@@ -679,9 +653,6 @@ void dsfast_system_frame_sync(void *sys)
     if (prof_on)
         prof_frame((u32)work_us, counted, !F(sys, SKIP_NEXT));
     sync_end_us = mono_us();
-#ifdef DSFAST_WAITS
-    wt_frame_begin(sync_end_us);
-#endif
 }
 
 /* ------------------------------------------------------------------ 2. page flip */
@@ -1017,7 +988,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast 1.0-rc1\n");
+    log_printf(f, "libdsfast 1.0-rc2\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
@@ -1130,9 +1101,7 @@ static void write_log(void)
     log_fclose(f);
 }
 
-static void polyprof_write(void);
 static void f3d_write(void);
-static void samp_write(void);
 __attribute__((destructor)) static void dsfast_end(void)
 {
     if (!active)
@@ -1147,12 +1116,7 @@ __attribute__((destructor)) static void dsfast_end(void)
     }
     settings_save();
     write_log();
-    polyprof_write();
     f3d_write();
-#ifdef DSFAST_WAITS
-    wt_write();
-#endif
-    samp_write();
     if (flip_state != 1)
         return;
     pthread_mutex_lock(&fmtx);
@@ -1858,9 +1822,6 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         }
     } else
         hide3d_streak = 0;
-#ifdef DSFAST_WAITS
-    wt_3d_start();
-#endif
     if (pr_mode && copy && !arg && !alt_cur && (pr_hist & 0xff) == 0x55 && pr_kept)
         pr_now = ov_now = 1;
     bins_sort();
@@ -1915,15 +1876,9 @@ static void split_finish_rendering(void *v3d)
                 tri_mode = 0;
         }
     }
-#ifdef DSFAST_WAITS
-    wt_fin_begin(t0);
-#endif
     wait3d(v3d);
     if (tri_mode)
         tri_there((u8 *)v3d);
-#ifdef DSFAST_WAITS
-    wt_fin_end();
-#endif
     if (prof_on)
         pf_wait3d += (u32)(mono_us() - t0);
     h = (split_hist << 1) | (mono_us() - t0 > 1000);
@@ -2199,13 +2154,7 @@ static void dsfast_render_bins_4x(u8 *rt)
     u8 orig_inter = rt[0x240ab];
     s64 t = prof_on ? mono_us() : 0;
     if (orig_inter <= 1) {
-#ifdef DSFAST_WAITS
-        s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
-#endif
         orig(rt);
-#ifdef DSFAST_WAITS
-        wt_bin(0, w0, c0, 12);
-#endif
         if (prof_on)
             __sync_fetch_and_add(&pf_3d, (u32)(mono_us() - t));
         return;
@@ -2229,19 +2178,12 @@ static void dsfast_render_bins_4x(u8 *rt)
         bin = bin_order[bin];
         c = thread_us();
         rt[0x240aa] = (u8)bin;
-#ifdef DSFAST_WAITS
-        { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
-#endif
         if (hid_on == 2)
             hid_check(rt, bin, orig, 0);
         else if (hid_on)
             hid_draw(rt, bin, orig, 0);
         else
             orig(rt);
-#ifdef DSFAST_WAITS
-        wt_bin(orig_base != 0, w0, c0, 1); }
-        wt_covered(rt);
-#endif
         bin_us[bin] = thread_us() - c;
         __atomic_fetch_add(&bins_us, bin_us[bin], __ATOMIC_RELAXED);
         __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);
@@ -2382,126 +2324,28 @@ static void neon3d_setup(void)
     }
 }
 
-
-/* ------------------------------------------------------------------ TEST lote 5: 3D polygon cost by type
-   DSFAST_POLYPROF=1: render_polygon_4x is timed per call and summed by polygon_render_flags (flags bits 8-15:
-   1 ALPHA, 2 TEXTURE, 4 COLOR_CONSTANT, 8 W_BUFFER, 0x10 DEPTH_CONSTANT, 0x20 W_CONSTANT, 0x40 SPRITE) and
-   by texture format; result in Emu/NDS/dsfast_polyprof.txt at exit. For studies only. */
-#define FN_RENDER_POLYGON_4X 0x080750b8u
-static int pp_on;
-static u32 rp4_tramp[4] __attribute__((aligned(16)));
-static volatile u32 pp_n[256], pp_us[256], pp_fn[8], pp_fus[8], pp_vn[16], pp_vus[16];
-static volatile u32 pp_px[256], pp_fpx[8], pp_maxy, pp_maxx;
-static void pp_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 max_y)
-{
-    u32 fl = *(u32 *)(poly + 8), rf = (fl >> 8) & 0xff, us;
-    s64 t = mono_us();
-    ((void (*)(u8 *, u8 *, u8 *, u32, u32))(void *)rp4_tramp)(rt, poly, verts, min_y, max_y);
-    us = (u32)(mono_us() - t);
-    {   /* pixel estimate: polygon area (shoelace) x the part of its height inside this bin's rows */
-        u32 nv = fl & 15, k, px = 0;
-        unsigned short *v = (unsigned short *)(verts + ((u32)*(unsigned short *)(poly + 0x12) << 4));
-        if (nv >= 3 && nv <= 10) {
-            s32 a = 0, y0 = 1 << 30, y1 = -1, lo, hi;
-            for (k = 0; k < nv; k++) {
-                unsigned short *p0 = v + k * 8, *p1 = v + ((k + 1) % nv) * 8;
-                a += (s32)p0[2] * p1[3] - (s32)p1[2] * p0[3];
-                if (p0[3] < y0) y0 = p0[3];
-                if (p0[3] > y1) y1 = p0[3];
-                if (p0[3] > pp_maxy) pp_maxy = p0[3];
-                if (p0[2] > pp_maxx) pp_maxx = p0[2];
-            }
-            if (a < 0) a = -a;
-            lo = y0 > (s32)min_y ? y0 : (s32)min_y;
-            hi = y1 < (s32)max_y ? y1 : (s32)max_y;
-            if (hi > lo && y1 > y0)
-                px = (u32)((float)a * 0.5f * (float)(hi - lo) / (float)(y1 - y0));
-        }
-        __sync_fetch_and_add(&pp_px[rf], px);
-        if (rf & 2)
-            __sync_fetch_and_add(&pp_fpx[(*(u32 *)poly >> 26) & 7], px);
-    }
-    __sync_fetch_and_add(&pp_n[rf], 1);
-    __sync_fetch_and_add(&pp_us[rf], us);
-    __sync_fetch_and_add(&pp_vn[fl & 15], 1);
-    __sync_fetch_and_add(&pp_vus[fl & 15], us);
-    if (rf & 2) {
-        u32 fmt = (*(u32 *)poly >> 26) & 7;
-        __sync_fetch_and_add(&pp_fn[fmt], 1);
-        __sync_fetch_and_add(&pp_fus[fmt], us);
-    }
-}
-static void polyprof_setup(void)
-{
-    if (!getenv("DSFAST_POLYPROF") || *(u32 *)FN_RENDER_POLYGON_4X != 0xe16d42f4u ||
-        *(u32 *)(FN_RENDER_POLYGON_4X + 4) != 0xe591c008u)
-        return;
-    pp_on = 1;
-    rp4_tramp[0] = *(u32 *)FN_RENDER_POLYGON_4X;          /* strd r4, r5, [sp, #-36]! */
-    rp4_tramp[1] = *(u32 *)(FN_RENDER_POLYGON_4X + 4);    /* ldr r12, [r1, #8] */
-    rp4_tramp[2] = 0xe51ff004;
-    rp4_tramp[3] = FN_RENDER_POLYGON_4X + 8;
-    mprotect((void *)((u32)rp4_tramp & ~4095u), 8192, 7);
-    flush_icache(rp4_tramp, rp4_tramp + 4);
-    patch(FN_RENDER_POLYGON_4X, (void *)pp_render_polygon_4x);
-}
-static void polyprof_write(void)
-{
-    static const char *fmt_name[8] = { "none", "a3i5", "pal4", "pal16", "pal256", "comp4x4", "a5i3", "direct" };
-    u32 i, tn = 0, tus = 0;
-    void *f;
-    if (!pp_on || !(f = log_fopen("/mnt/SDCARD/Emu/NDS/dsfast_polyprof.txt", "w")))
-        return;
-    for (i = 0; i < 256; i++) {
-        tn += pp_n[i];
-        tus += pp_us[i];
-    }
-    log_printf(f, "render_polygon_4x: %u calls, %u ms in all (all 3D threads), %u frames emulated\n", tn, tus / 1000, frames_n);
-    log_printf(f, "vertex coordinates seen: max x %u, max y %u (bin rows min_y..max_y are in the same units)\n", pp_maxx, pp_maxy);
-    log_printf(f, "by render flags (1 ALPHA 2 TEX 4 COLORK 8 WBUF 10 DEPTHK 20 WK 40 SPRITE): flags calls ms us/call kpixels ns/pixel\n");
-    for (i = 0; i < 256; i++)
-        if (pp_n[i])
-            log_printf(f, "  %02x %7u %6u %5u %8u %5u\n", i, pp_n[i], pp_us[i] / 1000, pp_us[i] / pp_n[i], pp_px[i] / 1000,
-                       pp_px[i] ? (u32)((float)pp_us[i] * 1000.0f / (float)pp_px[i]) : 0);
-    log_printf(f, "textured, by texture format: format calls ms us/call\n");
-    for (i = 0; i < 8; i++)
-        if (pp_fn[i])
-            log_printf(f, "  %-8s %7u %6u %5u kpx %8u ns/px %5u\n", fmt_name[i], pp_fn[i], pp_fus[i] / 1000, pp_fus[i] / pp_fn[i],
-                       pp_fpx[i] / 1000, pp_fpx[i] ? (u32)((float)pp_fus[i] * 1000.0f / (float)pp_fpx[i]) : 0);
-    log_printf(f, "by vertex count: n calls ms us/call\n");
-    for (i = 0; i < 16; i++)
-        if (pp_vn[i])
-            log_printf(f, "  %2u %7u %6u %5u\n", i, pp_vn[i], pp_vus[i] / 1000, pp_vus[i] / pp_vn[i]);
-    log_fclose(f);
-}
-
-
-/* ------------------------------------------------------------------ TEST lote 6: own 3D drawing, case 0x0e
-   render_polygon_flush_4x (0x08061f50) draws the pixels render_polygon_setup_4x listed, in ~13 passes over
-   per-pixel buffers. For the most common GTA polygon (flags 0x0e: textured, constant color, W-buffer, not
-   translucent, modulate) this does everything in one pass per row, with the same arithmetic bit for bit:
-   perspective step (float reciprocal + 2 Newton steps, as DraStic), w, u/v, depth test, texture address
-   (clamp/wrap/flip), texel, modulate, alpha test, fog bit, writeback. Other polygons go to the original.
-   DSFAST_FAST3D=1 uses it; DSFAST_FAST3D=2 checks it: computes into a copy of the rows, runs the original
-   and compares the two (result in Emu/NDS/dsfast_fast3d.txt). */
+/* ------------------------------------------------------------------ 18b. the drawing of the 3D polygons
+   render_polygon_flush_4x (0x08061f50; _1x in low resolution) draws the pixels that render_polygon_setup_4x listed, in some 13
+   passes over buffers of one entry per pixel. The drawing of f3d_v8.h does it in one go for each row, straight from the edges:
+   perspective, texture coordinates, depth test, texel, colour, alpha test, fog bit. What it does not know goes to DraStic.
+   DSFAST_FAST3D=3 (launch.sh) uses it; TEST: DSFAST_FAST3D=4 draws every polygon in a copy of the rows too, lets DraStic draw and
+   compares (dsfast_fast3d.txt), together with DSFAST_F3DV=8, the same drawing with DraStic's exact perspective. */
 #include <arm_neon.h>
 #define FN_FLUSH_4X 0x08061f50u
+#define FN_RENDER_POLYGON_4X 0x080750b8u
 #define FN_FLUSH_1X 0x08053a48u
 #define FN_SETUP_1X 0x08061d98u
 extern void *memcpy(void *d, const void *s, unsigned int n);
-extern int f3d_skip __attribute__((visibility("hidden")));   /* f3d_draw.c */
-static int f3d_mode, f3d_timed, f3d_cases = 1 | 2 | 4 | 8;   /* 0e, 0a, 0f, 0b */
-static volatile u32 f3d_tus, f3d_tpx, f3d_tn, f3d_tov;
+static int f3d_mode;
 static u32 fl4_tramp[4] __attribute__((aligned(16)));
-static volatile u32 f3d_fast, f3d_other, f3d_vcalls, f3d_vbad, f3d_vrows, f3d_why[8];
-static volatile u32 f3d_aid, f3d_acalls, f3d_abadc, f3d_aw[2], f3d_acnt[2];
+static volatile u32 f3d_vcalls, f3d_vbad, f3d_vrows;
+static volatile u32 f3d_aid, f3d_acalls, f3d_abadc, f3d_aw[2];
 static volatile u32 f3d_log_n, f3d_cbad, f3d_d30, f3d_dother, f3d_badfog, f3d_vfog;
 static s32 f3d_logw[8][2];
 static u32 f3d_log[8][8];
 static u32 f3d_idlog[16][12], f3d_idn;   /* TEST: the polygon-id bytes that differ */
 typedef void (*fl4_fn)(u8 *, u8 *, u8 *, u32, u32, u8 *, u32, u32, u32, u32);
 
-static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
 
 /* 0: can do it; else reason (for the counters) */
 static int f3d_check(u8 *rt, u8 *poly, int ext)
@@ -2520,260 +2364,7 @@ static int f3d_check(u8 *rt, u8 *poly, int ext)
     return 0;
 }
 
-/* draws rows 0..height-1 of the listed pixels into color/depth (rows of 512 u32); returns 1 if any pixel passed
-   the alpha test (DraStic then marks the render target as having fog pixels when the polygon has fog) */
-static int f3d_draw_0e(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth)
-{
-    u32 attr = *(u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, pa = (attr >> 16) & 31;
-    u32 fogbit = (attr & 0x8000) ? 0x80000000u : 0, eq = attr & 0x4000;
-    u8 *tc = *(u8 **)(poly + 0xc);
-    u32 tw = *(unsigned short *)(tc + 0x24), th = *(unsigned short *)(tc + 0x26);
-    u8 *data = *(u8 **)(tc + 0xc);
-    u32 *pal = *(u32 **)(tc + 0x10), paletted = tc[0x2e];
-    u32 rep = *(unsigned short *)(poly + 2) & 15;
-    u32 sm = (rep & 1) ? ((rep & 4) ? 2 : 1) : 0, tm = (rep & 2) ? ((rep & 8) ? 2 : 1) : 0;   /* 0 clamp 1 wrap 2 flip */
-    u32 cr = (u8)(*(unsigned short *)(edge + 0x420) >> 3), cg = (u8)(*(unsigned short *)(edge + 0x422) >> 3),
-        cb = (u8)(*(unsigned short *)(edge + 0x582) >> 3);
-    u32 aref = *(u32 *)(f3d_v3dx(rt) + 0x44) & 0xff, any = 0, r;
-    u32 emark = *(u32 *)(f3d_v3dx(rt) + 0x40) & 32;   /* edge marking: DraStic sets the top byte of the w of the
-                                                         row's left and right edge pixels to 0x40 */
-    static const float k0[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-    float32x4_t ka = vld1q_f32(k0), kb = vld1q_f32(k0 + 4);
-    for (r = 0; r < height; r++, color += 512, depth += 512) {
-        u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
-        s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
-        u32 uv0 = *(u32 *)(edge + 704 + r * 4), duv = *(u32 *)(edge + 880 + r * 4);
-        s32 du = (short)duv, dv = (short)(duv >> 16);
-        s32 U0 = ((s32)(short)uv0 << 15) + (du > 0 ? 0x400 : 0), V0 = ((s32)(short)(uv0 >> 16) << 15) + (dv > 0 ? 0x400 : 0);
-        float w0f = (float)w0, dwf = (float)dw;
-        float nw = (float)(s32)(w0 + dw) * (float)(s32)n;
-        float32x4_t den0, den1, num0, num1, d8 = vdupq_n_f32(8.0f * dwf), n8 = vdupq_n_f32(8.0f * w0f);
-        u32 *cp = color + x0, *dp = depth + x0, k;
-        u32 elo = emark ? *(unsigned short *)(edge + 1760 + r * 4) : 0, ehi = emark ? n - *(unsigned short *)(edge + 1762 + r * 4) : n;
-        if (!n)
-            continue;
-        den0 = vmlsq_f32(vdupq_n_f32(nw), ka, vdupq_n_f32(dwf));
-        den1 = vmlsq_f32(vdupq_n_f32(nw), kb, vdupq_n_f32(dwf));
-        num0 = vmulq_f32(ka, vdupq_n_f32(w0f));
-        num1 = vmulq_f32(kb, vdupq_n_f32(w0f));
-        for (k = 0; k < n; k += 8) {
-            float32x4_t e0 = vrecpeq_f32(den0), e1 = vrecpeq_f32(den1);
-            short ts[8];
-            s32 ws[8];
-            u32 j, m = n - k < 8 ? n - k : 8;
-            int16x8_t t;
-            e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
-            e1 = vmulq_f32(e1, vrecpsq_f32(e1, den1));
-            e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
-            e1 = vmulq_f32(e1, vrecpsq_f32(e1, den1));
-            t = vcombine_s16(vmovn_s32(vcvtq_n_s32_f32(vmulq_f32(num0, e0), 15)),
-                             vmovn_s32(vcvtq_n_s32_f32(vmulq_f32(num1, e1), 15)));
-            vst1q_s16(ts, t);
-            den0 = vsubq_f32(den0, d8);
-            den1 = vsubq_f32(den1, d8);
-            num0 = vaddq_f32(num0, n8);
-            num1 = vaddq_f32(num1, n8);
-            for (j = 0; j < m; j++) {
-                s32 tt = ts[j], w = w0 + (s32)(((s64)dw * tt) >> 15);
-                u32 db = dp[j] & 0xffffff, pass, s, tv, tex, a, out;
-                s32 u, v;
-                if (eq) {
-                    s32 d = w - (s32)db;
-                    if (d < 0) d = -d;
-                    pass = (u32)d < 0x100;
-                } else
-                    pass = db > (u32)w;
-                if (!pass)
-                    continue;
-                u = (short)((u32)(U0 + du * tt) >> 16) >> 3;
-                v = (short)((u32)(V0 + dv * tt) >> 16) >> 3;
-                if (sm == 0)
-                    s = (u32)(u < 0 ? 0 : u > (s32)tw - 1 ? (s32)tw - 1 : u);
-                else if (sm == 1)
-                    s = (u32)u & (tw - 1);
-                else
-                    s = ((u32)u & tw ? ~(u32)u : (u32)u) & (tw - 1);
-                if (tm == 0)
-                    tv = (u32)(v < 0 ? 0 : v > (s32)th - 1 ? (s32)th - 1 : v);
-                else if (tm == 1)
-                    tv = (u32)v & (th - 1);
-                else
-                    tv = ((u32)v & th ? ~(u32)v : (u32)v) & (th - 1);
-                s += tv * tw;
-                tex = paletted ? pal[data[s]] : ((u32 *)data)[s];
-                a = (u8)((pa + (tex >> 24) + pa * (tex >> 24)) >> 5);
-                if (a <= aref)
-                    continue;
-                {
-                    u32 t0 = tex & 0xff, t1 = (tex >> 8) & 0xff, t2 = (tex >> 16) & 0xff;
-                    out = (u8)((cr + t0 + cr * t0) >> 6) | (u32)(u8)((cg + t1 + cg * t1) >> 6) << 8 |
-                          (u32)(u8)((cb + t2 + cb * t2) >> 6) << 16 | a << 24 | fogbit;
-                }
-                any = 1;
-                cp[j] = out;
-                dp[j] = (k + j < elo || k + j >= ehi ? ((u32)w & 0xffffff) | 0x40000000u : (u32)w) | pid;
-            }
-            cp += 8;
-            dp += 8;
-        }
-    }
-    return any;
-}
-
-
-/* same as f3d_draw_0e, 8 pixels at a time in NEON registers (texels fetched one by one) */
-static int f3d_draw_0e_neon(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth)
-{
-    u32 attr = *(u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, pa = (attr >> 16) & 31;
-    u32 fog = attr & 0x8000, eq = attr & 0x4000;
-    u8 *tc = *(u8 **)(poly + 0xc);
-    u32 tw = *(unsigned short *)(tc + 0x24), th = *(unsigned short *)(tc + 0x26);
-    u8 *data = *(u8 **)(tc + 0xc);
-    u32 *pal = *(u32 **)(tc + 0x10), paletted = tc[0x2e];
-    u32 rep = *(unsigned short *)(poly + 2) & 15;
-    u32 sm = (rep & 1) ? ((rep & 4) ? 2 : 1) : 0, tm = (rep & 2) ? ((rep & 8) ? 2 : 1) : 0;
-    u8 aref = (u8)*(u32 *)(f3d_v3dx(rt) + 0x44);
-    u32 emark = *(u32 *)(f3d_v3dx(rt) + 0x40) & 32;
-    uint32x4_t m24w = vdupq_n_u32(0xffffff), e40 = vdupq_n_u32(0x40000000);
-    uint32x4_t anyv = vdupq_n_u32(0), pidv = vdupq_n_u32(pid), m24 = vdupq_n_u32(0xffffff), c100 = vdupq_n_u32(0x100);
-    uint8x8_t vcr = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x420) >> 3)), vcg = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x422) >> 3)),
-              vcb = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x582) >> 3)), vpa = vdup_n_u8((u8)pa), varef = vdup_n_u8(aref),
-              vfog = vdup_n_u8(fog ? 0x80 : 0);
-    int16x8_t wm1 = vdupq_n_s16((short)(tw - 1)), hm1 = vdupq_n_s16((short)(th - 1)), wb = vdupq_n_s16((short)tw),
-              hb = vdupq_n_s16((short)th), z16 = vdupq_n_s16(0);
-    uint16x4_t vtw = vdup_n_u16((unsigned short)tw);
-    static const float k0[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-    static const u32 lanes[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-    float32x4_t ka = vld1q_f32(k0), kb = vld1q_f32(k0 + 4);
-    uint32x4_t la = vld1q_u32(lanes), lb = vld1q_u32(lanes + 4);
-    u32 r;
-    for (r = 0; r < height; r++, color += 512, depth += 512) {
-        u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
-        s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
-        u32 uv0 = *(u32 *)(edge + 704 + r * 4), duv = *(u32 *)(edge + 880 + r * 4);
-        s32 du = (short)duv, dv = (short)(duv >> 16);
-        s32 U0 = ((s32)(short)uv0 << 15) + (du > 0 ? 0x400 : 0), V0 = ((s32)(short)(uv0 >> 16) << 15) + (dv > 0 ? 0x400 : 0);
-        float w0f = (float)w0, dwf = (float)dw, nw = (float)(s32)(w0 + dw) * (float)(s32)n;
-        float32x4_t den0, den1, num0, num1, d8 = vdupq_n_f32(8.0f * dwf), n8 = vdupq_n_f32(8.0f * w0f);
-        int32x2_t vdw = vdup_n_s32(dw);
-        int32x4_t vw0 = vdupq_n_s32(w0), vU0 = vdupq_n_s32(U0), vV0 = vdupq_n_s32(V0);
-        int16x4_t vdu = vdup_n_s16((short)du), vdv = vdup_n_s16((short)dv);
-        uint32x4_t left = vdupq_n_u32(n), kv0 = la, kv1 = lb,
-                   vlo = vdupq_n_u32(emark ? *(unsigned short *)(edge + 1760 + r * 4) : 0),
-                   vhi = vdupq_n_u32(emark ? n - *(unsigned short *)(edge + 1762 + r * 4) : 0x10000);
-        u32 *cp = color + x0, *dp = depth + x0, k;
-        if (!n)
-            continue;
-        den0 = vmlsq_f32(vdupq_n_f32(nw), ka, vdupq_n_f32(dwf));
-        den1 = vmlsq_f32(vdupq_n_f32(nw), kb, vdupq_n_f32(dwf));
-        num0 = vmulq_f32(ka, vdupq_n_f32(w0f));
-        num1 = vmulq_f32(kb, vdupq_n_f32(w0f));
-        for (k = 0; k < n; k += 8, cp += 8, dp += 8) {
-            float32x4_t e0 = vrecpeq_f32(den0), e1 = vrecpeq_f32(den1);
-            int16x4_t t0, t1;
-            int32x4_t w_0, w_1;
-            uint32x4_t db0 = vld1q_u32(dp), db1 = vld1q_u32(dp + 4), m0, m1, z0, z1;
-            uint32x2_t mm;
-            e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
-            e1 = vmulq_f32(e1, vrecpsq_f32(e1, den1));
-            e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
-            e1 = vmulq_f32(e1, vrecpsq_f32(e1, den1));
-            t0 = vmovn_s32(vcvtq_n_s32_f32(vmulq_f32(num0, e0), 15));
-            t1 = vmovn_s32(vcvtq_n_s32_f32(vmulq_f32(num1, e1), 15));
-            den0 = vsubq_f32(den0, d8);
-            den1 = vsubq_f32(den1, d8);
-            num0 = vaddq_f32(num0, n8);
-            num1 = vaddq_f32(num1, n8);
-            {   /* w = w0 + (dw * t >> 15), 64-bit product as DraStic */
-                int32x4_t ta = vmovl_s16(t0), tb = vmovl_s16(t1);
-                w_0 = vaddq_s32(vcombine_s32(vshrn_n_s64(vmull_s32(vdw, vget_low_s32(ta)), 15),
-                                             vshrn_n_s64(vmull_s32(vdw, vget_high_s32(ta)), 15)), vw0);
-                w_1 = vaddq_s32(vcombine_s32(vshrn_n_s64(vmull_s32(vdw, vget_low_s32(tb)), 15),
-                                             vshrn_n_s64(vmull_s32(vdw, vget_high_s32(tb)), 15)), vw0);
-            }
-            z0 = vandq_u32(db0, m24);
-            z1 = vandq_u32(db1, m24);
-            if (eq) {
-                m0 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_0, vreinterpretq_s32_u32(z0)))), c100);
-                m1 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_1, vreinterpretq_s32_u32(z1)))), c100);
-            } else {
-                m0 = vcgtq_u32(z0, vreinterpretq_u32_s32(w_0));
-                m1 = vcgtq_u32(z1, vreinterpretq_u32_s32(w_1));
-            }
-            m0 = vandq_u32(m0, vcltq_u32(la, left));
-            m1 = vandq_u32(m1, vcltq_u32(lb, left));
-            left = vsubq_u32(left, vdupq_n_u32(8));
-            {   /* edge pixels of the row: w top byte = 0x40 */
-                uint32x4_t ed0 = vorrq_u32(vcltq_u32(kv0, vlo), vcgeq_u32(kv0, vhi)), ed1 = vorrq_u32(vcltq_u32(kv1, vlo), vcgeq_u32(kv1, vhi));
-                w_0 = vreinterpretq_s32_u32(vbslq_u32(ed0, vorrq_u32(vandq_u32(vreinterpretq_u32_s32(w_0), m24w), e40), vreinterpretq_u32_s32(w_0)));
-                w_1 = vreinterpretq_s32_u32(vbslq_u32(ed1, vorrq_u32(vandq_u32(vreinterpretq_u32_s32(w_1), m24w), e40), vreinterpretq_u32_s32(w_1)));
-                kv0 = vaddq_u32(kv0, vdupq_n_u32(8));
-                kv1 = vaddq_u32(kv1, vdupq_n_u32(8));
-            }
-            mm = vorr_u32(vget_low_u32(vorrq_u32(m0, m1)), vget_high_u32(vorrq_u32(m0, m1)));
-            if (!(vget_lane_u32(mm, 0) | vget_lane_u32(mm, 1)))
-                continue;
-            {
-                int16x8_t u, v, s, tt;
-                uint32x4_t a0, a1, c0, c1;
-                u32 ad[8] __attribute__((aligned(16))), tx[8] __attribute__((aligned(16)));
-                uint8x8x4_t T;
-                uint8x8_t ao, am;
-                uint16x8_t am16;
-                u = vcombine_s16(vshr_n_s16(vshrn_n_s32(vmlal_s16(vU0, vdu, t0), 16), 3),
-                                 vshr_n_s16(vshrn_n_s32(vmlal_s16(vU0, vdu, t1), 16), 3));
-                v = vcombine_s16(vshr_n_s16(vshrn_n_s32(vmlal_s16(vV0, vdv, t0), 16), 3),
-                                 vshr_n_s16(vshrn_n_s32(vmlal_s16(vV0, vdv, t1), 16), 3));
-                if (sm == 0)
-                    s = vminq_s16(vmaxq_s16(u, z16), wm1);
-                else if (sm == 1)
-                    s = vandq_s16(u, wm1);
-                else
-                    s = vandq_s16(veorq_s16(u, vreinterpretq_s16_u16(vtstq_s16(u, wb))), wm1);
-                if (tm == 0)
-                    tt = vminq_s16(vmaxq_s16(v, z16), hm1);
-                else if (tm == 1)
-                    tt = vandq_s16(v, hm1);
-                else
-                    tt = vandq_s16(veorq_s16(v, vreinterpretq_s16_u16(vtstq_s16(v, hb))), hm1);
-                a0 = vmlal_u16(vmovl_u16(vreinterpret_u16_s16(vget_low_s16(s))), vreinterpret_u16_s16(vget_low_s16(tt)), vtw);
-                a1 = vmlal_u16(vmovl_u16(vreinterpret_u16_s16(vget_high_s16(s))), vreinterpret_u16_s16(vget_high_s16(tt)), vtw);
-                vst1q_u32(ad, a0);
-                vst1q_u32(ad + 4, a1);
-                if (paletted) {
-                    tx[0] = pal[data[ad[0]]]; tx[1] = pal[data[ad[1]]]; tx[2] = pal[data[ad[2]]]; tx[3] = pal[data[ad[3]]];
-                    tx[4] = pal[data[ad[4]]]; tx[5] = pal[data[ad[5]]]; tx[6] = pal[data[ad[6]]]; tx[7] = pal[data[ad[7]]];
-                } else {
-                    u32 *d32 = (u32 *)data;
-                    tx[0] = d32[ad[0]]; tx[1] = d32[ad[1]]; tx[2] = d32[ad[2]]; tx[3] = d32[ad[3]];
-                    tx[4] = d32[ad[4]]; tx[5] = d32[ad[5]]; tx[6] = d32[ad[6]]; tx[7] = d32[ad[7]];
-                }
-                T = vld4_u8((u8 *)tx);
-                T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
-                T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
-                T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
-                ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
-                am = vcgt_u8(ao, varef);
-                T.val[3] = vorr_u8(ao, vfog);
-                vst4_u8((u8 *)tx, T);
-                am16 = vreinterpretq_u16_s16(vmovl_s8(vreinterpret_s8_u8(am)));
-                m0 = vandq_u32(m0, vreinterpretq_u32_s32(vmovl_s16(vreinterpret_s16_u16(vget_low_u16(am16)))));
-                m1 = vandq_u32(m1, vreinterpretq_u32_s32(vmovl_s16(vreinterpret_s16_u16(vget_high_u16(am16)))));
-                anyv = vorrq_u32(anyv, vorrq_u32(m0, m1));
-                c0 = vld1q_u32(cp);
-                c1 = vld1q_u32(cp + 4);
-                vst1q_u32(cp, vbslq_u32(m0, vld1q_u32(tx), c0));
-                vst1q_u32(cp + 4, vbslq_u32(m1, vld1q_u32(tx + 4), c1));
-                vst1q_u32(dp, vbslq_u32(m0, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv), db0));
-                vst1q_u32(dp + 4, vbslq_u32(m1, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv), db1));
-            }
-        }
-    }
-    return (vgetq_lane_u32(anyv, 0) | vgetq_lane_u32(anyv, 1) | vgetq_lane_u32(anyv, 2) | vgetq_lane_u32(anyv, 3)) != 0;
-}
-
-
-/* the drawing is in f3d_draw.c (compiled with GCC 14 -O3). TEST: DSFAST_F3DV=5 or 8 draws with an older version. */
+/* the drawing is in f3d_draw.c (compiled with GCC -O3). TEST: DSFAST_F3DV=8 draws with DraStic's exact perspective. */
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 extern f3d_fn f3d_pick(int v) __attribute__((visibility("hidden")));
 static int f3d_ver = 9;
@@ -2786,56 +2377,7 @@ static f3d_xfn f3d_xdraw1;
 extern f3d_fn f3d_pick_lo(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xpick_lo(int v) __attribute__((visibility("hidden")));
 static u32 fl1_tramp[4] __attribute__((aligned(16))), su1_tramp[4] __attribute__((aligned(16)));
-static int f3d_xoff;             /* TEST: DSFAST_F3DX=0 leaves them to DraStic */
 
-/* mode 8: record the 0x0a/0x0e calls (inputs, rows before, DraStic's rows after) for the offline bench */
-extern unsigned int log_fwrite(const void *p, unsigned int sz, unsigned int n, void *f) __asm__("fwrite");
-static void *f3d_df;
-static volatile int f3d_dlock;
-static u32 f3d_dleft, f3d_dbytes, f3d_dn;
-static void f3d_dump_call(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf, u32 pixels, u32 flags, u32 a8, u32 a9)
-{
-    u8 *tc = *(u8 **)(poly + 0xc);
-    u32 tw = *(unsigned short *)(tc + 0x24), th = *(unsigned short *)(tc + 0x26), pald = tc[0x2e];
-    u32 tb = pald ? tw * th : tw * th * 4, pb = pald ? 1024 : 0, rb = height << 11;
-    u32 hd[16];
-    u8 *v = f3d_v3dx(rt);
-    while (__sync_lock_test_and_set(&f3d_dlock, 1))
-        ;
-    if (!f3d_df || !f3d_dleft || tb > 65536 || f3d_dbytes > (64u << 20)) {
-        __sync_lock_release(&f3d_dlock);
-        ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
-        return;
-    }
-    hd[0] = 0x33443346; hd[1] = flags; hd[2] = height; hd[3] = scan; hd[4] = *(u32 *)(poly + 4); hd[5] = *(unsigned short *)(poly + 2);
-    hd[6] = tw; hd[7] = th; hd[8] = pald; hd[9] = *(u32 *)(v + 0x40); hd[10] = *(u32 *)(v + 0x44); hd[11] = tb; hd[12] = pb;
-    hd[13] = *(u32 *)(rt + 0x24000 + 0xc); hd[14] = 0; hd[15] = 0;
-    log_fwrite(hd, 4, 16, f3d_df);
-    log_fwrite(edge, 1, 2048, f3d_df);
-    log_fwrite(*(u8 **)(tc + 0xc), 1, tb, f3d_df);
-    if (pb) log_fwrite(*(u8 **)(tc + 0x10), 1, pb, f3d_df);
-    log_fwrite(rt + (scan << 11), 1, rb, f3d_df);
-    log_fwrite(rt + 0x10000 + (scan << 11), 1, rb, f3d_df);
-    ((fl4_fn)(void *)fl4_tramp)(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
-    log_fwrite(rt + (scan << 11), 1, rb, f3d_df);
-    log_fwrite(rt + 0x10000 + (scan << 11), 1, rb, f3d_df);
-    hd[0] = *(u32 *)(rt + 0x24000 + 0xc);
-    log_fwrite(hd, 4, 1, f3d_df);
-    f3d_dbytes += 64 + 2048 + tb + pb + rb * 4 + 4;
-    f3d_dn++;
-    if (!--f3d_dleft) {
-        log_fclose(f3d_df);
-        f3d_df = 0;
-    }
-    __sync_lock_release(&f3d_dlock);
-}
-
-/* one count per polygon and bin, written by both cores on the same cache line: only in a build with -DDSFAST_STATS */
-#ifdef DSFAST_STATS
-#define F3D_COUNT(x) ((void)(x))
-#else
-#define F3D_COUNT(x) ((void)0)
-#endif
 /* the marks of the shadows (bit 31 of the depth), kept by rows in rt + 0x24008: a first marking polygon clears the ones
    left there, a drawn shadow says that they are used */
 #define LO_INLINE static inline __attribute__((always_inline))   /* lo: low resolution; the compiler makes the two versions */
@@ -2865,16 +2407,23 @@ extern f3d_zxfn f3d_zxpick(int v, int lo) __attribute__((visibility("hidden")));
 static f3d_zfn f3d_zdraw[2];                 /* depth by Z instead of W; high, low resolution */
 static f3d_zxfn f3d_zxdraw[2];
 static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
+extern int f3d_level(u8 *, u8 *, u8 *, u32, u32 *, u32 *, u8 *, const u32 *, int, int, int, int) __attribute__((visibility("hidden")));
+static int f3d_lev = 1;                      /* upright polygons, f3d_level.h. TEST: DSFAST_F3DL=0 off */
 /* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
 LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo)
 {
-    int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2);
+    int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
+        (f3d_ver != 8 || (flags & 0x20)), k;   /* (the exact drawing: only the ones that DraStic also draws in equal steps) */
     if (!(flags & 8)) {
         u32 z = flags & 0x10 ? (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9 : 0;      /* (a8: its first vertex) */
         const u32 *zc = flags & 0x10 ? &z : 0;
+        if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, zc, 1, flags & 0x20, alpha, lo)) >= 0)
+            return k;
         return ext ? f3d_zxdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, notex, 0, zc, flags & 0x20)
                    : f3d_zdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, zc, flags & 0x20);
     }
+    if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, flags & 0x30 ? a8 : 0, 0, flags & 0x30, alpha, lo)) >= 0)
+        return k;
     return ext ? (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
                : (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
 }
@@ -2912,7 +2461,6 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
     int ext = f3d_xdraw ? f3d_kind(rt, poly, flags) : -1, shadow = ((*(u32 *)(poly + 4) >> 4) & 3) == 3, alpha = flags & 1, gour = !(flags & 4), notex = !(flags & 2);
     u8 *ids = rt + 0x20000 + (scan << (9 - lo));
     if (ext < 0) {
-        F3D_COUNT(f3d_other++);
         ((fl4_fn)(void *)(lo ? fl1_tramp : fl4_tramp))(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
@@ -2922,7 +2470,6 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
             f3d_marks(rt, edge, poly, scan, height, depth, lo);
         if (f3d_go(rt, edge, poly, height, color, depth, ids, flags, (const u32 *)a8, ext, lo) && (*(u32 *)(poly + 4) & 0x8000))
             *(u32 *)(rt + 0x24000 + 0xc) = 1;
-        F3D_COUNT(f3d_fast++);
         return;
     }
     {   /* check: ours into a copy of the rows, then the original, then compare whole rows */
@@ -3019,8 +2566,6 @@ static void f3d_flush1(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf
     f3d_flush_(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9, 1);
 }
 
-
-
 /* ------------------------------------------------------------------ 19. vertex lighting in NEON
    geometry_transform_vertexes (0x0807d72c), loop 0x0807d870-0x0807da68: for each vertex normal (10.10.10),
    normal x direction matrix (64-bit products, >> 12), then per enabled light: diffuse = max(L.N, 0),
@@ -3085,118 +2630,15 @@ static void gl_setup(void)
         patch(GL_LOOP, gl_stub);
 }
 
-/* ------------------------------------------------------------------ sampling profiler (DSFAST_SAMPLE=1) */
-/* SIGPROF (process CPU time): each tick records pc, lr and thread id of the running thread; written at exit */
-extern int setitimer(int which, const void *nv, void *ov);
-extern long read(int fd, void *buf, unsigned long n);
-extern long write(int fd, const void *buf, unsigned long n);
-#define SAMPMAX 200000
-static u32 samp[SAMPMAX][3];
-static volatile u32 samp_n;
-static int samp_on;
-static void samp_h(int sig, void *si, void *uc)
-{
-    u32 *g = (u32 *)uc, i = __sync_fetch_and_add(&samp_n, 1);
-    register long r0 __asm__("r0");
-    register long r7 __asm__("r7") = 224;   /* gettid */
-    (void)sig; (void)si;
-    __asm__ volatile("svc #0" : "=r"(r0) : "r"(r7) : "memory");
-    if (i < SAMPMAX) {
-        samp[i][0] = g[23];
-        samp[i][1] = g[22];
-        samp[i][2] = (u32)r0;
-    }
-}
-static void samp_setup(void)
-{
-    struct { void *h; u32 mask[32]; int flags; void *restorer; } sa;
-    long it[4] = { 0, 1000, 0, 1000 };
-    if (!getenv("DSFAST_SAMPLE"))
-        return;
-    __builtin_memset(&sa, 0, sizeof sa);
-    sa.h = (void *)samp_h;
-    sa.flags = 4 | 0x10000000 | 0x08000000;   /* SA_SIGINFO | SA_RESTART | SA_ONSTACK */
-    (void)it;
-    if (sigaction(27, &sa, 0) == 0)
-        samp_on = 1;   /* the timer starts at frame 300 (samp_frame), after the game and the save state are loaded:
-                          a SIGPROF during the loading can cut a read() short */
-}
-static void samp_frame(void)
-{
-    long it[4] = { 0, 1000, 0, 1000 };
-    if (samp_on == 1 && frames_n == 300) {
-        /* the dynarec may use sp freely: signals on this (emulation) thread go to their own stack */
-        static u8 altstk[65536] __attribute__((aligned(16)));
-        struct { void *sp; int flags; unsigned long size; } ss = { altstk, 0, sizeof altstk };
-        sigaltstack(&ss, 0);
-        setitimer(2, it, 0);
-        samp_on = 2;
-    }
-}
-static void samp_copy(const char *from, int to)
-{
-    char buf[1024];
-    long k;
-    int fd = open(from, 0);
-    if (fd < 0)
-        return;
-    while ((k = read(fd, buf, sizeof buf)) > 0)
-        write(to, buf, k);
-    close(fd);
-}
-static void samp_write(void)
-{
-    long it[4] = { 0, 0, 0, 0 };
-    u32 n, i, j, tids[64], nt = 0;
-    int fd;
-    char path[64];
-    if (!samp_on)
-        return;
-    setitimer(2, it, 0);
-    n = samp_n < SAMPMAX ? samp_n : SAMPMAX;
-    fd = open("/mnt/SDCARD/drastic_teste/samples.bin", 0x241, 0666);   /* O_WRONLY|O_CREAT|O_TRUNC */
-    if (fd >= 0) {
-        write(fd, &n, 4);
-        write(fd, samp, n * 12);
-        close(fd);
-    }
-    fd = open("/mnt/SDCARD/drastic_teste/samples_maps.txt", 0x241, 0666);
-    if (fd < 0)
-        return;
-    samp_copy("/proc/self/maps", fd);
-    for (i = 0; i < n; i++) {
-        for (j = 0; j < nt && tids[j] != samp[i][2]; j++)
-            ;
-        if (j == nt && nt < 64)
-            tids[nt++] = samp[i][2];
-    }
-    for (j = 0; j < nt; j++) {
-        char *p = path, *q = "/proc/self/task/";
-        u32 t = tids[j], d = 1000000000, z = 0;
-        while (*q) *p++ = *q++;
-        for (; d; d /= 10) { u32 c = t / d % 10; if (c || z || d == 1) { *p++ = '0' + c; z = 1; } }
-        q = "/comm";
-        while (*q) *p++ = *q++;
-        *p = 0;
-        write(fd, "TID ", 4);
-        write(fd, path + 16, p - path - 21);
-        write(fd, " ", 1);
-        samp_copy(path, fd);
-    }
-    close(fd);
-}
-
 /* render_polygon_setup_4x hands the polygon's rows to render_polygon_flush_4x in pieces of 512 pixels at most, the size of
    its buffers. The drawing here goes row by row and needs no pieces: all the rows at once save its preparation (1 us) for
    each one: a third of the calls in GTA, more than half in Mario Kart and Spirit Tracks. Shadows stay as they were
    (their marks are kept per piece).  TEST: DSFAST_F3DW=0 off. */
 #define FN_SETUP_4X 0x080702a0u
 static u32 su4_tramp[4] __attribute__((aligned(16)));
-static u32 su4_n;
 static void f3d_rows(u8 *rt, u8 *edge, u8 *poly, u8 *buf, u32 scan, u32 height, u32 flags, u32 a8)
 {
     if (f3d_mode == 3 && height && ((*(u32 *)(poly + 4) >> 4) & 3) != 3) {
-        F3D_COUNT(su4_n++);
         if (f3d_whole(rt, edge, poly, scan, height, flags, a8, 0))
             return;
     }
@@ -3250,20 +2692,20 @@ static int f3d_lo_on(void) { return f3d_draw1 != 0; }
 static void f3d_setup(void)
 {
     char *e = getenv("DSFAST_FAST3D");
-    if (!e || (*e < '1' || *e > '8') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
+    if (!e || (*e != '3' && *e != '4') || *(u32 *)FN_FLUSH_4X != 0xe16d42f4u || *(u32 *)(FN_FLUSH_4X + 4) != 0xe1cd60f8u)
         return;
     f3d_mode = *e - '0';
+    f3d_lev = !(getenv("DSFAST_F3DL") && getenv("DSFAST_F3DL")[0] == '0');
     f3d_chk_on = f3d_mode == 4;
     if (f3d_chk_on && getenv("DSFAST_F3DXS"))
         f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 5;
     {
         char *k = getenv("DSFAST_F3DV");
         if (k)
-            f3d_ver = *k - '0';
-        f3d_xoff = getenv("DSFAST_F3DX") && getenv("DSFAST_F3DX")[0] == '0';
-        f3d_xdraw = f3d_xoff ? 0 : f3d_xpick(f3d_ver);
+            f3d_ver = *k == '8' ? 8 : 9;
+        f3d_xdraw = f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
-        if (!getenv("DSFAST_F3DZ") && f3d_ver >= 8) {
+        if (!getenv("DSFAST_F3DZ")) {
             int lo;
             for (lo = 0; lo < 2; lo++) {
                 f3d_zdraw[lo] = f3d_zpick(f3d_ver, lo);
@@ -3271,14 +2713,6 @@ static void f3d_setup(void)
             }
         }
     }
-    f3d_timed = f3d_mode >= 5 && f3d_mode <= 7;
-    { char *k = getenv("DSFAST_F3DCASES"); if (k) { f3d_cases = 0; for (; *k; k++) f3d_cases |= *k == 'e' ? 1 : *k == 'a' ? 2 : *k == 'f' ? 4 : *k == 'b' ? 8 : 0; } }
-    if (f3d_mode == 8) {   /* DSFAST_F3DDUMP: how many calls to record, in thousands */
-        char *k = getenv("DSFAST_F3DDUMP");
-        f3d_dleft = (k && *k >= '1' && *k <= '9') ? (u32)(*k - '0') * 1000 : 2000;
-        f3d_df = log_fopen("/mnt/SDCARD/drastic_teste/f3d_dump.bin", "wb");
-    }
-    { char *k = getenv("DSFAST_F3DSKIP"); if (k && *k >= '0' && *k <= '9') f3d_skip = *k - '0'; }
     fl4_tramp[0] = *(u32 *)FN_FLUSH_4X;          /* strd r4, r5, [sp, #-36]! */
     fl4_tramp[1] = *(u32 *)(FN_FLUSH_4X + 4);    /* strd r6, r7, [sp, #8] */
     fl4_tramp[2] = 0xe51ff004;
@@ -3287,7 +2721,7 @@ static void f3d_setup(void)
     flush_icache(fl4_tramp, fl4_tramp + 4);
     patch(FN_FLUSH_4X, (void *)f3d_flush);
     /* low resolution, with the current version of the drawing only (modes 3 and 4) */
-    if ((f3d_mode == 3 || f3d_mode == 4) && (f3d_ver == 9 || f3d_ver == 8) && !getenv("DSFAST_F3DLO") &&
+    if (!getenv("DSFAST_F3DLO") &&
         *(u32 *)FN_FLUSH_1X == 0xe16d42f4u && *(u32 *)(FN_FLUSH_1X + 4) == 0xe1cd60f8u &&
         *(u32 *)FN_SETUP_1X == 0xe16d42f4u && *(u32 *)(FN_SETUP_1X + 4) == 0xe1cd60f8u) {
         f3d_draw1 = f3d_pick_lo(f3d_ver);
@@ -3306,7 +2740,7 @@ static void f3d_setup(void)
         flush_icache(su4_tramp, su4_tramp + 4);
         patch(FN_SETUP_4X, (void *)f3d_rows);
     }
-    if (!pp_on && *(u32 *)FN_RENDER_POLYGON_4X == 0xe16d42f4u && *(u32 *)(FN_RENDER_POLYGON_4X + 4) == 0xe591c008u &&
+    if (*(u32 *)FN_RENDER_POLYGON_4X == 0xe16d42f4u && *(u32 *)(FN_RENDER_POLYGON_4X + 4) == 0xe591c008u &&
         *(u32 *)0x08077e14 == 0xebfff4a7u && *(u32 *)0x08077ec8 == 0xebfff47au &&
         !(getenv("DSFAST_PFP") && getenv("DSFAST_PFP")[0] == '0')) {
         pf_tramp[0] = *(u32 *)FN_RENDER_POLYGON_4X;
@@ -3322,25 +2756,11 @@ static void f3d_write(void)
 {
     void *f;
     u32 i;
-    if (f3d_df) {
-        log_fclose(f3d_df);
-        f3d_df = 0;
-    }
-    if (!f3d_mode || !(f = log_fopen("/mnt/SDCARD/Emu/NDS/dsfast_fast3d.txt", "w")))
+    if (f3d_mode != 4 || !(f = log_fopen("/mnt/SDCARD/Emu/NDS/dsfast_fast3d.txt", "w")))
         return;
     log_printf(f, "draw: v%u\n", (u32)f3d_ver);
-    log_printf(f, "mode %d: case 0e drawn here %u (checked %u calls, %u rows, %u differing words), "
-               "0e left to DraStic: decal/toon/shadow %u, edge marking %u, no texture %u, odd size %u; other flags %u\n",
-               f3d_mode, f3d_fast, f3d_vcalls, f3d_vrows, f3d_vbad, f3d_why[1], f3d_why[2], f3d_why[3], f3d_why[4], f3d_other);
-    log_printf(f, "alpha (0f/0b): drawn here 0f %u 0b %u; checked %u calls, %u with differences: words 0f %u 0b %u, id bytes %u\n",
-               f3d_acnt[0], f3d_acnt[1], f3d_acalls, f3d_abadc, f3d_aw[0], f3d_aw[1], f3d_aid);
-    if (f3d_timed)
-        log_printf(f, "timed 0e flush (%s): %u calls, %u ms, %u kpixels, %u ns/pixel\n", f3d_mode == 6 ? "ours, 3 passes" : f3d_mode == 7 ? "ours, 1 pass" : "DraStic",
-                   f3d_tn, f3d_tus / 1000, f3d_tpx / 1000, f3d_tpx ? (u32)((float)f3d_tus * 1000.0f / (float)f3d_tpx) : 0);
-    if (f3d_timed)
-        log_printf(f, "stopwatch: %u ns per mono_us() call (2 per timed flush)\n", f3d_tn ? (u32)((float)f3d_tov * 1000.0f / (float)((f3d_tn / 64 + 1) * 65)) : 0);
-    if (f3d_mode == 8)
-        log_printf(f, "recorded %u calls, %u bytes\n", f3d_dn, f3d_dbytes);
+    log_printf(f, "checked %u calls, %u rows, %u differing words\n", f3d_vcalls, f3d_vrows, f3d_vbad);
+    log_printf(f, "translucent: checked %u calls, %u with differences: words 0f %u 0b %u, id bytes %u\n", f3d_acalls, f3d_abadc, f3d_aw[0], f3d_aw[1], f3d_aid);
     for (i = 0; i < 16; i++)
         if (f3d_zn[i >> 1][i & 1])
             log_printf(f, "Z depth, kind %u%s: checked %u calls, different %u\n", i >> 1, i & 1 ? " extra" : "", f3d_zn[i >> 1][i & 1], f3d_zbad[i >> 1][i & 1]);
@@ -3445,23 +2865,7 @@ __asm__(
 #define FN_GAMECARD_LOAD_SAVESTATE 0x080914d0u
 #define FN_RESET_GAMECARD 0x080914a8u
 #define FN_GAMECARD_CLOSE 0x0809127cu
-#ifndef AR_TEST_HOLD
-#define AR_TEST_HOLD 0   /* TEST builds: 1 = once /tmp/ar_hold exists, the next card DMA is held until the exit (/tmp/ar_held) */
-#endif
 static int ar_test_held;
-#if AR_TEST_HOLD
-static int ar_test_now(void)
-{
-    if (!ar_test_held && sys3(33, (long)"/tmp/ar_hold", 0, 0) == 0) {
-        ar_test_held = 1;
-        sys3(5, (long)"/tmp/ar_held", 0101, 0666);
-    }
-    return ar_test_held;
-}
-#define AR_TEST_NOW() ar_test_now()
-#else
-#define AR_TEST_NOW() 0
-#endif
 static u32 ar_t_cmd[4], ar_t_dma[4], ar_t_line[4], ar_t_store[4], ar_t_load[4], ar_t_reset[4], ar_t_close[4]
     __attribute__((aligned(16)));
 static int ar_on;
@@ -3529,7 +2933,7 @@ static u32 dsfast_dma_transfer_gamecard(void *dma, void *chan, u8 *card)
     u32 addr = *(u32 *)(card + 2220), len = *(u32 *)(card + 2224) * 4;
     if (ar_pending)                          /* (not expected: the card is busy) */
         ar_finish();
-    if (!data || addr >= size || len == 0 || len > size - addr || (!AR_TEST_NOW() && ar_resident(data + addr, data + addr + len))) {
+    if (!data || addr >= size || len == 0 || len > size - addr || ar_resident(data + addr, data + addr + len)) {
         ar_n_direct++;
         return ((u32 (*)(void *, void *, void *))(void *)ar_t_dma)(dma, chan, card);
     }
@@ -3681,18 +3085,13 @@ static void asyncrom_setup(void)
     ar_hook(FN_GAMECARD_STORE_SAVESTATE, ar_t_store, (void *)dsfast_gamecard_store_savestate);
     ar_hook(FN_GAMECARD_LOAD_SAVESTATE, ar_t_load, (void *)dsfast_gamecard_load_savestate);
     ar_hook(FN_RESET_GAMECARD, ar_t_reset, (void *)dsfast_reset_gamecard);
-#ifndef AR_TEST_NOFIX
     ar_hook(FN_GAMECARD_CLOSE, ar_t_close, (void *)dsfast_gamecard_close);
-#endif
     pthread_create(&th, 0, ar_thread, 0);    /* placed on core 1 by pthread_create */
     ar_on = 1;
 }
 
 static void ar_write(void *f)
 {
-#ifdef TEST_SIG
-    log_printf(f, "signal probes: %u, with the game's value in sp %u (last %x); closed at the end of the frame %u\n", sig_n, sig_bad, sig_last, (u32)term_want);
-#endif
     if (!ar_on)
         return;
     log_printf(f, "ROM reads without stopping the emulation (%u KB ahead): card DMAs in memory %u, held %u (forced after 250 ms %u, "
@@ -3798,12 +3197,10 @@ __attribute__((constructor)) static void dsfast_init(void)
     copy3d_setup();
     neon3d_setup();
     prof_setup();
-    polyprof_setup();
     f3d_setup();
     if (steal3d_on)
         hid_setup();
     gl_setup();
-    samp_setup();
     asyncrom_setup();
     blur_setup();
     mhz_start = cpu_mhz();

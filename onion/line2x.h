@@ -17,7 +17,7 @@ static u8 *volatile l2x_done0, *volatile l2x_done1;   /* the 2 screen lines alre
 static u8 l2x_m[256] __attribute__((aligned(16)));
 static u8 l2x_pl[768] __attribute__((aligned(16)));
 static u32 l2x_ref[1024] __attribute__((aligned(16)));
-static int l2x_ref_on;
+static int l2x_ref_on; static u32 l2h[12][4];
 
 /* the 2 loops: line2x_draw.h, compiled with the drawing (f3d_draw.c) */
 HIDDEN extern int dsfast_l2x_all(u8 *d, const u8 *a);
@@ -46,6 +46,13 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     i = sp[32 / 4] != 1 ? 1 : sp[68 / 4] ? 2 : sp[48 / 4] || sp[144 / 4] || sp[148 / 4] ? 3 : (sp[28 / 4] & 15) ? 4 :
         ((win >> 16) & 3) != 1 || (((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) ? 5 :
         cp && (cap[0x2f] || cap[0x2d] > 2 || *(unsigned short *)(cap + 0x28) != 256 || !*(u32 *)(cap + 0x14) || !*(u32 *)(cap + 0x18)) ? 6 : ((int (*)(void))0x080a8a00u)() != 4 ? 7 : 0;
+    if (i == 4) {
+        u32 q, A = sp[44 / 4], B = (sp[28 / 4] & 255) | *(unsigned short *)(v + 130) << 16, C = sp[140 / 4];
+        for (q = 0; q < 12; q++) {
+            if (!l2h[q][3]) { l2h[q][0] = A; l2h[q][1] = B; l2h[q][2] = C; }
+            if (l2h[q][0] == A && l2h[q][1] == B && l2h[q][2] == C) { l2h[q][3]++; break; }
+        }
+    }
     if (i) {
         l2x_why[i]++;
         l2x_other++;
@@ -193,3 +200,5 @@ static void l2x_init(void)
     patch(FN_L2X_LOOP, (void *)dsfast_l2x_stub);
     patch(FN_CONV_32_2X, (void *)l2x_convert);
 }
+
+static void l2h_write(void *f) { u32 q; for (q = 0; q < 12 && l2h[q][3]; q++) log_printf(f, "EFEITO alvos %04x bandeiras %02x alfa %04x camadas %x: %u linhas\n", l2h[q][0], l2h[q][1] & 255, l2h[q][1] >> 16, l2h[q][2], l2h[q][3]); }
