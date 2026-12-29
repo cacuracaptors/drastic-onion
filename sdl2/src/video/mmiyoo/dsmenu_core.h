@@ -193,7 +193,7 @@ static const dsm_item pg_screen[] = {
     { MI_ALPHA, "Small screen opacity", "For the layouts with the small screen over the big one." },
     { MI_BORDER, "Small screen border", "For the layouts with the small screen over the big one." },
     { MI_POSITION, "Small screen corner", "For the layouts with the small screen over the big one." },
-    { MI_OVERLAY, "Overlay", "A picture over the screens." },
+    { MI_OVERLAY, "Overlay", "A picture over the screens, like a grid. It takes a lot of speed." },
     { MI_WALL, "Wallpaper", "The picture around the screens. Also MENU+Y." },
     { MI_SHOWSPEED, "Show speed", "Speed and frames per second in the corner." }, { 0, 0, 0 } };
 static const dsm_item pg_3d[] = {

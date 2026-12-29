@@ -1373,6 +1373,39 @@ static int pre_dis_mode = NDS_DIS_MODE_VH_S0;
    frame is ready). MIYOO_EARLYFLIP=0 waits for the accelerator as before. */
 static int ef_on = -1, ef_ok, ef_pending;
 static MI_U16 ef_fence;
+static int ov_want;
+
+/* It was drawn after each screen: twice per frame with two of them, 5 to 6 ms at 1600 MHz, and twice over the first one */
+static void draw_overlay(void)
+{
+#if defined(MMIYOO) && !defined(UNITTEST)
+    MI_U16 fence = 0;
+
+    if (!ov_want) {
+        return;
+    }
+    ov_want = 0;
+    gfx.hw.src.rt.s32Xpos = 0;
+    gfx.hw.src.rt.s32Ypos = 0;
+    gfx.hw.src.rt.u32Width = FB_W;
+    gfx.hw.src.rt.u32Height = FB_H;
+
+    gfx.hw.dst.rt.s32Xpos = 0;
+    gfx.hw.dst.rt.s32Ypos = 0;
+    gfx.hw.dst.rt.u32Width = FB_W;
+    gfx.hw.dst.rt.u32Height = FB_H;
+    gfx.hw.dst.surf.phyAddr = gfx.fb.phyAddr + (FB_W * gfx.vinfo.yoffset * FB_BPP);
+
+    gfx.hw.opt.u32GlobalSrcConstColor = 0xff000000;
+    gfx.hw.opt.eRotate = E_MI_GFX_ROTATE_180;
+    gfx.hw.opt.eMirror = E_MI_GFX_MIRROR_NONE;
+    gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE;
+    gfx.hw.opt.eDstDfbBldOp = E_MI_GFX_DFB_BLD_INVSRCALPHA;
+    gfx.hw.opt.eDFBBlendFlag = E_MI_GFX_DFB_BLEND_SRC_PREMULTIPLY | E_MI_GFX_DFB_BLEND_COLORALPHA | E_MI_GFX_DFB_BLEND_ALPHACHANNEL;
+    MI_GFX_BitBlit(&gfx.hw.overlay.surf, &gfx.hw.overlay.rt, &gfx.hw.dst.surf, &gfx.hw.dst.rt, &gfx.hw.opt, &fence);
+    MI_GFX_WaitAllDone(FALSE, fence);
+#endif
+}
 
 static int process_screen(void)
 {
@@ -1785,6 +1818,7 @@ static int process_screen(void)
         }
     }
 
+    draw_overlay();
     if (show_info_cnt > 0) {
         draw_info(NULL, show_info_buf, FB_W - get_font_width(show_info_buf), 0, 0xe0e000, 0x000000);
         show_info_cnt-= 1;
@@ -4554,25 +4588,8 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
         srcrect.h = dstrect.h;
     }
 
-    if ((nds.menu.enable == 0) && (srcrect.w != 800) && ((srcrect.w == 256) || (srcrect.w == 512)) && (nds.overlay.sel < nds.overlay.max)) {
-        MI_GFX_WaitAllDone(FALSE, u16Fence);
-        gfx.hw.src.rt.s32Xpos = 0;
-        gfx.hw.src.rt.s32Ypos = 0;
-        gfx.hw.src.rt.u32Width = FB_W;
-        gfx.hw.src.rt.u32Height = FB_H;
-
-        gfx.hw.dst.rt.s32Xpos = 0;
-        gfx.hw.dst.rt.s32Ypos = 0;
-        gfx.hw.dst.rt.u32Width = FB_W;
-        gfx.hw.dst.rt.u32Height = FB_H;
-        gfx.hw.dst.surf.phyAddr = gfx.fb.phyAddr + (FB_W * gfx.vinfo.yoffset * FB_BPP);
-
-        gfx.hw.opt.u32GlobalSrcConstColor = 0xff000000;
-        gfx.hw.opt.eRotate = E_MI_GFX_ROTATE_180;
-        gfx.hw.opt.eSrcDfbBldOp = E_MI_GFX_DFB_BLD_ONE;
-        gfx.hw.opt.eDstDfbBldOp = E_MI_GFX_DFB_BLD_INVSRCALPHA;
-        gfx.hw.opt.eDFBBlendFlag = E_MI_GFX_DFB_BLEND_SRC_PREMULTIPLY | E_MI_GFX_DFB_BLEND_COLORALPHA | E_MI_GFX_DFB_BLEND_ALPHACHANNEL;
-        MI_GFX_BitBlit(&gfx.hw.overlay.surf, &gfx.hw.overlay.rt, &gfx.hw.dst.surf, &gfx.hw.dst.rt, &gfx.hw.opt, &u16Fence);
+    if ((nds.menu.enable == 0) && ((srcrect.w == 256) || (srcrect.w == 512)) && (nds.overlay.sel < nds.overlay.max)) {
+        ov_want = 1;   /* over the whole page, once, when both screens are there: draw_overlay */
     }
     if (ef_ok && (dstrect.y >= 80) && !((nds.menu.enable == 0) && (nds.overlay.sel < nds.overlay.max))) {
         ef_fence = u16Fence;   /* waited for after the flip request (process_screen) or by the next copy */
