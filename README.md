@@ -163,7 +163,11 @@ All details, with the measurements behind each one, are in the comments at the t
 34. **Automatic frameskip by the load** (RC2): a frame is left out only when the game would really fall behind (22 ms
     late, 60 ms while the load is light), so that the speed of the game stays even.
 35. **Sound** (RC2): small blocks at a steady distance, stretched without changing the pitch when the game runs slow.
-36. **Savestates faster and safer** (RC2): written over the older one instead of asking a full card for new space
+36. **Upright polygons** (RC2): the sprites and backgrounds of 2D games made of polygons (New Super Mario Bros, Mario & Luigi,
+    Castlevania) have a drawing of their own, in one pass, with the same picture.
+37. **Lines with blending switched on** (RC2): many games leave it on all the time though it changes nothing (LEGO Batman,
+    Pokemon Black, Mario & Luigi, New Super Mario Bros); in high resolution those lines go the fast way too.
+38. **Savestates faster and safer** (RC2): written over the older one instead of asking a full card for new space
     (stops of up to 44 s on a 97% full card), with the older one kept until the new one is whole; the automatic state
     is read ahead while DraStic starts. Opening a game up to its state 2.1 -> 1.6 s, closing 1.4 -> 0.7 s.
 
