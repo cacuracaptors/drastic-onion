@@ -137,10 +137,13 @@ static int dm_shot_want, dm_shot_go;           /* a picture is read from the car
 
 static int dm_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 static void dm_local_path(char *o, int n) { snprintf(o, n, "%s/config/%s.cfg", DS_ROOT, DS_NAME); }
+static int dm_saving = -1;                 /* the slot saved last: the file is written behind (3 s when compressed) */
+#define DM_WRITING(slot) ((slot) == dm_saving && *(volatile uint32_t *)0x083e52f0)     /* (AS_BUSY) */
 static time_t dm_state_time(int slot)
 {
     char b[MAX_PATH * 2];
     struct stat st;
+    if (DM_WRITING(slot)) return time(NULL);
     if (nds.states.path[0]) snprintf(b, sizeof(b), "%s/%s_%d.dss", nds.states.path, DS_NAME, slot);
     else snprintf(b, sizeof(b), "%s/savestates/%s_%d.dss", DS_ROOT, DS_NAME, slot);
     return stat(b, &st) == 0 ? st.st_mtime : 0;
@@ -470,6 +473,7 @@ static int dsm_v_action(int id)
     case MI_CONTINUE: return DR_CLOSE;
     case MI_SAVE:
         ((nds_save_state_index)FUN_SAVE_STATE_INDEX)((void *)VAR_SYSTEM, slot, dm_game[0], dm_game[1]);
+        dm_saving = slot;
         if (dm_shot[0] && dm_shot[1]) {
             memcpy(dm_shot[0], dm_game[0], 0x18000);
             memcpy(dm_shot[1], dm_game[1], 0x18000);
@@ -481,7 +485,7 @@ static int dsm_v_action(int id)
         return DR_STAY;
     case MI_LOAD:
         if (!dm_can_load(slot)) { dsm_say(dsm_v_tr("There is nothing in this slot.")); return DR_STAY; }
-        for (i = 0; i < 100 && savestate_busy; i++) usleep(50000);
+        for (i = 0; i < 300 && (savestate_busy || DM_WRITING(slot)); i++) usleep(50000);
         dm_cheat_fresh = 1;
         ((nds_load_state_index)FUN_LOAD_STATE_INDEX)((void *)VAR_SYSTEM, slot, 0, 0, 0);
         return DR_CLOSE;
@@ -698,7 +702,7 @@ static const unsigned short *dsm_v_shot(int slot, int i)
     if (slot != dm_shot_slot) {                /* once per slot */
         dm_shot_slot = slot;
         dm_shot_ok = 0;
-        for (n = 0; n < 60 && savestate_busy; n++) usleep(50000);
+        for (n = 0; n < 200 && (savestate_busy || DM_WRITING(slot)); n++) usleep(50000);
         if (dm_shot[0] && dm_shot[1] && dm_state_time(slot)) {
             memset(dm_shot[0], 0, 0x18000);
             memset(dm_shot[1], 0, 0x18000);
