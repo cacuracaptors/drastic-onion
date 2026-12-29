@@ -5194,6 +5194,63 @@ VideoBootStrap MMIYOO_bootstrap = {MMIYOO_DRIVER_NAME, "MMIYOO VIDEO DRIVER", MM
 static void dm_hook(int on);
 #endif
 
+#ifdef MMIYOO
+/* The state loaded by itself at the start (auto_state) is read from the card, 5.5 MB, when the game is already running:
+   0.3 s stopped. Read it here into the system's cache while DraStic is still starting. The name is not known to DraStic
+   yet: it comes from the command line. Nothing is kept: if it fails, DraStic reads the file as before. */
+static void *state_ahead(void *arg)
+{
+    char *path = (char *)arg, *b = (char *)malloc(65536);
+    int fd = open(path, O_RDONLY);
+
+    if (fd >= 0) {
+        while (b && read(fd, b, 65536) > 0) { }
+        close(fd);
+    }
+    free(b);
+    free(path);
+    return NULL;
+}
+
+static void state_ahead_start(void)
+{
+    char cmd[2048] = {0}, *path = NULL, *name = NULL, *dot = NULL;
+    int fd = 0, n = 0, i = 0;
+    pthread_t t;
+
+    if ((nds.auto_state <= 0) || (nds.states.path[0] == 0)) {
+        return;
+    }
+    fd = open("/proc/self/cmdline", O_RDONLY);
+    if (fd < 0) {
+        return;
+    }
+    n = read(fd, cmd, sizeof(cmd) - 1);
+    close(fd);
+    if (n < 2) {
+        return;
+    }
+    for (i = n - 2; (i > 0) && cmd[i - 1]; i--) { }     /* the last argument */
+    name = strrchr(cmd + i, '/');
+    name = name ? name + 1 : cmd + i;
+    dot = strrchr(name, '.');
+    if (dot) {
+        *dot = 0;
+    }
+    path = (char *)malloc(4096);
+    if (path == NULL) {
+        return;
+    }
+    snprintf(path, 4096, "%s/%s_%d.dss", nds.states.path, name, nds.auto_slot);
+    if (pthread_create(&t, NULL, state_ahead, path) == 0) {
+        pthread_detach(t);
+    }
+    else {
+        free(path);
+    }
+}
+#endif
+
 int MMIYOO_VideoInit(_THIS)
 {
 #ifdef MMIYOO
@@ -5315,6 +5372,9 @@ int MMIYOO_VideoInit(_THIS)
 
     GFX_Init();
     read_config();
+#ifdef MMIYOO
+    state_ahead_start();
+#endif
     MMIYOO_EventInit();
 
     detour_init(sysconf(_SC_PAGESIZE), nds.states.path);
@@ -5342,7 +5402,7 @@ void MMIYOO_VideoQuit(_THIS)
     printf(PREFIX"MMIYOO_VideoQuit\n");
     printf(PREFIX"Wait for savestate complete\n");
     while (savestate_busy) {
-        usleep(1000000);
+        usleep(5000);       /* (was 1 s: up to a second asleep with the state already written) */
     }
     system("sync");
     detour_quit();
