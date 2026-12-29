@@ -3106,7 +3106,7 @@ void disp_resize(void)
 #ifdef MMIYOO
 /* Memory for the 2D accelerator: 21 MB in all, and other programs may have left theirs behind. Without room the allocation
    leaves address 0, and clearing that stops the whole system inside the driver (not even kill -9 or the power off work):
-   seen when opening a game after the standard DraStic had died while closing, 3 times. Waits for it a while; 0: there is none. */
+   seen when opening a game after the standard DraStic had died while closing. Waits for it a while; 0: there is none. */
 #ifndef UNITTEST
 static int gfx_mem(size_t size, MI_PHY *phy, void **vir, int tries)
 {
