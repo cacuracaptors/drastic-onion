@@ -26,6 +26,7 @@ device model, real CPU clock, emulation time per frame and frames skipped).
    - `Emu/NDS/libs/libasound.so.2` (sound library with ksielick's fixes: no pop when a game opens or closes)
    - `Emu/NDS/libs/libSDL2-2.0.so.0` (DraStic's SDL2 layer with ksielick's changes: no screen copy per frame,
      high resolution with swapped screens fixed; and the new menu, see below)
+   - `Emu/NDS/libs/dsfast_update.sh` and `cacert.pem` (the menu's "Check for updates")
    - `Emu/NDS/resources/lang/` (the texts of the menu in the languages it knows)
 3. Play. Saves, save states, layouts and settings are kept.
 
@@ -42,6 +43,17 @@ DraStic used to have two menus: its own (MENU+SELECT) and the one of the SDL2 la
 which opens with either shortcut**, with six pages: Game, Screen, 3D, Speed, Controls and System. The change is only in how it looks
 and is organised: **everything that was in the two menus is still there**, with a line that explains each option.
 Move with the D-pad, change pages with L and R, choose with A, go back with B.
+
+New functions in the System page (1.0):
+- **Check for updates**, only on the devices with Wi-Fi (Mini Plus, Flip): asks GitHub for the last release, shows what is new,
+  and with A downloads and installs it. The connection is checked with Mozilla's list of certificates and the zip with the SHA-256
+  that GitHub gives; if anything fails, the version there stays. The new one is used from the next time a game opens. Once
+  each time the console is on, opening the menu looks by itself and only tells. Pre-releases are not offered.
+- **Save by itself**: every 10 minutes of play (5, 15, 30 or off) the automatic state is written again (14-17 ms).
+- **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
+
+`launch.sh` works both in `Emu/NDS` and, as RedOnion's optional package has it, in `Emu/NDS/dsfast` with its `libs` beside it;
+an update goes to the folder it was started from.
 
 The menu is in English, Portuguese (Brazil), Spanish, French, Italian and German (System > Menu language).
 
