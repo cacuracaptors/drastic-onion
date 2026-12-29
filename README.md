@@ -64,6 +64,8 @@ New functions (1.0), in the System page but for the stylus:
   [Infinite Coins]
   02097454 00000064
   ```
+- **Second screen in high resolution** (3D page, off unless you turn it on): the other screen in a corner, see-through, over the high-resolution one. It takes 1 to 4 ms per frame: for the lighter games. **Small screen size** (Screen page): 170x128 to 256x192, also for the "Small on big" layout.
+- **Overlay**: drawn once per frame instead of twice, less than half the cost in low resolution.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
 `launch.sh` works both in `Emu/NDS` and, as RedOnion's optional package has it, in `Emu/NDS/dsfast` with its `libs` beside it;

@@ -695,14 +695,14 @@ static const unsigned short *dsm_v_shot(int slot, int i)
 {
     int n;
     if (slot < 0) return dm_game[i];
-    if (slot != dm_shot_slot && !dm_shot_go) {
+    if (slot != dm_shot_slot && (!dm_shot_go || DM_WRITING(slot))) {
         dm_shot_want = 1;
         return NULL;
     }
     if (slot != dm_shot_slot) {                /* once per slot */
         dm_shot_slot = slot;
         dm_shot_ok = 0;
-        for (n = 0; n < 200 && (savestate_busy || DM_WRITING(slot)); n++) usleep(50000);
+        for (n = 0; n < 60 && savestate_busy; n++) usleep(50000);
         if (dm_shot[0] && dm_shot[1] && dm_state_time(slot)) {
             memset(dm_shot[0], 0, 0x18000);
             memset(dm_shot[1], 0, 0x18000);
@@ -863,7 +863,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
         }
         if (menu_down && ((prev & ~now) & (1u << MYKEY_MENU))) r = DR_CLOSE;   /* a click on MENU (not the one that opened it) */
         if ((prev & ~now) & rep_key) rep_key = 0;
-        if (dm_shot_want && !dirty && t0 - idle > 200) dm_shot_go = dirty = 1;
+        if (dm_shot_want && !dirty && t0 - idle > 200 && !DM_WRITING(dm_saving)) dm_shot_go = dirty = 1;
         if (t0 - polled > 250) {                                 /* the update */
             polled = t0;
             if (dm_up_poll()) dirty = 1;
