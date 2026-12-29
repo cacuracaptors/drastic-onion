@@ -33,7 +33,9 @@ raiox() { # pid: onde cada thread esta parada
     echo "== outros parados em D"; for p in /proc/[0-9]*; do grep -q "State:.*D" $p/status 2> /dev/null && echo "$p $(cat $p/comm) $(cat $p/wchan)"; done
     echo "== maps"; cat /proc/$1/maps; echo "== dmesg"; dmesg | tail -60; free; cat /proc/mi_modules/mi_ao/mi_ao0 2> /dev/null | head -40
 }
+heap() { awk '/avail/{getline; if ($1=="0") {print "livre " $3; exit}}' /proc/mi_modules/mi_sys_mma/mma_heap_name0; awk '$3=="1" && /app-mmaAlloc/{n++} END {print "blocos " n+0}' /proc/mi_modules/mi_sys_mma/mma_heap_name0; }
 abre() { # quem numero
+    h1=$(heap | tr '\n' ' ')
     rm -rf config; mkdir config; cp $D/padrao/drastic.cfg config/drastic.cfg; cp $D/padrao/settings.json resources/settings.json
     sed -i "s/^hires_3d = .*/hires_3d = 1/; s/^screen_swap = .*/screen_swap = 0/" config/drastic.cfg
     if [ $1 = padrao ]; then cp $D/padrao/libs/* libs/; mv libs/libdsfast.so libs/.libdsfast_fora 2> /dev/null; sed "s/cpuclock 1500/cpuclock 1800/" $D/padrao/launch.sh > .comp_launch.sh
@@ -48,11 +50,11 @@ abre() { # quem numero
     sleep 3; q2=$(quadro $(pidof drastic)); [ "$q2" -gt "$q" ] 2> /dev/null || trava $1 $2 "jogar ($q $q2)"
     kill -TERM $(pidof drastic); k=0; while pidof drastic > /dev/null && [ $k -lt 60 ]; do sleep 0.5; k=$((k+1)); done
     pidof drastic > /dev/null && trava $1 $2 fechar
-    wait; echo "$2 $1: abriu em $((j/2)) s, fechou em $((k/2)) s" >> $L
+    wait; echo "$2 $1: abriu em $((j/2)) s, fechou em $((k/2)) s | antes $h1| depois $(heap | tr '\n' ' ')" >> $L; sync
 }
 trava() {
     p=$(pidof drastic); echo "*** TRAVOU: $1, vez $2, ao $3, pid $p $(date)" >> $L; sync
-    raiox $p > $O/raiox.txt 2>&1; cp $O/saida.txt $O/saida_trava.txt; sync
+    cp /proc/mi_modules/mi_sys_mma/mma_heap_name0 $O/heap.txt; ps > $O/ps.txt; raiox $p > $O/raiox.txt 2>&1; cp $O/saida.txt $O/saida_trava.txt; sync
     trap - EXIT INT TERM; kill -CONT $TP_AG $TP_MENU; echo "deixado como esta para olhar; rodar de novo so devolve" >> $L; sync; exit 1
 }
 n=1; while [ $n -le ${VEZES:-40} ]; do abre nosso $n; abre padrao $n; n=$((n+1)); done
