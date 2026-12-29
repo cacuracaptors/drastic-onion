@@ -76,20 +76,20 @@ The menu is in English, Portuguese (Brazil), Spanish, French, Italian and German
 ## Measured
 
 The DraStic that comes with RedOnion against 1.0 on a Mini Plus: same scenes, same clock, each with the options it comes with, both
-measured from outside in the same way (DraStic's own frame counter and the changes of picture of the screen, 45 s).
+measured from outside in the same way (DraStic's own frame counter and the new pictures on the screen, 45 s; one sent twice counts once).
 
 | 1600 MHz | Standard DraStic | 1.0 |
 |---|---|---|
 | **Low resolution** | | |
-| Mario Kart DS | 100% speed, 33 pictures/s | **100%, 60** |
-| Zelda: Spirit Tracks (title) | 98%, 23 | **100%, 60** |
-| GTA: Chinatown Wars | 92%, 19 | **100%, 60** |
+| Mario Kart DS (race) | 100% speed, 36 pictures/s | **100%, 58** |
+| Zelda: Spirit Tracks (title) | 98%, 23 | **100%, 59** |
+| GTA: Chinatown Wars | 92%, 19 | **100%, 37** |
 | **High resolution** | | |
-| Mario Kart DS | 97%, 20 | **100%, 52** |
-| Zelda: Spirit Tracks (title) | 75%, 15 | **100%, 30** |
-| GTA: Chinatown Wars | 66%, 13 | **100%, 31** |
+| Mario Kart DS (race) | 99%, 19 | **100%, 59** |
+| Zelda: Spirit Tracks (title) | 75%, 15 | **100%, 29** |
+| GTA: Chinatown Wars | 67%, 13 | **100%, 30** |
 
-At 1800 MHz the standard one reaches 100%, 99% and 95% in low resolution (37, 25 and 21 pictures/s) and 99%, 80% and 71% in high resolution (20, 16 and 14); 1.0 stays at 100%, with the same pictures per second as above.
+At 1800 MHz the standard one reaches 100%, 99% and 95% in low resolution (34, 25 and 22 pictures/s) and 100%, 82% and 72% in high resolution (19, 16 and 14); 1.0 stays at 100%, with the same pictures per second as above.
 
 In high resolution GTA and that Zelda scene make a new 3D picture for the screen in sight 30 times a second, and
 1.0 does not send the same one twice. The standard launcher runs at 1500 MHz.
