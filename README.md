@@ -7,11 +7,9 @@ Since Beta 5.1 the zip also ships an updated build of steward-fu's SDL2 layer (b
 
 Result: full speed with **every frame drawn** in normal scenes and smooth frame pacing.
 
-## Status: release candidate, please test
+## Status: 1.0
 
-This is a **release candidate** (RC2): no new features are planned before 1.0, only fixes. Both CPU cores now work
-close to 100% of the time while a game runs, so it still needs long play sessions on many devices before the final
-release. It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
+This is the first full release. It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
 (Outrageous-Chef-8029, who also helped find the RC1 fix); the **Mini v2/v3 and Mini Flip are untested**.
 
 Please open an issue with your device, OnionOS/RedOnion version, the games you played and for how long, and
@@ -38,7 +36,7 @@ brings it back, and the launcher sets DraStic's 3D thread and frameskip again wh
 To go back, reinstall the Onion package (it puts back the original `launch.sh`, `libSDL2-2.0.so.0` and
 `libasound.so.2`) and delete `Emu/NDS/libs/libdsfast.so`.
 
-## The menu (new look in RC2, same functions)
+## The menu (new look in 1.0, same functions)
 
 DraStic used to have two menus: its own (MENU+SELECT) and the one of the SDL2 layer (MENU+START). They are now **one menu,
 which opens with either shortcut**, with six pages: Game, Screen, 3D, Speed, Controls and System. The change is only in how it looks
@@ -147,27 +145,27 @@ All details, with the measurements behind each one, are in the comments at the t
     covered the missing symbol, which hid the bug. libdsfast now takes itself out of `LD_PRELOAD` as soon as it is
     loaded in DraStic (other entries stay), so the programs DraStic starts run without it.
 
-28. **Low-resolution 3D drawing redone too** (RC2): the drawing of 17 now covers both resolutions and every kind of
+28. **Low-resolution 3D drawing redone too** (1.0): the drawing of 17 now covers both resolutions and every kind of
     polygon but a few (toon, highlight, shadows, without texture, one depth, and the games that use Z for the depth).
-29. **Covered polygons left out** (RC2, idea by Régis): each piece of the 3D picture is drawn from the nearest
+29. **Covered polygons left out** (1.0, idea by Régis): each piece of the 3D picture is drawn from the nearest
     polygon to the farthest, and what ends up wholly behind what is already drawn is not drawn at all (40% of the
     polygons of Spirit Tracks' opening). Ties are kept in DraStic's order, so the picture is the same; it is timed
     while the game runs and used only where it is faster.
-30. **Geometry on the second core** (RC2): the commands that build the 3D scene are worked on by core 1 while the
+30. **Geometry on the second core** (1.0): the commands that build the 3D scene are worked on by core 1 while the
     emulation goes on. `DSFAST_GEO=0` turns it off.
-31. **3D on both screens with only one in sight** (RC2): the pictures of the hidden screen are not drawn.
-32. **High-resolution lines put together once** (RC2) instead of four times, and the 2D over the 3D kept while it does not
+31. **3D on both screens with only one in sight** (1.0): the pictures of the hidden screen are not drawn.
+32. **High-resolution lines put together once** (1.0) instead of four times, and the 2D over the 3D kept while it does not
     change.
-33. **Frames no longer thrown away on the way to the screen** (RC2): the emulation waits for room when that is what is
+33. **Frames no longer thrown away on the way to the screen** (1.0): the emulation waits for room when that is what is
     missing, pictures of 30-fps games stay two refreshes each, and a picture that did not change is not sent again.
-34. **Automatic frameskip by the load** (RC2): a frame is left out only when the game would really fall behind (22 ms
+34. **Automatic frameskip by the load** (1.0): a frame is left out only when the game would really fall behind (22 ms
     late, 60 ms while the load is light), so that the speed of the game stays even.
-35. **Sound** (RC2): small blocks at a steady distance, stretched without changing the pitch when the game runs slow.
-36. **Upright polygons** (RC2): the sprites and backgrounds of 2D games made of polygons (New Super Mario Bros, Mario & Luigi,
+35. **Sound** (1.0): small blocks at a steady distance, stretched without changing the pitch when the game runs slow.
+36. **Upright polygons** (1.0): the sprites and backgrounds of 2D games made of polygons (New Super Mario Bros, Mario & Luigi,
     Castlevania) have a drawing of their own, in one pass, with the same picture.
-37. **Lines with blending switched on** (RC2): many games leave it on all the time though it changes nothing (LEGO Batman,
+37. **Lines with blending switched on** (1.0): many games leave it on all the time though it changes nothing (LEGO Batman,
     Pokemon Black, Mario & Luigi, New Super Mario Bros); in high resolution those lines go the fast way too.
-38. **Savestates faster and safer** (RC2): written over the older one instead of asking a full card for new space
+38. **Savestates faster and safer** (1.0): written over the older one instead of asking a full card for new space
     (stops of up to 44 s on a 97% full card), with the older one kept until the new one is whole; the automatic state
     is read ahead while DraStic starts. Opening a game up to its state 2.1 -> 1.6 s, closing 1.4 -> 0.7 s.
 
@@ -220,7 +218,7 @@ it falls back to fixed offsets).
 - Onion integration by Sichroteph and schmurtzm ([OnionUI/Onion](https://github.com/OnionUI/Onion)).
 - libdsfast by Régis ([cacuracaptors](https://github.com/cacuracaptors)), with Claude.
 - Long-session freeze fix (Beta 2) by Kmieciu4ever.
-- Layout kept after a power cut and a stricter check of the DraStic build (RC2) by Amiga500, author of RedOnion.
+- Layout kept after a power cut and a stricter check of the DraStic build (1.0) by Amiga500, author of RedOnion.
 - Reports and ideas by Successful-Engine-11 and Outrageous-Chef-8029.
 - The font of the menu is [Nunito](https://github.com/googlefonts/nunito) (SIL Open Font License 1.1).
 - CPU clock restored on exit (Beta 3.1) by [ksielick](https://github.com/ksielick).

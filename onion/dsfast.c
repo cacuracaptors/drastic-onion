@@ -64,7 +64,7 @@
  *     1800 MHz: skipped frames 223-283 -> ~110, shown 57 -> 58.5/s, exact flips 97.3 -> 98.8%;
  *     1600 MHz: skipped 749 -> 470, shown 51.7 -> 54.7/s, exact flips 92.0 -> 94.3%. At 7 ms and above
  *     repeated frames (slowdown) appear at 1600 MHz, so 6 ms is the limit.
- *     RC2: 22 ms. With 3 pages, the video thread waited for (vid_room) and the pair pacing of 30-fps games, 6 ms
+ *     1.0: 22 ms. With 3 pages, the video thread waited for (vid_room) and the pair pacing of 30-fps games, 6 ms
  *     left out frames that would have been on time. High resolution, automatic, value 1, 6 -> 22 ms (2-4 rounds):
  *     GTA 1800 MHz 58 -> 15 frames left out, 1600 MHz 121 -> 41; Mario Kart DS 1400 MHz 174 -> 96; Spirit Tracks'
  *     opening 1600 MHz 2128 -> 1876, exact flips 1355 -> 1832; same game speed. At 32 ms Spirit Tracks slows
@@ -988,7 +988,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast 1.0-rc2\n");
+    log_printf(f, "libdsfast 1.0\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
