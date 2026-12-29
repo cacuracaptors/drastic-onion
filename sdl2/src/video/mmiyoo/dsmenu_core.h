@@ -15,7 +15,7 @@ enum {
     MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
     MI_HIRES, MI_EDGES, MI_THREAD3D, MI_FIX2D,
     MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
-    MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENACC, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
+    MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENSLOW, MI_PENACC, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
     MI_APPLY, MI_DELLOCAL, MI_LANG, MI_SOUND, MI_COMPRESS, MI_SNAPSHOT, MI_BACKUP, MI_CHEATSON, MI_UNZIP,
     MI_AUTOSAVE, MI_DEFAULTS, MI_UPDATE, MI_INSTALL, MI_VERSION, MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
     MI_BTN_RESET, MI_BTN0,                      /* MI_BTN0 + n: button n */
@@ -212,8 +212,9 @@ static const dsm_item pg_ctrl[] = {
     { MI_SWAPL, "Swap L and L2", "L does the job of L2, and L2 the job of L." },
     { MI_SWAPR, "Swap R and R2", "R does the job of R2, and R2 the job of R." },
     { MI_PENSCREEN, "Stylus on", "The screen that the stylus touches. L2 changes between buttons and stylus." },
-    { MI_PENX, "Stylus speed, sideways", "Hold R to move it slowly." },
-    { MI_PENY, "Stylus speed, up and down", "Hold R to move it slowly." },
+    { MI_PENX, "Stylus speed, sideways", "The normal speed, without R." },
+    { MI_PENY, "Stylus speed, up and down", "The normal speed, without R." },
+    { MI_PENSLOW, "Stylus slow speed", "While R is held, to aim at small things: how much of the normal speed." },
     { MI_PENACC, "Stylus acceleration", "How soon it reaches its speed: low is better to aim, high answers at once. Off: always at full speed." },
     { MI_PENIMG, "Stylus picture", "Also MENU+Y with the stylus in use." },
     { MI_MIRROR, "Mirror the touch", "Left becomes right on the touch screen." }, { 0, 0, 0 } };
