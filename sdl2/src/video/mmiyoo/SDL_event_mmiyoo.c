@@ -252,7 +252,7 @@ static void check_mouse_pos(void)
    time: it was clock(), the processor time of all of DraStic's threads, so the same setting was up to twice as fast in a
    heavy game as in a light one; and the stylus went faster and faster while the D-pad was held, with no limit.
    The values that come set feel as RC1 did, measured there (pixels, light and heavy game): D-pad held 0.1 s 10-20, 0.2 s 44-50,
-   0.3 s 99-149; with R, 0.1 s 7-8, 0.2 s 22-34, 0.3 s 41-60. Here: 13, 51, 113; 17, 33, 50.
+   0.3 s 99-149; with R, 0.1 s 7-8, 0.2 s 22-34, 0.3 s 41-60. Here: 9, 43, 101; 14, 31, 47.
    A press moves one pixel at once, to aim; the parts of a pixel are kept. dx, dy: -1, 0 or 1. */
 static int pen_axis(int k, int dir, float speed, float dt)
 {
