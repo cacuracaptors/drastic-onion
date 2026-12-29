@@ -44,13 +44,15 @@ which opens with either shortcut**, with six pages: Game, Screen, 3D, Speed, Con
 and is organised: **everything that was in the two menus is still there**, with a line that explains each option.
 Move with the D-pad, change pages with L and R, choose with A, go back with B.
 
-New functions in the System page (1.0):
+New functions (1.0), in the System page but for the stylus:
 - **Check for updates**, only on the devices with Wi-Fi (Mini Plus, Flip): asks GitHub for the last release, shows what is new,
   and with A downloads and installs it. The connection is checked with Mozilla's list of certificates and the zip with the SHA-256
   that GitHub gives; if anything fails, the version there stays. The new one is used from the next time a game opens. Once
   each time the console is on, opening the menu looks by itself and only tells. Pre-releases are not offered.
 - **Save by itself** (off unless turned on): every 5, 10, 15 or 30 minutes of play the automatic state is written again. The
   game waits 14-17 ms, and a heavy one may slow down for a moment while the card is written.
+- **Stylus** (Controls page): speed (a top speed, in real time; the original counted the processor time of DraStic, so it changed
+  from game to game) and **acceleration**, 1 to 10 or off. A short press moves one pixel; R halves the speed.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
 `launch.sh` works both in `Emu/NDS` and, as RedOnion's optional package has it, in `Emu/NDS/dsfast` with its `libs` beside it;
