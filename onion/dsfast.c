@@ -2870,7 +2870,8 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
 {
     int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2);
     if (!(flags & 8)) {
-        const u32 *zc = flags & 0x10 ? a8 : 0;
+        u32 z = flags & 0x10 ? (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9 : 0;      /* (a8: its first vertex) */
+        const u32 *zc = flags & 0x10 ? &z : 0;
         return ext ? f3d_zxdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, notex, 0, zc, flags & 0x20)
                    : f3d_zdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, zc, flags & 0x20);
     }
