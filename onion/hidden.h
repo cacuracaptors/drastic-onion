@@ -1,15 +1,20 @@
 /* ------------------------------------------------------------------ 28. polygons behind what is already drawn
    (Regis' idea.) Per bin (32 lines) of the high-resolution 3D: a map with the farthest depth of each 16x2 pixels, brought up to
    date every few polygons and only where something was drawn. A polygon farther than all the cells it touches cannot
-   show: it is left out whole, before its edges are calculated. The order does not change: same picture.
-   TEST: DSFAST_HID=0 off, 2 check; DSFAST_HIDK=n polygons between two updates of the map. */
+   show: it is left out whole, before its edges are calculated.
+   Many games draw from the back to the front (Spirit Tracks: 40% of the polygons end up covered, only 5% are behind what
+   is already there). So the opaque polygons of the bin are drawn in the opposite order, and on a tie the later one wins
+   (nearer OR equal): the one that wins is the same as before, so is the picture. The ones with a test of their own (depth
+   "equal", decal, shadow) or drawn by DraStic keep their place: only the runs between them are turned round.
+   TEST: DSFAST_HID=0 off, 2 check; DSFAST_HIDK=n polygons between two updates of the map (0: no map); DSFAST_REV=0 same order. */
 #include <arm_neon.h>
 #define HID_GAP(w) (((w) >> 9) + 0x200)      /* rounding of the depth along edges and rows; the "equal" test's 0x100 */
 static u32 pf_tramp[4];
 static u32 hid_tramp[4] __attribute__((aligned(16)));
-static int hid_on, hid_k = 8;
+static int hid_on, hid_k = 8, hid_rev = 1;
+extern u8 *f3d_le_rt[2] __attribute__((visibility("hidden")));
 struct hbox { s32 x0, x1, y0, y1; u32 w0; };
-struct hid { u8 *rt; int off; u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells; u32 far_[16][32]; };
+struct hid { u8 *rt, *op0, *op1; int off; u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells; u32 far_[16][32]; };
 static struct hid hid_st[2];
 static u32 hid_chk, hid_mism, hid_px;
 static struct hid *hid_slot(u8 *rt)          /* each of the two 3D threads has its own render target */
@@ -18,6 +23,36 @@ static struct hid *hid_slot(u8 *rt)          /* each of the two 3D threads has i
         return &hid_st[0];
     hid_st[1].rt = rt;
     return &hid_st[1];
+}
+static int hid_fixed(const u8 *p)            /* must keep its place */
+{
+    u32 a = *(const u32 *)(p + 4), w, h;
+    const u8 *tc = *(u8 *const *)(p + 0xc);
+    if ((a & 0x4010) || !tc)
+        return 1;
+    w = *(const unsigned short *)(tc + 0x24);
+    h = *(const unsigned short *)(tc + 0x26);
+    return !w || !h || (w & (w - 1)) || (h & (h - 1));
+}
+static void hid_turn(struct hid *s, u8 *rt, u32 bin)
+{
+    u8 *v = *(u8 **)(rt + 0x24000), *g = *(u8 **)(rt + 0x24004);
+    unsigned short *l = (unsigned short *)(v + 0x283cc0 + bin * 0x1004);
+    u32 n = *(u32 *)((u8 *)l + 0x1000), i, j;
+    s->op0 = g + (g[0x9a88] ^ 1u) * 0xa004 + 0x39aa4;
+    s->op1 = s->op0 + 2048 * 20;
+    if (n > 2048)
+        return;
+    for (i = 0; i < n; i = j + 1) {
+        u32 a, b;
+        for (j = i; j < n && !hid_fixed(s->op0 + (u32)l[j] * 20); j++)
+            ;
+        for (a = i, b = j; a + 1 < b; a++) {
+            unsigned short t = l[a];
+            l[a] = l[--b];
+            l[b] = t;
+        }
+    }
 }
 static void hid_begin(u8 *rt, int off)
 {
@@ -58,6 +93,10 @@ static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 ma
 {
     struct hid *s = hid_st[0].rt == rt ? &hid_st[0] : &hid_st[1];
     if (s->rt == rt && !s->off) {
+        if (hid_rev)
+            f3d_le_rt[s - hid_st] = poly >= s->op0 && poly < s->op1 ? rt : 0;
+    }
+    if (s->rt == rt && !s->off && hid_k) {
         u32 i, n = *(const u32 *)(poly + 8) & 15, a = *(const u32 *)(poly + 4);
         const u8 *v = verts + (u32)*(const unsigned short *)(poly + 18) * 16;
         u32 x0 = 0xffff, x1 = 0, y0 = 0xffff, y1 = 0, w = 0xffffffffu, x, y;
@@ -97,7 +136,17 @@ draw:
     ((rp4_fn)(void *)hid_tramp)(rt, poly, verts, min_y, max_y);
 }
 /* DSFAST_HID=2 (check): the bin is drawn as before, then with this, and the two are compared */
-static void hid_check(u8 *rt, void (*orig)(u8 *))
+static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
+{
+    struct hid *s = hid_slot(rt);
+    hid_begin(rt, 0);
+    if (hid_rev)
+        hid_turn(s, rt, bin);
+    orig(rt);
+    s->off = 1;
+    f3d_le_rt[s - hid_st] = 0;
+}
+static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *))
 {
     static u32 keep[2][3 * 32 * 512];
     u32 *k = keep[hid_slot(rt) == &hid_st[1]], *c = (u32 *)rt, i, bad = 0;
@@ -105,8 +154,7 @@ static void hid_check(u8 *rt, void (*orig)(u8 *))
     orig(rt);
     memcpy(k, c, 0x10000);
     memcpy(k + 0x4000, c + 0x4000, 0x10000);
-    hid_begin(rt, 0);
-    orig(rt);
+    hid_draw(rt, bin, orig);
     for (i = 0; i < 0x8000; i++)
         bad += c[i] != k[i];
     __sync_fetch_and_add(&hid_chk, 1);
@@ -120,6 +168,8 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     const char *e = getenv("DSFAST_HID"), *k = getenv("DSFAST_HIDK");
     if ((e && *e == '0') || pf_tramp[0] != 0xe16d42f4u || pf_tramp[1] != 0xe591c008u)
         return;
+    if (getenv("DSFAST_REV"))
+        hid_rev = getenv("DSFAST_REV")[0] != '0';
     if (k)
         for (hid_k = 0; *k >= '0' && *k <= '9'; k++)
             hid_k = hid_k * 10 + *k - '0';

@@ -2235,14 +2235,11 @@ static void dsfast_render_bins_4x(u8 *rt)
         { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
 #endif
         if (hid_on == 2)
-            hid_check(rt, orig);
-        else {
-            if (hid_on)
-                hid_begin(rt, 0);
+            hid_check(rt, bin, orig);
+        else if (hid_on)
+            hid_draw(rt, bin, orig);
+        else
             orig(rt);
-            if (hid_on)
-                hid_slot(rt)->off = 1;
-        }
 #ifdef DSFAST_WAITS
         wt_bin(orig_base != 0, w0, c0, 1); }
         wt_covered(rt);

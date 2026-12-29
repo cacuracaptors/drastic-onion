@@ -36,6 +36,9 @@ static void f3d_v8_init(void)
             if (eq) { \
                 m0 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_0, vreinterpretq_s32_u32(z0)))), c100); \
                 m1 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_1, vreinterpretq_s32_u32(z1)))), c100); \
+            } else if (le) { \
+                m0 = vcgeq_u32(z0, vreinterpretq_u32_s32(w_0)); \
+                m1 = vcgeq_u32(z1, vreinterpretq_u32_s32(w_1)); \
             } else { \
                 m0 = vcgtq_u32(z0, vreinterpretq_u32_s32(w_0)); \
                 m1 = vcgtq_u32(z1, vreinterpretq_u32_s32(w_1)); \
@@ -52,6 +55,8 @@ static void f3d_v8_init(void)
             w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0); \
             if (eq) \
                 m0 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_0, vreinterpretq_s32_u32(z0)))), c100); \
+            else if (le) \
+                m0 = vcgeq_u32(z0, vreinterpretq_u32_s32(w_0)); \
             else \
                 m0 = vcgtq_u32(z0, vreinterpretq_u32_s32(w_0)); \
             rowany = vorrq_u32(rowany, m0); \
@@ -68,6 +73,8 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 #endif
     u32 attr = *(u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, pa = (attr >> 16) & 31;
     u32 fog = attr & 0x8000, eq = attr & 0x4000;
+    /* the list of the bin was turned round (hidden.h): on a tie the later one wins, which is the earlier one of the game */
+    int le = !alpha && (rt == f3d_le_rt[0] || rt == f3d_le_rt[1]);
 #ifdef F3D_EXT
     static const u32 none[16];
     u8 *tc = notex ? (u8 *)none : *(u8 **)(poly + 0xc);
