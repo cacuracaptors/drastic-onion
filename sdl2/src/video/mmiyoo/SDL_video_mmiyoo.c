@@ -65,6 +65,8 @@
 #include "nds_bios_arm9.h"
 #include "nds_firmware.h"
 
+static int dm_cheat_fresh;                 /* SDL_dsmenu_mmiyoo.h */
+
 NDS nds = {0};
 GFX gfx = {0};
 MMIYOO_VideoInfo vid={0};
@@ -1399,6 +1401,7 @@ static int process_screen(void)
         if (need_loadstate > 0) {
             need_loadstate-= 1;
             if (need_loadstate == 0) {
+                dm_cheat_fresh = 1;
                 dtr_loadstate(nds.auto_slot);
             }
         }
@@ -1492,6 +1495,7 @@ static int process_screen(void)
         }
         else if (nds.state & NDS_STATE_QLOAD) {
             show_info_cnt = 50;
+            dm_cheat_fresh = 1;
             sprintf(show_info_buf, " %s ", to_lang("Quick Load"));
             nds.state&= ~NDS_STATE_QLOAD;
         }
@@ -5229,6 +5233,7 @@ VideoBootStrap MMIYOO_bootstrap = {MMIYOO_DRIVER_NAME, "MMIYOO VIDEO DRIVER", MM
 
 #ifdef MMIYOO
 static void dm_hook(int on);
+static void dm_cheat_hook(void);
 #endif
 
 #ifdef MMIYOO
@@ -5424,6 +5429,7 @@ int MMIYOO_VideoInit(_THIS)
     detour_hook(FUN_BLIT_SCREEN_MENU, (intptr_t)sdl_blit_screen_menu);
     detour_hook(FUN_UPDATE_SCREEN, (intptr_t)sdl_update_screen);
 #ifdef MMIYOO
+    dm_cheat_hook();
     dm_hook(1);    /* one menu for everything: SDL_dsmenu_mmiyoo.h */
 #endif
     return 0;

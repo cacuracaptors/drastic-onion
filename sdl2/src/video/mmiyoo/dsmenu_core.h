@@ -32,6 +32,7 @@ static int dsm_v_step(int id, int dir);                   /* left / right: 1 = c
 static int dsm_v_ends(int id);                            /* bit 0: no more to the left, bit 1: to the right */
 static int dsm_v_action(int id);                          /* A: DR_* or -1 = nothing to do */
 static int dsm_v_cheats(void);                            /* how many lines */
+static int dsm_v_other_cheats(void);                      /* they are of another version of the game */
 static int dsm_v_cheat(int n, const char **name, const char **note, int *folder);   /* 1 on, 0 off */
 static const unsigned short *dsm_v_shot(int slot, int screen);    /* 256x192 RGB565 or 0 */
 static int dsm_v_wait(void);                              /* the picture is still to be read */
@@ -181,7 +182,7 @@ static const dsm_item pg_game[] = {
     { MI_SAVE, "Save state", "Left and right choose the slot, A saves the game as it is now." },
     { MI_LOAD, "Load state", "Left and right choose the slot, A goes back to that moment." },
     { MI_RESTART, "Restart game", "Starts the game from the beginning. What was not saved is lost." },
-    { MI_CHEATS, "Cheats", "The cheats known for this game." },
+    { MI_CHEATS, "Cheats", "The codes known for this game. They can cause faults in it: save a state before." },
     { MI_KEYS, "Shortcuts", "Everything that can be done with the buttons during the game." },
     { MI_EXIT, "Exit", "Closes DraStic. The game continues from here next time." }, { 0, 0, 0 } };
 static const dsm_item pg_screen[] = {
@@ -694,7 +695,12 @@ static int dsm_key(int k)
         break;
     case DK_A:
         if (!n || dsm_v_disabled(id)) break;
-        if (id == MI_CHEATS) { dsm_sub = SUB_CHEATS; dsm_ssel = dsm_stop = 0; break; }
+        if (id == MI_CHEATS) {
+            dsm_sub = SUB_CHEATS;
+            dsm_ssel = dsm_stop = 0;
+            if (dsm_v_other_cheats()) dsm_say(dsm_v_tr("This ROM is translated or changed: these are of the original game, and some may not work."));
+            break;
+        }
         if (id == MI_KEYS) { dsm_sub = SUB_KEYS; dsm_ntop = 0; break; }
         if (id == MI_BUTTONS) { dsm_sub = SUB_BUTTONS; dsm_ssel = dsm_stop = 0; break; }
         if (id == MI_USER) { dsm_sub = SUB_NAME; dsm_npos = 0; memset(dsm_name, 0, sizeof dsm_name); dsm_v_text(MI_USER, dsm_name, sizeof dsm_name); break; }

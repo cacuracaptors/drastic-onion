@@ -36,6 +36,7 @@ static int dsm_v_ends(int id) { return id == MI_CONTINUE || id == MI_RESTART || 
 static int dsm_v_step(int id, int d) { if (id == MI_LOAD) id = MI_SAVE; V[id] += d; if (V[id] < 0) { V[id] = 0; return 0; } if (V[id] > 15) { V[id] = 15; return 0; } return 1; }
 static int dsm_v_action(int id) { if (id == MI_CONTINUE) return DR_CLOSE; if (id == MI_UPDATE) { static char t[20000]; FILE *f = fopen("/tmp/notes", "r"); if (f) { t[fread(t, 1, 19999, f)] = 0; fclose(f); } dsm_news_open(t); return DR_STAY; } if (id == MI_SAVE) { dsm_say("Saved in slot 1."); return DR_STAY; } return -1; }
 static int dsm_v_cheats(void) { return 14; }
+static int dsm_v_other_cheats(void) { return 1; }
 static int dsm_v_cheat(int n, const char **a, const char **b, int *f) { static char s[40]; *f = n % 5 == 0; snprintf(s, 40, *f ? "Folder %d" : "Infinite lives and health %d", n); *a = s; *b = ""; return n & 1; }
 static unsigned short shot[2][256 * 192];
 static const unsigned short *dsm_v_shot(int s, int i) { return s == 3 ? 0 : shot[i]; }

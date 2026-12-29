@@ -53,6 +53,7 @@ New functions (1.0), in the System page but for the stylus:
   game waits 14-17 ms, and a heavy one may slow down for a moment while the card is written.
 - **Stylus** (Controls page): speed (a top speed, in real time; the original counted the processor time of DraStic, so it changed
   from game to game) and **acceleration**, 1 to 10 or off. A short press moves one pixel; R is the slow speed, a percentage of the normal one (5 to 90%), always even: no acceleration.
+- **Cheats** (Game page) now also work with **translated or changed ROMs**: DraStic only knew the untouched ones. The codes of the same game and region are listed, all turned off, and the menu says so. A code also takes effect at once; many needed the game to be started again.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
 `launch.sh` works both in `Emu/NDS` and, as RedOnion's optional package has it, in `Emu/NDS/dsfast` with its `libs` beside it;

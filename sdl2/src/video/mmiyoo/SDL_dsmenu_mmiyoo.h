@@ -34,6 +34,7 @@
 #define C_KEYS 0x4b4
 #define DS_NAME         ((const char *)VAR_SYSTEM_GAMECARD_NAME)
 #define DS_ROOT         ((const char *)(DS_SYS + 0x8a0e8u))
+static int dm_cheat_fresh;                 /* the codes are to be written anew: see dm_process_cheats */
 #define DS_CARD         (DS_SYS + 0x1a0u)
 #define FUN_MENU        0x080a0a18u
 
@@ -155,6 +156,7 @@ static const char *DM_LANG[] = { "Japanese", "English", "French", "German", "Ita
 static const char *DM_MONTH[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
 static const char *DM_COLOR[] = { "Grey blue", "Brown", "Red", "Pink", "Orange", "Yellow", "Lime", "Green", "Dark green", "Sea green",
                                   "Turquoise", "Blue", "Dark blue", "Violet", "Purple", "Fuchsia" };
+static int dm_no_cheats(void);
 static const uint8_t DM_MIN[] = { 0, 5, 10, 15, 30 };       /* save by itself: minutes */
 static const uint16_t DM_PCT[] = { 0, 50, 150, 200, 250, 300, 350, 400 };
 /* DraStic's codes for the keys this layer sends, in the order of dsm_btn */
@@ -277,7 +279,6 @@ static int dsm_v_hidden(int id)
 {
     char b[MAX_PATH * 2];
     switch (id) {
-    case MI_CHEATS: return !*(uint32_t *)(DS_SYS + 0x5d0) || !*(uint32_t *)(DS_SYS + 0x5d4) || !*(uint32_t *)(DS_SYS + 0x5f0);
     case MI_OVERLAY: return nds.overlay.max <= 0;
     case MI_WALL: return nds.theme.max <= 0;
     case MI_PENIMG: return nds.pen.max <= 1;
@@ -292,6 +293,7 @@ static int dsm_v_disabled(int id)
     int t = nds.dis_mode == NDS_DIS_MODE_VH_T0 || nds.dis_mode == NDS_DIS_MODE_VH_T1;
     switch (id) {
     case MI_LOAD: return 0;
+    case MI_CHEATS: return dm_no_cheats();
     case MI_ALT: return nds.hres_mode != 0;
     case MI_ALPHA: case MI_POSITION: return !t;
     case MI_BORDER: return !t || nds.alpha.val <= 0;
@@ -318,6 +320,7 @@ static void dsm_v_text(int id, char *o, int n)
         o[i] = 0;
         return;
     }
+    if (id == MI_CHEATS) { if (dm_no_cheats()) snprintf(o, n, "%s", dsm_v_tr("None")); return; }
     if (id == MI_UPDATE) {
         if (dm_up == UP_CHECKING) snprintf(o, n, "...");
         else if (dm_up == UP_GOT) snprintf(o, n, "%d%%", dm_up_pct);
@@ -463,6 +466,7 @@ static int dsm_v_action(int id)
     case MI_LOAD:
         if (!dm_can_load(slot)) { dsm_say(dsm_v_tr("There is nothing in this slot.")); return DR_STAY; }
         for (i = 0; i < 100 && savestate_busy; i++) usleep(50000);
+        dm_cheat_fresh = 1;
         ((nds_load_state_index)FUN_LOAD_STATE_INDEX)((void *)VAR_SYSTEM, slot, 0, 0, 0);
         return DR_CLOSE;
     case MI_RESTART: dm_reset = 1; return DR_CLOSE;
@@ -503,6 +507,112 @@ static int dsm_v_action(int id)
     return -1;
 }
 
+/* ---- cheats of a game that is not in the list as it is. DraStic looks for the game's code and a sum of the ROM's header; a
+   translated or changed ROM has another sum, and it found nothing. Here the ones of the same game are taken then (the same
+   region: it is in the code), and the menu says so. They all come turned off.
+   load_cheat_listing (dir, code, sum) is called with the sum of the ones found. */
+#define FUN_CHEAT_LISTING 0x080a2270u
+static uint32_t dm_cheat_tramp[1024] __attribute__((aligned(4096)));
+typedef struct { uint32_t code, sum, at, size; } dm_cheat_game;
+static int dm_cheat_other;
+/* Many codes change the game's own program. DraStic writes them in the memory but goes on running what it had translated
+   before (it only looks at the parts it marked), so they worked only from the next start of the game. After the menu changes
+   the codes, and after a state is loaded, all is translated again, once, right before the codes are written: the same calls
+   DraStic does here when it sees that a code changed a marked part. */
+#define FUN_PROCESS_CHEATS 0x080a1b9cu
+static uint32_t dm_codes_tramp[1024] __attribute__((aligned(4096)));
+static void dm_process_cheats(uint8_t *sys, uint8_t *set, uint32_t frame)
+{
+    if (dm_cheat_fresh) {
+        uint8_t *cpu = sys + 0x1dad188u;
+        dm_cheat_fresh = 0;
+        if (*(uint32_t *)(set + 0x418)) {
+            ((void (*)(uint8_t *, uint32_t))0x08027344)(cpu, ~0u);                                   /* cpu_block_flush */
+            if (*(uint32_t *)(cpu + 0x2370)) {
+                ((void (*)(uint8_t *))0x08027324)(cpu);                                              /* cpu_block_load_pc */
+                *(uint32_t *)(cpu + 0x2370) =
+                    ((uint32_t (*)(uint8_t *, uint32_t))0x08026940)(cpu, *(uint32_t *)(cpu + 0x2324)) + 8;   /* cpu_block_lookup_base */
+            }
+        }
+    }
+    ((void (*)(uint8_t *, uint8_t *, uint32_t))dm_codes_tramp)(sys, set, frame);
+}
+static int dm_rom_version(void)                /* the byte of the header; a zipped game: 0 */
+{
+    char cmd[2048] = {0};
+    unsigned char h[32] = {0};
+    int fd = open("/proc/self/cmdline", O_RDONLY), n, i, v = 0;
+    if (fd < 0) return 0;
+    n = read(fd, cmd, sizeof(cmd) - 1);
+    close(fd);
+    if (n < 2) return 0;
+    for (i = n - 2; i > 0 && cmd[i - 1]; i--) ;                /* the last argument */
+    n = (int)strlen(cmd + i);
+    if (n < 4 || strcasecmp(cmd + i + n - 4, ".nds")) return 0;
+    fd = open(cmd + i, O_RDONLY);
+    if (fd < 0) return 0;
+    if (read(fd, h, 32) == 32) v = h[0x1e];
+    close(fd);
+    return v;
+}
+static dm_cheat_game *dm_lookup_cheat(uint8_t *dir, uint32_t code, uint32_t sum)
+{
+    dm_cheat_game *g = *(dm_cheat_game **)(dir + 1024), *best = NULL;
+    uint32_t n = *(uint32_t *)(dir + 1028), i;
+    int top = -1, ver;
+    FILE *f;
+    dm_cheat_other = 0;
+    if (!g) return NULL;
+    for (i = 0; i < n; i++) if (g[i].code == code && g[i].sum == sum) return &g[i];
+    f = fopen((const char *)dir, "rb");
+    ver = dm_rom_version();
+    for (i = 0; i < n; i++)
+        if (g[i].code == code) {               /* more than one: by the name, the plain one of the ROM's version */
+            char t[128] = {0};
+            int s = 0;
+            if (f && fseek(f, g[i].at, SEEK_SET) == 0 && fread(t, 1, sizeof(t) - 1, f)) {
+                const char *v = strstr(t, "[v1.");
+                s = (v ? v[4] - '0' : 0) == ver ? 4 : 0;
+                if (v || !strchr(t, '[')) s += 2;
+                if (strstr(t, "(U)")) s += 1;
+            }
+            if (s > top) { top = s; best = &g[i]; }
+        }
+    if (f) fclose(f);
+    if (best) {
+        dm_cheat_other = 1;
+        printf(PREFIX"cheats: %08x is not in the list, the ones of the same game are used (%08x)\n", (unsigned)sum, (unsigned)best->sum);
+    }
+    return best;
+}
+static int dm_cheat_listing(uint8_t *dir, uint32_t code, uint32_t sum)
+{
+    dm_cheat_game *g = dm_lookup_cheat(dir, code, sum);
+    return ((int (*)(uint8_t *, uint32_t, uint32_t))dm_cheat_tramp)(dir, code, g ? g->sum : sum);
+}
+static void dm_cheat_hook(void)
+{
+    uint32_t *at = (uint32_t *)FUN_CHEAT_LISTING;
+    if (at[0] != 0xe16d42f4u || at[1] != 0xe3a0c000u) return;
+    dm_cheat_tramp[0] = at[0];                 /* strd r4, r5, [sp, #-36]!; mov ip, #0 */
+    dm_cheat_tramp[1] = at[1];
+    dm_cheat_tramp[2] = 0xe51ff004u;           /* ldr pc, [pc, #-4] */
+    dm_cheat_tramp[3] = FUN_CHEAT_LISTING + 8;
+    if (mprotect(dm_cheat_tramp, 4096, PROT_READ | PROT_WRITE | PROT_EXEC)) return;
+    __builtin___clear_cache((char *)dm_cheat_tramp, (char *)(dm_cheat_tramp + 4));
+    detour_hook(FUN_CHEAT_LISTING, (intptr_t)dm_cheat_listing);
+    at = (uint32_t *)FUN_PROCESS_CHEATS;
+    if (at[0] != 0xe591c418u || at[1] != 0xe35c0000u) return;
+    dm_codes_tramp[0] = at[0];                 /* ldr ip, [r1, #1048]; cmp ip, #0 */
+    dm_codes_tramp[1] = at[1];
+    dm_codes_tramp[2] = 0xe51ff004u;
+    dm_codes_tramp[3] = FUN_PROCESS_CHEATS + 8;
+    if (mprotect(dm_codes_tramp, 4096, PROT_READ | PROT_WRITE | PROT_EXEC)) return;
+    __builtin___clear_cache((char *)dm_codes_tramp, (char *)(dm_codes_tramp + 4));
+    detour_hook(FUN_PROCESS_CHEATS, (intptr_t)dm_process_cheats);
+}
+static int dm_no_cheats(void) { return !*(uint32_t *)(DS_SYS + 0x5d0) || !*(uint32_t *)(DS_SYS + 0x5d4) || !*(uint32_t *)(DS_SYS + 0x5f0); }
+
 /* ---- cheats: DraStic's list (cheats sorted by folder; a closed folder hides its cheats) */
 typedef struct { const char *name, *note; uint32_t entries; uint8_t *open; uint8_t type; } dm_folder;
 typedef struct { uint32_t *data; const char *name, *note; uint32_t len, folder; uint8_t *on; } dm_cheat;
@@ -515,6 +625,7 @@ static void dm_line_add(void *p, int folder)
         dm_line[dm_lines++].folder = folder;
     }
 }
+static int dsm_v_other_cheats(void) { return dm_cheat_other; }
 static int dsm_v_cheats(void)
 {
     dm_cheat *c = *(dm_cheat **)(DS_SYS + 0x5e4);
@@ -743,6 +854,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
     if (dm_cheat_dirty) {
         ((void (*)(uint32_t))0x080a3290)(DS_CARD + 0x14);        /* update_cheat_listing */
         ((void (*)(uint32_t))0x080a2120)(DS_CARD + 0x14);        /* set_active_cheats */
+        dm_cheat_fresh = 1;
     }
     if (dm_cfg_dirty) {
         if (dm_local) snprintf(b, sizeof(b), "%s.cfg", DS_NAME);
