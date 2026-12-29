@@ -1096,7 +1096,7 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
-    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us; engine B moved to the other core %u times\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us, eb_n);
+    log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 or 20 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us; engine B moved to the other core %u times\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us, eb_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
                    f3d_xn[0], f3d_xbad[0], f3d_xn[1], f3d_xbad[1], f3d_xn[2], f3d_xbad[2], f3d_xn[3], f3d_xbad[3], f3d_xn[4], f3d_xbad[4], f3d_xn[5], f3d_xbad[5], f3d_xn[6], f3d_xbad[6], f3d_xn[7], f3d_xbad[7]);
@@ -1510,6 +1510,8 @@ static void wait3d(void *v3d);
    The picture is only used by the lines of the second one: it is waited for right before them, and the second frame does
    not start the 3D. Same pictures at the same time, no delay added. Only while the frames keep taking turns (pr_hist,
    1 = new polygons); the drawing works on a copy of the polygons (ov_sort) in case the guess was wrong.
+   The same for games at 20 frames a second (one new picture, two frames with nothing new: Animal Crossing outdoors, 10.8 ->
+   8.7 ms per frame at 1600 MHz; 1109 of 1110 pictures the same with the clock of the DS stopped).
    TEST: DSFAST_PAIR=0. */
 static int pr_mode = 1, pr_now, pr_pend, pr_kept;
 /* The picture on the screen, for k2_lines: pic_seq changes when a new 3D picture is there to be used. In such a game the frame
@@ -1830,7 +1832,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         }
     } else
         hide3d_streak = 0;
-    if (pr_mode && copy && !arg && !alt_cur && (pr_hist & 0xff) == 0x55 && pr_kept)
+    if (pr_mode && copy && !arg && !alt_cur && ((pr_hist & 0xff) == 0x55 || (pr_hist & 0x1ff) == 0x49) && pr_kept)
         pr_now = ov_now = 1;
     bins_sort();
     pic_new = 1;
