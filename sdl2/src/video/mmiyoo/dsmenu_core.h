@@ -182,7 +182,7 @@ static const dsm_item pg_game[] = {
     { MI_SAVE, "Save state", "Left and right choose the slot, A saves the game as it is now." },
     { MI_LOAD, "Load state", "Left and right choose the slot, A goes back to that moment." },
     { MI_RESTART, "Restart game", "Starts the game from the beginning. What was not saved is lost." },
-    { MI_CHEATS, "Cheats", "The codes known for this game. They can cause faults in it: save a state before." },
+    { MI_CHEATS, "Cheats", "Save a state first: they can cause faults in the game. Put your own in Emu/NDS/cheats/ROM name.cht" },
     { MI_KEYS, "Shortcuts", "Everything that can be done with the buttons during the game." },
     { MI_EXIT, "Exit", "Closes DraStic. The game continues from here next time." }, { 0, 0, 0 } };
 static const dsm_item pg_screen[] = {

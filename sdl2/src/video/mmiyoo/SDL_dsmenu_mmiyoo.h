@@ -611,7 +611,10 @@ static void dm_cheat_hook(void)
     __builtin___clear_cache((char *)dm_codes_tramp, (char *)(dm_codes_tramp + 4));
     detour_hook(FUN_PROCESS_CHEATS, (intptr_t)dm_process_cheats);
 }
-static int dm_no_cheats(void) { return !*(uint32_t *)(DS_SYS + 0x5d0) || !*(uint32_t *)(DS_SYS + 0x5d4) || !*(uint32_t *)(DS_SYS + 0x5f0); }
+/* the ones of the list (usrcheat.dat) and the player's own (cheats/NAME.cht) */
+static uint32_t dm_list_cheats(void) { return *(uint32_t *)(DS_SYS + 0x5d0) && *(uint32_t *)(DS_SYS + 0x5d4) ? *(uint32_t *)(DS_SYS + 0x5f0) : 0; }
+static uint32_t dm_own_cheats(void) { return *(uint32_t *)(DS_SYS + 0x5bc) ? *(uint32_t *)(DS_SYS + 0x5c4) : 0; }
+static int dm_no_cheats(void) { return !dm_list_cheats() && !dm_own_cheats(); }
 
 /* ---- cheats: DraStic's list (cheats sorted by folder; a closed folder hides its cheats) */
 typedef struct { const char *name, *note; uint32_t entries; uint8_t *open; uint8_t type; } dm_folder;
@@ -628,15 +631,16 @@ static void dm_line_add(void *p, int folder)
 static int dsm_v_other_cheats(void) { return dm_cheat_other; }
 static int dsm_v_cheats(void)
 {
-    dm_cheat *c = *(dm_cheat **)(DS_SYS + 0x5e4);
+    dm_cheat *c = *(dm_cheat **)(DS_SYS + 0x5e4), *own = *(dm_cheat **)(DS_SYS + 0x5bc);
     dm_folder *f = *(dm_folder **)(DS_SYS + 0x5e8);
-    uint32_t nf = *(uint32_t *)(DS_SYS + 0x5ec), n = *(uint32_t *)(DS_SYS + 0x5f0), i, last = ~0u;
+    uint32_t nf = *(uint32_t *)(DS_SYS + 0x5ec), n = dm_list_cheats(), no = dm_own_cheats(), i, last = ~0u;
     if (!dm_line) {
-        dm_room = (int)(n + nf + 1);
+        dm_room = (int)(n + nf + no + 1);
         dm_line = calloc(dm_room, sizeof(*dm_line));
     }
     dm_lines = 0;
     if (!dm_line) return 0;
+    for (i = 0; i < no; i++) dm_line_add(&own[i], 0);
     for (i = 0; i < n; i++) {
         uint32_t k = c[i].folder;
         if (k != ~0u && k != last && k < nf) dm_line_add(&f[k], 1);
@@ -655,13 +659,14 @@ static int dsm_v_cheat(int n, const char **name, const char **note, int *folder)
         return *f->open;
     }
     *name = ((dm_cheat *)dm_line[n].p)->name; *note = ((dm_cheat *)dm_line[n].p)->note;
+    if (!*note) *note = "";
     return *((dm_cheat *)dm_line[n].p)->on;
 }
 static int dm_cheat_flip(int k)
 {
     if (k < 0 || k >= dm_lines) return 0;
     if (dm_line[k].folder) *((dm_folder *)dm_line[k].p)->open ^= 1;
-    else { *((dm_cheat *)dm_line[k].p)->on ^= 1; dm_cheat_dirty = 1; }
+    else { *((dm_cheat *)dm_line[k].p)->on ^= 1; dm_cheat_dirty |= k < (int)dm_own_cheats() ? 2 : 1; }
     return 1;
 }
 
@@ -852,7 +857,8 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
     printf(PREFIX"menu: %u pictures, %u ms in all\n", (unsigned)draws, (unsigned)spent);
     if (dm_clock != dm_clock0) set_cpuclock(dm_clock);
     if (dm_cheat_dirty) {
-        ((void (*)(uint32_t))0x080a3290)(DS_CARD + 0x14);        /* update_cheat_listing */
+        if (dm_cheat_dirty & 1) ((void (*)(uint32_t))0x080a3290)(DS_CARD + 0x14);                    /* update_cheat_listing */
+        if (dm_cheat_dirty & 2) ((void (*)(uint32_t, uint32_t))0x080a2d10)(DS_CARD + 0x14, DS_SYS);  /* save_custom_cheats */
         ((void (*)(uint32_t))0x080a2120)(DS_CARD + 0x14);        /* set_active_cheats */
         dm_cheat_fresh = 1;
     }
