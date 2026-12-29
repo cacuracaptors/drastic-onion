@@ -11,7 +11,7 @@
 enum { DK_UP, DK_DOWN, DK_LEFT, DK_RIGHT, DK_A, DK_B, DK_X, DK_L, DK_R };
 enum { DR_STAY, DR_CLOSE };
 enum {
-    MI_NONE, MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESTART, MI_CHEATS, MI_EXIT,
+    MI_NONE, MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESTART, MI_CHEATS, MI_KEYS, MI_EXIT,
     MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
     MI_HIRES, MI_EDGES, MI_THREAD3D, MI_FIX2D,
     MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
@@ -182,6 +182,7 @@ static const dsm_item pg_game[] = {
     { MI_LOAD, "Load state", "Left and right choose the slot, A goes back to that moment." },
     { MI_RESTART, "Restart game", "Starts the game from the beginning. What was not saved is lost." },
     { MI_CHEATS, "Cheats", "The cheats known for this game." },
+    { MI_KEYS, "Shortcuts", "Everything that can be done with the buttons during the game." },
     { MI_EXIT, "Exit", "Closes DraStic. The game continues from here next time." }, { 0, 0, 0 } };
 static const dsm_item pg_screen[] = {
     { MI_LAYOUT, "Layout", "How the two screens are placed. MENU+Left and MENU+Right change it in the game." },
@@ -244,7 +245,7 @@ static const char *dsm_btn[] = { "Up", "Down", "Left", "Right", "A", "B", "X", "
 #define N_BTN 12
 
 /* ---- where we are */
-enum { SUB_NONE, SUB_CHEATS, SUB_BUTTONS, SUB_NAME, SUB_NEWS };
+enum { SUB_NONE, SUB_CHEATS, SUB_BUTTONS, SUB_NAME, SUB_NEWS, SUB_KEYS };
 static int dsm_pg, dsm_sel[N_PAGES], dsm_top[N_PAGES], dsm_sub, dsm_ssel, dsm_stop, dsm_ask, dsm_npos;
 static char dsm_msg[200], dsm_name[11];
 static int dsm_list(dsm_item *o)         /* the lines of what is on the screen */
@@ -271,6 +272,29 @@ static int dsm_list(dsm_item *o)         /* the lines of what is on the screen *
 /* what is new in the version found: the text of the release, cut in lines of the width of the window */
 static char dsm_news[24000];
 static int dsm_nline, dsm_ntop, dsm_line[600];
+/* the shortcuts: # is the shortcut button (MENU or SELECT), < > are L and L2, { } R and R2 (they can be swapped); a line
+   without buttons is a title */
+static const struct { const char *keys, *what; } dsm_short[] = {
+    { "# + START", "This menu" }, { "# + Left, Right", "Changes the layout" }, { "# + A", "The second layout" },
+    { "# + B", "Filter: Blur or Pixel" }, { "# + Y", "Wallpaper, if there is no overlay" }, { "# + {", "Fast forward, on and off" },
+    { "# + }", "Saves, in the slot chosen" }, { "# + >", "Loads, from the slot chosen" }, { "# + <", "Closes DraStic" },
+    { "}", "Swaps the two screens" }, { ">", "Stylus, on and off" },
+    { "", "With the stylus" },
+    { "D-pad", "Moves it" }, { "A", "Touches the screen" }, { "{", "Held: moves it slowly" },
+    { "# + Up, Down", "The screen it touches" }, { "# + Y", "Changes its picture" }
+};
+#define N_SHORT ((int)(sizeof dsm_short / sizeof dsm_short[0]))
+static void dsm_short_keys(int i, char *o, int n)
+{
+    int sl = dsm_v_num(MI_SWAPL), sr = dsm_v_num(MI_SWAPR), k = 0;
+    const char *p = dsm_short[i].keys;
+    if (*p == '#') {
+        k = snprintf(o, n, "%s + ", dsm_v_num(MI_HOTKEY) ? "SELECT" : i ? "MENU" : "MENU + SELECT, MENU");
+        p += 4;
+    }
+    snprintf(o + k, n - k, "%s", *p == '<' ? (sl ? "L2" : "L") : *p == '>' ? (sl ? "L" : "L2") : *p == '{' ? (sr ? "R2" : "R") :
+             *p == '}' ? (sr ? "R" : "R2") : dsm_v_tr(p));
+}
 static int dsm_nvis(void) { return (dsm_h - 72 - 8 - 92 - 46) / 30; }
 static void dsm_news_open(const char *text)
 {
@@ -508,7 +532,7 @@ static void dsm_draw(void)
                 vx -= 16;
                 if (!(ends & 1)) dsm_arrow(vx, ry + rh / 2, 8, -1, WHITE);
             }
-        } else if (id == MI_CHEATS || id == MI_BUTTONS) {
+        } else if (id == MI_CHEATS || id == MI_BUTTONS || id == MI_KEYS) {
             dsm_arrow(vx - 10, ry + rh / 2, 8, 1, fg);
             vx -= 14;
         }
@@ -520,7 +544,32 @@ static void dsm_draw(void)
         int t = lh - 24, s = t * vis / n;
         dsm_round(lx + lw - 6, ly + 12 + (t - s) * *top / (n - vis), 4, s, 2, SOFT);
     }
-    if (dsm_sub == SUB_NEWS) {
+    if (dsm_sub == SUB_KEYS) {
+        int w = W - 2 * lx, m = (fy - 8 - ly - 12) / 32, kw = 0;
+        dsm_box(lx, ly, w, fy - 8 - ly, 12, RGB(196, 206, 216), WHITE);
+        for (i = 1; i < N_SHORT; i++) {
+            dsm_short_keys(i, b, sizeof b);
+            x = dsm_tw(DF_B, b);
+            if (x > kw) kw = x;
+        }
+        for (i = 0; i < m && dsm_ntop + i < N_SHORT; i++) {
+            int k = dsm_ntop + i, ry = ly + 8 + i * 32;
+            const char *s = dsm_v_tr(dsm_short[k].what);
+            if (!dsm_short[k].keys[0]) {
+                dsm_fill(lx + 18, ry + 30, w - 44, 2, lin);
+                dsm_text(DF_B, lx + 18, ry + 1, s, SOFT, w - 44);
+                continue;
+            }
+            dsm_short_keys(k, b, sizeof b);
+            x = dsm_text(DF_B, lx + 18, ry + 1, b, dsm_mix(acc, INK, 3), w - 44);
+            if (x < kw) x = kw;
+            dsm_text(DF_M, lx + 18 + x + 22, ry + 1, s, INK, w - 44 - x - 22);
+        }
+        {
+            int t = fy - 8 - ly - 24, s = t * m / N_SHORT;
+            dsm_round(lx + w - 8, ly + 12 + (t - s) * dsm_ntop / (N_SHORT - m), 4, s, 2, SOFT);
+        }
+    } else if (dsm_sub == SUB_NEWS) {
         int w = W - 2 * lx, m = dsm_nvis();
         dsm_box(lx, ly, w, fy - 8 - ly, 12, RGB(196, 206, 216), WHITE);
         dsm_v_text(MI_UPDATE, c, sizeof c);
@@ -553,7 +602,9 @@ static void dsm_draw(void)
             int f; const char *nm;
             dsm_v_cheat(sel, &nm, &note, &f);
             h = note && note[0] ? note : nm;
-        } else if (!h && dsm_sub == SUB_NEWS)
+        } else if (!h && dsm_sub == SUB_KEYS)
+            h = dsm_v_tr("Up and down show the others. The button held is chosen in Controls, Shortcut button.");
+        else if (!h && dsm_sub == SUB_NEWS)
             h = dsm_v_tr("A downloads and installs it. Your games, saves and options stay.");
         else if (!h && n)
             h = dsm_v_tr(it[sel].help);
@@ -608,13 +659,13 @@ static int dsm_key(int k)
         }
         return DR_STAY;
     }
-    if (dsm_sub == SUB_NEWS) {
-        int m = dsm_nvis(), end = dsm_nline > m ? dsm_nline - m : 0;
+    if (dsm_sub == SUB_NEWS || dsm_sub == SUB_KEYS) {
+        int keys = dsm_sub == SUB_KEYS, m = keys ? (dsm_h - 72 - 8 - 92 - 12) / 32 : dsm_nvis(), all = keys ? N_SHORT : dsm_nline, end = all > m ? all - m : 0;
         dsm_ntop += k == DK_UP ? -1 : k == DK_DOWN ? 1 : k == DK_L || k == DK_LEFT ? 1 - m : k == DK_R || k == DK_RIGHT ? m - 1 : 0;
         dsm_ntop = dsm_ntop < 0 ? 0 : dsm_ntop > end ? end : dsm_ntop;
         if (k == DK_A || k == DK_B) {
             dsm_sub = SUB_NONE;
-            if (k == DK_A) dsm_v_action(MI_INSTALL);
+            if (k == DK_A && !keys) dsm_v_action(MI_INSTALL);
         }
         return DR_STAY;
     }
@@ -644,6 +695,7 @@ static int dsm_key(int k)
     case DK_A:
         if (!n || dsm_v_disabled(id)) break;
         if (id == MI_CHEATS) { dsm_sub = SUB_CHEATS; dsm_ssel = dsm_stop = 0; break; }
+        if (id == MI_KEYS) { dsm_sub = SUB_KEYS; dsm_ntop = 0; break; }
         if (id == MI_BUTTONS) { dsm_sub = SUB_BUTTONS; dsm_ssel = dsm_stop = 0; break; }
         if (id == MI_USER) { dsm_sub = SUB_NAME; dsm_npos = 0; memset(dsm_name, 0, sizeof dsm_name); dsm_v_text(MI_USER, dsm_name, sizeof dsm_name); break; }
         if ((id == MI_RESTART || id == MI_DELLOCAL || id == MI_DEFAULTS) && ask != id) { dsm_ask = id; break; }

@@ -23,7 +23,7 @@ static void dsm_v_text(int id, char *o, int n)
     case MI_APPLY: snprintf(o, n, "This game"); break;
     case MI_USER: snprintf(o, n, "Regis"); break;
     case MI_COLOR: snprintf(o, n, "%d", V[id]); break;
-    case MI_CONTINUE: case MI_RESTART: case MI_CHEATS: case MI_EXIT: case MI_BUTTONS: case MI_DELLOCAL: case MI_DEFAULTS: case MI_BTN_RESET: break;
+    case MI_CONTINUE: case MI_RESTART: case MI_CHEATS: case MI_EXIT: case MI_BUTTONS: case MI_KEYS: case MI_DELLOCAL: case MI_DEFAULTS: case MI_BTN_RESET: break;
     case MI_PENSLOW: snprintf(o, n, "50%%"); break;
     case MI_PENACC: snprintf(o, n, "7"); break;
     case MI_VERSION: snprintf(o, n, "1.0"); break;
