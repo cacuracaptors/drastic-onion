@@ -3,6 +3,7 @@
    - Called from PumpEvents: the emulation thread, at the point where DraStic itself saves when a key asks for it.
    - Written under another name and only then put in the place of the old one: a power cut in the middle keeps the old.
    - Only the time with the game running counts, and nothing is written if no button was pressed since the last one. */
+#include <sys/resource.h>
 #define AS_BUSY (*(volatile uint32_t *)0x083e52f0)     /* DraStic's own: a state is being written */
 static char as_new[MAX_PATH * 2], as_old[MAX_PATH * 2];
 static time_t as_mtime;
@@ -41,6 +42,7 @@ void mmiyoo_autosave_tick(uint32_t keys)
     struct stat st;
     pthread_t th;
     char dir[MAX_PATH * 2], *name;
+    int nice0;
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
     now = (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
@@ -63,10 +65,18 @@ void mmiyoo_autosave_tick(uint32_t keys)
     *name++ = 0;
     played = 0;
     pressed = 0;
-    if (((nds_save_state)FUN_SAVE_STATE)((void *)VAR_SYSTEM, dir, name, NULL, NULL) != 0) return;
-    as_run = 1;
-    if (pthread_create(&th, NULL, as_finish, NULL) == 0) pthread_detach(th);
-    else as_run = 0;
+    /* DraStic writes the file in a thread of its own, which is born with the priority of this one: the lowest, so that
+       it only takes what the game leaves (a heavy game fell to 76% of the speed for a quarter of a second) */
+    nice0 = getpriority(PRIO_PROCESS, 0);
+    setpriority(PRIO_PROCESS, 0, 19);
+    t = (uint32_t)((nds_save_state)FUN_SAVE_STATE)((void *)VAR_SYSTEM, dir, name, NULL, NULL);
+    if (t == 0) {
+        as_run = 1;
+        if (pthread_create(&th, NULL, as_finish, NULL) == 0) pthread_detach(th);
+        else as_run = 0;
+    }
+    setpriority(PRIO_PROCESS, 0, nice0);
+    if (t != 0) return;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     printf(PREFIX"autosave: the game waited %u ms\n", (unsigned)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000) - now);
     nds.state |= NDS_STATE_ASAVE;

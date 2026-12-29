@@ -2296,7 +2296,7 @@ static int read_config(void)
         nds.auto_slot = json_object_get_int(jval);
     }
 
-    nds.auto_save = 0;
+    nds.auto_save = 10;
     json_object_object_get_ex(jfile, JSON_NDS_AUTO_SAVE, &jval);
     if (jval) {
         nds.auto_save = json_object_get_int(jval);
