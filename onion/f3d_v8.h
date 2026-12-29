@@ -162,10 +162,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
-    /* upright pictures (2D games made of polygons): in high resolution two rows show the same texels. Then the ones of the
+#if defined(F3D_Z) && F3D_W == 512
+    /* upright pictures (2D games made of polygons: those that use Z): in high resolution two rows show the same texels. Then the ones of the
        row before are used again, and for that a row like these is fetched whole, hidden pixels too */
     u32 pv_n = 0, pv_u = 0, pv_du = 0;
     s32 pv_v = 0, pv_w0 = 0, pv_dw = 0;
+#endif
     /* The last 8 pixels of a row that ends at the right edge reach into the row below, whose first pixels are read and
        stored back: harmless inside the rows of this call, but the row below the last one can belong to the bin that the
        other core is drawing. That row is drawn in a copy. */
@@ -362,11 +364,15 @@ done_1a:
             vdG = vdupq_n_s16((short)(drg >> 16));
             vdB = vdupq_n_s16((short)dbb);
         }
+#if defined(F3D_Z) && F3D_W == 512
         const int level = !dvv && !gour && !notex, tv = (short)(V0 >> 16) >> 3;
         if (level && pv_n == n && pv_u == (uv0 & 0xffff) && pv_du == (duv & 0xffff) && pv_v == tv && pv_w0 == w0 && pv_dw == dw)
             goto have_tex;
         pv_n = level ? n : 0;
         pv_u = uv0 & 0xffff; pv_du = duv & 0xffff; pv_v = tv; pv_w0 = w0; pv_dw = dw;
+#else
+        const int level = 0;
+#endif
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
         if (!notex || gour) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
@@ -429,7 +435,9 @@ done_1a:
                 tex[k] = d32[a0]; tex[k + 1] = d32[a1]; tex[k + 2] = d32[a2]; tex[k + 3] = d32[a3];
             }
         }
+#if defined(F3D_Z) && F3D_W == 512
 have_tex:
+#endif
         /* pass 3 */
         for (k = 0; k < n; k += 8) {
             uint8x8x4_t T;

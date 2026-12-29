@@ -35,7 +35,7 @@ struct hid {
     u8 le[2048];                             /* by polygon: 1 "nearer or equal", 2 nothing may pass it */
 };
 static struct hid hid_st[2];
-static u32 hid_chk, hid_mism, hid_px;
+static u32 hid_chk, hid_mism, hid_px, hid_ex[8][8];   /* (the check: the first pixels that differ) */
 static struct hid *hid_slot(u8 *rt)          /* each of the two 3D threads has its own render target */
 {
     if (hid_st[0].rt == rt || __sync_bool_compare_and_swap(&hid_st[0].rt, (u8 *)0, rt))
@@ -268,7 +268,14 @@ static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
         bad += (!lo || !(i & 0x3000)) && c[i] != k[i];
     __sync_fetch_and_add(&hid_chk, 1);
     if (bad) {
-        __sync_fetch_and_add(&hid_mism, 1);
+        u32 m = __sync_fetch_and_add(&hid_mism, 1), at = 0;
+        for (i = 0; i < 0x4000 && at == 0; i++)
+            if ((!lo || !(i & 0x3000)) && (c[i] != k[i] || c[i + 0x4000] != k[i + 0x4000]))
+                at = i + 1;
+        if (m < 8 && at--) {
+            hid_ex[m][0] = bin; hid_ex[m][1] = at; hid_ex[m][2] = k[at]; hid_ex[m][3] = c[at];
+            hid_ex[m][4] = k[at + 0x4000]; hid_ex[m][5] = c[at + 0x4000];
+        }
         __sync_fetch_and_add(&hid_px, bad);
     }
 }
@@ -321,4 +328,6 @@ static void hid_write(void *f)
         log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
                    "used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
                    a->held + b->held, a->scans + b->scans, a->cells + b->cells, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
+    for (u32 i = 0; i < 8 && i < hid_mism; i++)
+        log_printf(f, "  bin %u, pixel %u: colour %08x now %08x, depth %08x now %08x\n", hid_ex[i][0], hid_ex[i][1], hid_ex[i][2], hid_ex[i][3], hid_ex[i][4], hid_ex[i][5]);
 }
