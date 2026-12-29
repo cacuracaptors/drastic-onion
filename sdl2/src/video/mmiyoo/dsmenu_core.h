@@ -187,7 +187,7 @@ static const dsm_item pg_screen[] = {
     { MI_LAYOUT, "Layout", "How the two screens are placed. MENU+Left and MENU+Right change it in the game." },
     { MI_ALT, "Second layout", "MENU+A switches between this layout and the one above." },
     { MI_SWAP, "Swap screens", "Which of the two screens takes the main place. Also R2 in the game." },
-    { MI_FILTER, "Filter", "Blur: soft, better when the picture is enlarged. Pixel: sharp squares. Also MENU+B." },
+    { MI_FILTER, "Filter", "For 3D in low resolution: Blur is soft, Pixel shows sharp squares. In high resolution it is always soft. Also MENU+B." },
     { MI_ALPHA, "Small screen opacity", "For the layouts with the small screen over the big one." },
     { MI_BORDER, "Small screen border", "For the layouts with the small screen over the big one." },
     { MI_POSITION, "Small screen corner", "For the layouts with the small screen over the big one." },
@@ -195,36 +195,36 @@ static const dsm_item pg_screen[] = {
     { MI_WALL, "Wallpaper", "The picture around the screens. Also MENU+Y." },
     { MI_SHOWSPEED, "Show speed", "Speed and frames per second in the corner." }, { 0, 0, 0 } };
 static const dsm_item pg_3d[] = {
-    { MI_HIRES, "High-resolution 3D", "3D drawn with 4 times the pixels. Much sharper, and heavier: some games slow down." },
+    { MI_HIRES, "High-resolution 3D", "3D drawn with 4 times the pixels: much sharper. A few scenes may slow down a little." },
     { MI_EDGES, "Outlines", "The dark lines some games draw around objects. Off is a little faster." },
     { MI_THREAD3D, "3D on both cores", "Keep it on: without it the 3D is much slower." },
-    { MI_FIX2D, "Keep the 3D screen", "For games that move the 3D from one screen to the other and flicker." }, { 0, 0, 0 } };
+    { MI_FIX2D, "Keep the 3D screen", "Only for games whose 3D flickers from one screen to the other. Leave it off in the others." }, { 0, 0, 0 } };
 static const dsm_item pg_speed[] = {
-    { MI_SKIPTYPE, "Frameskip", "Automatic: a frame is left out only when the game falls behind." },
-    { MI_SKIPVAL, "Frames to skip", "Automatic: at most this many in a row. Manual: always this many." },
-    { MI_CPU, "CPU clock", "Applied when the menu closes. More is faster and uses more battery." },
-    { MI_FF, "Fast forward", "Frames left out while fast forward is on (MENU+R)." },
-    { MI_SPEED, "Speed limit", "Makes the whole game run slower or faster than the real one." }, { 0, 0, 0 } };
+    { MI_SKIPTYPE, "Frameskip", "Automatic is the best for most games: it skips a frame only when the game falls behind." },
+    { MI_SKIPVAL, "Frames to skip", "Automatic: never skips more than this in a row. Manual: always skips this many." },
+    { MI_CPU, "CPU clock", "Higher is faster and uses more battery. It changes when the menu closes." },
+    { MI_FF, "Fast forward", "How many frames are skipped during fast forward (MENU+R): more is faster." },
+    { MI_SPEED, "Speed limit", "Normal is the speed of the real DS. The others make the whole game slower or faster." }, { 0, 0, 0 } };
 static const dsm_item pg_ctrl[] = {
-    { MI_BUTTONS, "Buttons", "Which button of the console is each button of the DS." },
-    { MI_HOTKEY, "Shortcut button", "The button of the shortcuts (this menu, layout, fast forward...)." },
+    { MI_BUTTONS, "Buttons", "Choose which button of the console does the job of each DS button." },
+    { MI_HOTKEY, "Shortcut button", "The button to hold for the shortcuts: this menu, layout, fast forward..." },
     { MI_ROTATE, "Turn the buttons", "For the layouts with the console held on its side." },
-    { MI_SWAPL, "Swap L and L2", "" },
-    { MI_SWAPR, "Swap R and R2", "" },
-    { MI_PENSCREEN, "Stylus on", "L2 changes between buttons and stylus. This is the screen it touches." },
+    { MI_SWAPL, "Swap L and L2", "L does the job of L2, and L2 the job of L." },
+    { MI_SWAPR, "Swap R and R2", "R does the job of R2, and R2 the job of R." },
+    { MI_PENSCREEN, "Stylus on", "The screen that the stylus touches. L2 changes between buttons and stylus." },
     { MI_PENX, "Stylus speed, sideways", "Hold R to move it slowly." },
     { MI_PENY, "Stylus speed, up and down", "Hold R to move it slowly." },
     { MI_PENIMG, "Stylus picture", "Also MENU+Y with the stylus in use." },
     { MI_MIRROR, "Mirror the touch", "Left becomes right on the touch screen." }, { 0, 0, 0 } };
 static const dsm_item pg_sys[] = {
-    { MI_APPLY, "Keep changes for", "Where the options of the 3D, Speed and System pages are saved." },
-    { MI_DELLOCAL, "Forget this game's own", "This game goes back to the options of all games, next time it opens." },
+    { MI_APPLY, "Keep changes for", "Changes in the 3D, Speed and System pages: for all games, or only for this one." },
+    { MI_DELLOCAL, "Forget this game's own", "Erases the options kept only for this game. Next time it uses those of all games." },
     { MI_LANG, "Menu language", "" },
     { MI_SOUND, "Sound", "" },
     { MI_CHEATSON, "Cheats", "Turns all the cheats on or off." },
     { MI_COMPRESS, "Compress states", "Smaller files, a little slower to save." },
     { MI_SNAPSHOT, "Pictures in states", "Keeps the picture shown in Save state and Load state." },
-    { MI_BACKUP, "Game save in states", "Loading a state also brings back the game's own save of that moment." },
+    { MI_BACKUP, "Game save in states", "Loading a state also puts back the game's own save of that moment, over the newer one." },
     { MI_UNZIP, "Unzip games", "Keeps zipped games unzipped on the card: they open faster and take more room." },
     { MI_USER, "DS: user name", "The name the games see. A to change it." },
     { MI_DSLANG, "DS: language", "The language the games start in. Restart the game to see it." },
