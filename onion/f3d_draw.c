@@ -1,6 +1,6 @@
-/* High-resolution 3D: the polygon drawing (f3d_v5.h, f3d_v8.h) in a file of its own, so that it can be compiled with
-   GCC 14 -O3 (measured on the Mini Plus on 600 polygons recorded in GTA Chinatown Wars: 5% faster than clang 18 -O2)
-   while the rest of libdsfast stays with clang. Any of the two compilers can build it. */
+/* The drawing of the 3D polygons (f3d_v8.h) in a file of its own, so that it can be compiled with GCC -O3 (the Miyoo Mini
+   toolchain's GCC 8.3: faster code than clang's here, measured on polygons recorded in GTA Chinatown Wars) while the rest of
+   libdsfast stays with clang. Any of the two compilers can build it. */
 #include <arm_neon.h>
 typedef unsigned char u8;
 typedef unsigned int u32;
@@ -8,11 +8,8 @@ typedef int s32;
 typedef long long s64;
 typedef unsigned long long u64;
 #define HIDDEN __attribute__((visibility("hidden")))
-HIDDEN int f3d_skip;
 HIDDEN u8 *f3d_le_rt[2];
-HIDDEN volatile u32 f3d_cnt[4];   /* TEST: filled only with -DF3D_PXCOUNT, read by waits.h */
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
-#include "f3d_v5.h"
 #define F3D_W 512                 /* pixels from a row to the next */
 #define F3D_NAME f3d_draw_v8
 #include "f3d_v8.h"
@@ -99,13 +96,13 @@ typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int,
 HIDDEN f3d_xfn f3d_xpick_lo(int v) { return v == 8 ? f3d_ext_lo8 : f3d_ext_lo; }
 HIDDEN f3d_xfn f3d_xpick(int v)
 {
-    return v == 5 ? 0 : v == 8 ? f3d_ext_v8 : f3d_ext_v9;
+    return v == 8 ? f3d_ext_v8 : f3d_ext_v9;
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 HIDDEN f3d_fn f3d_pick_lo(int v) { return v == 8 ? f3d_draw_lo8 : f3d_draw_lo; }
 HIDDEN f3d_fn f3d_pick(int v)
 {
     f3d_v8_init();
-    return v == 5 ? f3d_draw_v5 : v == 8 ? f3d_draw_v8 : f3d_draw_v9;
+    return v == 8 ? f3d_draw_v8 : f3d_draw_v9;
 }
 #include "line2x_draw.h"
