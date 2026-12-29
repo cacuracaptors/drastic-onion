@@ -248,28 +248,73 @@ static void check_mouse_pos(void)
     }
 }
 
-static int get_move_interval(int type)
+/* The stylus moved by the D-pad. Each axis goes up to its speed (nds.pen.xv / yv) in the time given by nds.pen.accel. It is real
+   time: it was clock(), the processor time of all of DraStic's threads, so the same setting was up to twice as fast in a
+   heavy game as in a light one; and the stylus went faster and faster while the D-pad was held, with no limit.
+   A press moves one pixel at once, to aim; the parts of a pixel are kept. dx, dy: -1, 0 or 1. */
+static int pen_axis(int k, int dir, float speed, float dt)
 {
-    float move = 0.0;
-    long yv = nds.pen.yv;
-    long xv = nds.pen.xv;
+    static const float ramp[PEN_ACCEL_MAX + 1] = { 0.0f, 1.0f, 0.8f, 0.6f, 0.5f, 0.4f, 0.32f, 0.25f, 0.18f, 0.12f, 0.07f };
+    static float held[2], part[2];
+    static int was[2];
+    float t0, t1, r = ramp[nds.pen.accel], a;
+    int px;
 
-    if (lower_speed) {
-        yv*= 2;
-        xv*= 2;
+    if (dir != was[k]) {
+        was[k] = dir;
+        held[k] = part[k] = 0.0f;
+        return dir;
     }
-
-    if ((nds.dis_mode == NDS_DIS_MODE_HH0) || (nds.dis_mode == NDS_DIS_MODE_HH1)) {
-        move = ((float)clock() - nds.pen.pre_ticks) / ((type == 0) ? yv : xv);
+    if (dir == 0) {
+        return 0;
+    }
+    t0 = held[k];
+    t1 = held[k] = t0 + dt;
+    if (r <= 0.0f || t0 >= r) {
+        a = dt;
+    }
+    else if (t1 <= r) {
+        a = (t1 * t1 - t0 * t0) / (2.0f * r);
     }
     else {
-        move = ((float)clock() - nds.pen.pre_ticks) / ((type == 0) ? xv : yv);
+        a = (r * r - t0 * t0) / (2.0f * r) + (t1 - r);
     }
+    part[k] += speed * a * (lower_speed ? 0.5f : 1.0f);
+    px = (int)part[k];
+    part[k] -= px;
+    return dir * px;
+}
 
-    if (move <= 0.0) {
-        move = 1.0;
+static float pen_speed(int v)                   /* DS pixels per second: xv 100000 -> 23, 30000 -> 600, 5000 -> 1052 */
+{
+    float n = 21.0f - v / 5000.0f;
+
+    if (n < 1.0f) {
+        n = 1.0f;
     }
-    return (int)(1.0 * move);
+    return 20.0f + 2.58f * n * n;
+}
+
+static int pen_move(int dx, int dy)
+{
+    static uint32_t last;
+    struct timespec ts;
+    uint32_t now;
+    float dt;
+    int mx, my;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    now = (uint32_t)(ts.tv_sec * 1000000u + ts.tv_nsec / 1000);
+    dt = (now - last) / 1000000.0f;
+    last = now;
+    if (dt > 0.05f) {                           /* the menu, a load: not a leap */
+        dt = 0.05f;
+    }
+    mx = pen_axis(0, dx, pen_speed(nds.pen.xv), dt);
+    my = pen_axis(1, dy, pen_speed(nds.pen.yv), dt);
+    evt.mouse.x += mx;
+    evt.mouse.y += my;
+    return dx || dy;
 }
 
 static void release_all_keys(void)
@@ -838,10 +883,6 @@ int EventUpdate(void *data)
                     }
 #endif
                 }
-            
-                if (!(evt.keypad.bitmaps & 0x0f)) {
-                    nds.pen.pre_ticks = clock();
-                }
             }
         }
         SDL_SemPost(event_sem);
@@ -1074,40 +1115,16 @@ void MMIYOO_PumpEvents(_THIS)
                 }
             }
 
-            if (((nds.dis_mode == NDS_DIS_MODE_HH0) || (nds.dis_mode == NDS_DIS_MODE_HH1)) && (nds.keys_rotate == 0)) {
-                if (evt.keypad.bitmaps & (1 << MYKEY_UP)) {
-                    updated = 1;
-                    evt.mouse.x+= get_move_interval(1);
+            {
+                uint32_t b = evt.keypad.bitmaps;
+                int h = ((b >> MYKEY_RIGHT) & 1) - ((b >> MYKEY_LEFT) & 1);
+                int v = ((b >> MYKEY_DOWN) & 1) - ((b >> MYKEY_UP) & 1);
+
+                if (((nds.dis_mode == NDS_DIS_MODE_HH0) || (nds.dis_mode == NDS_DIS_MODE_HH1)) && (nds.keys_rotate == 0)) {
+                    updated = pen_move(-v, h);  /* the console held on its side */
                 }
-                if (evt.keypad.bitmaps & (1 << MYKEY_DOWN)) {
-                    updated = 1;
-                    evt.mouse.x-= get_move_interval(1);
-                }
-                if (evt.keypad.bitmaps & (1 << MYKEY_LEFT)) {
-                    updated = 1;
-                    evt.mouse.y-= get_move_interval(0);
-                }
-                if (evt.keypad.bitmaps & (1 << MYKEY_RIGHT)) {
-                    updated = 1;
-                    evt.mouse.y+= get_move_interval(0);
-                }
-            }
-            else {
-                if (evt.keypad.bitmaps & (1 << MYKEY_UP)) {
-                    updated = 1;
-                    evt.mouse.y-= get_move_interval(1);
-                }
-                if (evt.keypad.bitmaps & (1 << MYKEY_DOWN)) {
-                    updated = 1;
-                    evt.mouse.y+= get_move_interval(1);
-                }
-                if (evt.keypad.bitmaps & (1 << MYKEY_LEFT)) {
-                    updated = 1;
-                    evt.mouse.x-= get_move_interval(0);
-                }
-                if (evt.keypad.bitmaps & (1 << MYKEY_RIGHT)) {
-                    updated = 1;
-                    evt.mouse.x+= get_move_interval(0);
+                else {
+                    updated = pen_move(h, v);
                 }
             }
             check_mouse_pos();

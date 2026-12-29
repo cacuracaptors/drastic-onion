@@ -944,6 +944,7 @@ static u32 mhz_start;
 #define CPU_FILE "config/.dsfast_cpuclock"
 #define TOUCH_FILE "config/.dsfast_touchpad"
 static int *sdl_nds;             /* libSDL2 v1.8 'nds' struct (section 8) */
+static int *sdl_pen_pos, sdl_ours;
 static void settings_save(void)
 {
     /* the clock read right after the last menu, not at exit: something else (a script closing, the system) may
@@ -956,12 +957,14 @@ static void settings_save(void)
             log_fclose(f);
         }
     }
-    /* nds.pen.xv at +0x6f4 holds the X speed (between 10000 and 300000 in the menu): sanity check of the offsets */
-    if (sdl_nds && sdl_nds[0x6f4 / 4] >= 1000 && sdl_nds[0x6f4 / 4] <= 1000000 &&
-        (sdl_nds[0x704 / 4] == 0 || sdl_nds[0x704 / 4] == 1)) {
+    /* our SDL layer gives the address; in the original one nds.pen.xv, at +0x6f4, holds the X speed (between 10000 and 300000
+       in the menu): sanity check of the offsets */
+    if (!sdl_pen_pos && sdl_nds && !sdl_ours && sdl_nds[0x6f4 / 4] >= 1000 && sdl_nds[0x6f4 / 4] <= 1000000)
+        sdl_pen_pos = &sdl_nds[0x704 / 4];
+    if (sdl_pen_pos && (*sdl_pen_pos == 0 || *sdl_pen_pos == 1)) {
         void *f = log_fopen(TOUCH_FILE, "w");
         if (f) {
-            log_printf(f, "%d\n", sdl_nds[0x704 / 4]);
+            log_printf(f, "%d\n", *sdl_pen_pos);
             log_fclose(f);
         }
     }
@@ -2005,6 +2008,7 @@ static void hide_setup(void)
     int *(*get_dm)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_dis_mode");
     int *(*get_nds)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_nds");
     int *(*get_sb)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_show_both");
+    int *(*get_pp)(void) = (int *(*)(void))dlsym((void *)0, "mmiyoo_get_pen_pos");
     u8 *init = (u8 *)dlsym((void *)0, "SDL_Init");
     const char *noeb = getenv("DSFAST_NO_SKIPEB");
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
@@ -2034,6 +2038,9 @@ static void hide_setup(void)
         no_skipeb = 1;
     if (get_sb)
         sdl_both = get_sb();
+    if (get_pp)
+        sdl_pen_pos = get_pp();
+    sdl_ours = get_nds != 0;
     if (get_dm)
         sdl_dis_mode = get_dm();
     if (get_nds)

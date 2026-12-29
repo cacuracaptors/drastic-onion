@@ -4,6 +4,7 @@
   "mode":8,
   "xv":30000,
   "yv":35000,
+  "pen_accel":7,
   "alpha":3,
   "position":0,
   "border":1,

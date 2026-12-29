@@ -216,9 +216,10 @@ static int dm_get(int id, int *lo, int *hi)
     case MI_SWAPL: return nds.swap_l1l2;
     case MI_SWAPR: return nds.swap_r1r2;
     case MI_PENSCREEN: return nds.pen.pos;
-    /* the layer counts time between two pixels: less is faster */
+    /* (kept as the original layer does: less is faster) */
     case MI_PENX: *lo = 1; *hi = 20; return 21 - (nds.pen.xv + 2500) / 5000;
     case MI_PENY: *lo = 1; *hi = 20; return 21 - (nds.pen.yv + 2500) / 5000;
+    case MI_PENACC: *hi = PEN_ACCEL_MAX; return nds.pen.accel;
     case MI_PENIMG: *hi = nds.pen.max - 1; return nds.pen.sel;
     case MI_APPLY: return dm_local;
     case MI_AUTOSAVE: *hi = 4; for (*lo = 4; *lo && DM_MIN[*lo] > nds.auto_save; --*lo) ; off = *lo; *lo = 0; return (int)off;
@@ -260,6 +261,7 @@ static void dm_set(int id, int v)
     case MI_PENSCREEN: nds.pen.pos = v; break;
     case MI_PENX: nds.pen.xv = (21 - v) * 5000; break;
     case MI_PENY: nds.pen.yv = (21 - v) * 5000; break;
+    case MI_PENACC: nds.pen.accel = v; break;
     case MI_PENIMG: nds.pen.sel = v; reload_pen(); break;
     case MI_APPLY: dm_local = v; dm_cfg_dirty = 1; break;
     case MI_AUTOSAVE: nds.auto_save = DM_MIN[v]; break;
@@ -368,6 +370,7 @@ static void dsm_v_text(int id, char *o, int n)
     case MI_COLOR: s = DM_COLOR[v & 15]; break;
     case MI_BMONTH: s = DM_MONTH[(v + 11) % 12]; break;
     case MI_SKIPVAL: case MI_FF: case MI_PENX: case MI_PENY: case MI_BDAY: snprintf(o, n, "%d", v); return;
+    case MI_PENACC: if (!v) { s = "Off"; break; } snprintf(o, n, "%d", v); return;
     case MI_PENIMG: snprintf(o, n, "%d", v + 1); return;
     default: s = v ? "On" : "Off";
     }
@@ -417,7 +420,7 @@ static void dm_defaults(void)
         { MI_ALT, NDS_DIS_MODE_S0 }, { MI_SWAP, 1 }, { MI_FILTER, 1 }, { MI_ALPHA, NDS_ALPHA_MAX - 3 }, { MI_BORDER, 1 }, { MI_POSITION, 0 },
         { MI_OVERLAY, 2 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
         { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
-        { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
+        { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENACC, PEN_ACCEL_DEF }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
         { MI_COMPRESS, 0 }, { MI_SNAPSHOT, 1 }, { MI_BACKUP, 0 }, { MI_CHEATSON, 1 }, { MI_UNZIP, 1 }
     };
     int i, lo, hi;

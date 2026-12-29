@@ -1818,6 +1818,11 @@ static int process_screen(void)
 }
 
 /* Expose SDL internal state pointers so libdsfast stays independent of binary offsets */
+__attribute__((visibility("default"))) int *mmiyoo_get_pen_pos(void)
+{
+    return &nds.pen.pos;
+}
+
 __attribute__((visibility("default"))) int *mmiyoo_get_dis_mode(void)
 {
     return &nds.dis_mode;
@@ -2217,6 +2222,15 @@ static int read_config(void)
         nds.pen.yv = json_object_get_int(jval);
     }
 
+    nds.pen.accel = PEN_ACCEL_DEF;
+    json_object_object_get_ex(jfile, JSON_NDS_PEN_ACCEL, &jval);
+    if (jval) {
+        nds.pen.accel = json_object_get_int(jval);
+        if ((nds.pen.accel < 0) || (nds.pen.accel > PEN_ACCEL_MAX)) {
+            nds.pen.accel = PEN_ACCEL_DEF;
+        }
+    }
+
     json_object_object_get_ex(jfile, JSON_NDS_ALPHA_VALUE, &jval);
     if (jval) {
         nds.alpha.val = json_object_get_int(jval);
@@ -2429,6 +2443,7 @@ static int write_config(void)
     json_object_object_add(jfile, JSON_NDS_SWAP_R1R2, json_object_new_int(nds.swap_r1r2));
     json_object_object_add(jfile, JSON_NDS_PEN_XV, json_object_new_int(nds.pen.xv));
     json_object_object_add(jfile, JSON_NDS_PEN_YV, json_object_new_int(nds.pen.yv));
+    json_object_object_add(jfile, JSON_NDS_PEN_ACCEL, json_object_new_int(nds.pen.accel));
     json_object_object_add(jfile, JSON_NDS_MENU_BG, json_object_new_int(nds.menu.sel));
     json_object_object_add(jfile, JSON_NDS_MENU_CURSOR, json_object_new_int(nds.menu.show_cursor));
     json_object_object_add(jfile, JSON_NDS_AUTO_SAVE, json_object_new_int(nds.auto_save));
