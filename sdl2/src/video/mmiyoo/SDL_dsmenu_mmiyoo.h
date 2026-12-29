@@ -2,6 +2,9 @@
    It takes the place of DraStic's menu() (same thread, at the same point: between two frames), so states, cheats and the
    rest use DraStic's own functions. DraStic r2.5.0.4 only, as every address in detour.h. */
 #include <sys/stat.h>
+#include <spawn.h>
+#include <errno.h>
+#include <sys/wait.h>
 #include "dsmenu_core.h"
 
 #define DS_SYS          0x083f4000u
@@ -40,6 +43,91 @@ extern uint32_t mmiyoo_press(void);
 extern int dtr_fastforward(uint8_t v);
 
 #define DSM_VERSION "1.0"
+
+/* ---- new versions over Wi-Fi: libs/dsfast_update.sh does it and answers in a file (see there) */
+#define UPD_W "/tmp/dsfast_upd"
+enum { UP_NONE, UP_CHECKING, UP_NEWEST, UP_NEWER, UP_GOT, UP_DONE, UP_ERROR };
+static int dm_up, dm_up_pct, dm_up_asked;      /* asked: by the player, not by itself */
+static char dm_up_ver[24], dm_up_line[64];
+static int dm_wifi(void)                       /* Mini Plus and Mini Flip; the Mini (v1 to v4) has none */
+{
+    static int w = -1;
+    FILE *f;
+    int m = 0;
+    if (w >= 0) return w;
+    f = fopen("/tmp/deviceModel", "r");
+    if (f) {
+        if (fscanf(f, "%d", &m) != 1) m = 0;
+        fclose(f);
+    }
+    w = m == 354 || m == 285 || (m == 0 && access("/sys/class/net/wlan0", F_OK) == 0);
+    return w;
+}
+static int dm_up_file(char *o, int n)
+{
+    const char *d = getenv("DSFAST_DIR");
+    snprintf(o, n, "%s/libs/dsfast_update.sh", d ? d : DS_ROOT);
+    return access(o, R_OK) == 0;
+}
+static int dm_up_run(const char *args)         /* without libdsfast, which is for DraStic, and with the lowest priority */
+{
+    extern char **environ;
+    static char *env[128];
+    char p[MAX_PATH], cmd[MAX_PATH * 2], *argv[] = { "sh", "-c", cmd, NULL };
+    int i, n = 0, st;
+    pid_t pid;
+    if (!dm_up_file(p, sizeof(p))) return 0;
+    for (i = 0; environ[i] && n < 127; i++)
+        if (strncmp(environ[i], "LD_PRELOAD=", 11)) env[n++] = environ[i];
+    env[n] = NULL;
+    mkdir(UPD_W, 0755);
+    unlink(UPD_W "/state");
+    snprintf(cmd, sizeof(cmd), "nice -n 19 sh '%s' %s > /dev/null 2>&1 < /dev/null &", p, args);
+    if (posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, env)) return 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) ;
+    dm_up_line[0] = 0;
+    return 1;
+}
+static void dm_up_news(void)
+{
+    static char t[15000];
+    FILE *f = fopen(UPD_W "/notes", "r");
+    int n = 0;
+    if (f) {
+        n = (int)fread(t, 1, sizeof(t) - 1, f);
+        fclose(f);
+    }
+    while (n > 0 && (t[n - 1] == '\n' || (t[n - 1] & 0xc0) == 0x80 || (t[n - 1] & 0xc0) == 0xc0)) n--;   /* no half letter at the end */
+    t[n] = 0;
+    dsm_news_open(t);
+}
+static int dm_up_poll(void)                    /* 1: something to show changed */
+{
+    char l[64] = { 0 }, w[16] = { 0 }, a[24] = { 0 };
+    FILE *f = fopen(UPD_W "/state", "r");
+    if (!f) return 0;
+    if (!fgets(l, sizeof(l), f)) l[0] = 0;
+    fclose(f);
+    if (!l[0] || !strcmp(l, dm_up_line)) return 0;
+    strcpy(dm_up_line, l);
+    sscanf(l, "%15s %23s", w, a);
+    if (!strcmp(w, "checking")) dm_up = UP_CHECKING;
+    else if (!strcmp(w, "got")) { dm_up = UP_GOT; dm_up_pct = atoi(a); if (dm_up_pct > 99) dm_up_pct = 99; }
+    else if (!strcmp(w, "newest")) { dm_up = UP_NEWEST; if (dm_up_asked) dsm_say(dsm_v_tr("This is the newest version.")); }
+    else if (!strcmp(w, "newer")) {
+        dm_up = UP_NEWER;
+        strcpy(dm_up_ver, a);
+        if (dm_up_asked && !dsm_sub) dm_up_news();
+        else if (!dm_up_asked) dsm_say(dsm_v_tr("There is a new version: System page, Check for updates."));
+    } else if (!strcmp(w, "done")) { dm_up = UP_DONE; dsm_say(dsm_v_tr("Installed. It is used from the next time a game opens.")); }
+    else {
+        dm_up = dm_up == UP_GOT ? UP_NEWER : UP_ERROR;
+        if (dm_up_asked)
+            dsm_say(dsm_v_tr(!strcmp(a, "net") ? "There is no Wi-Fi connection." : !strcmp(a, "server") ? "GitHub did not answer. Try again later." :
+                             !strcmp(a, "space") ? "There is not enough room on the card." : "It did not work. The version you had stays."));
+    }
+    return 1;
+}
 
 static uint16_t *dm_game[2], *dm_shot[2];      /* the picture of the game now; of a state */
 static int dm_shot_slot = -1, dm_shot_ok, dm_cfg_dirty, dm_local, dm_reset, dm_cheat_dirty;
@@ -190,6 +278,7 @@ static int dsm_v_hidden(int id)
     case MI_WALL: return nds.theme.max <= 0;
     case MI_PENIMG: return nds.pen.max <= 1;
     case MI_AUTOSAVE: return nds.auto_state <= 0;
+    case MI_UPDATE: return !dm_wifi() || !dm_up_file(b, sizeof(b));
     case MI_DELLOCAL: dm_local_path(b, sizeof(b)); return !dm_exists(b);
     }
     return 0;
@@ -223,6 +312,12 @@ static void dsm_v_text(int id, char *o, int n)
         const uint32_t *w = (const uint32_t *)DS_CFG;
         for (i = 0; i < 10 && i < n - 1 && w[i]; i++) o[i] = w[i] >= 0x20 && w[i] < 0x7f ? (char)w[i] : '?';
         o[i] = 0;
+        return;
+    }
+    if (id == MI_UPDATE) {
+        if (dm_up == UP_CHECKING) snprintf(o, n, "...");
+        else if (dm_up == UP_GOT) snprintf(o, n, "%d%%", dm_up_pct);
+        else if (dm_up == UP_NEWER || dm_up == UP_DONE) snprintf(o, n, "%s", dm_up_ver);
         return;
     }
     if (id == MI_VERSION) { snprintf(o, n, "%s", DSM_VERSION); return; }
@@ -282,7 +377,7 @@ static int dsm_v_ends(int id)
 {
     int lo, hi, v;
     if (id == MI_LANG || (id >= MI_BTN0 && id < MI_BTN0 + N_BTN)) return 0;
-    if (id == MI_VERSION) return 3;
+    if (id == MI_VERSION || id == MI_UPDATE) return 3;
     v = dm_get(id, &lo, &hi);
     if (id == MI_EDGES) v = !v;
     return (v <= lo ? 1 : 0) | (v >= hi ? 2 : 0);
@@ -372,6 +467,16 @@ static int dsm_v_action(int id)
         dm_local = 0;
         dm_cfg_dirty = 0;
         dsm_say(dsm_v_tr("Done. The game uses the options of all games next time."));
+        return DR_STAY;
+    case MI_UPDATE:
+        dm_up_asked = 1;
+        if (dm_up == UP_CHECKING || dm_up == UP_GOT) return DR_STAY;
+        if (dm_up == UP_DONE) { dsm_say(dsm_v_tr("Installed. It is used from the next time a game opens.")); return DR_STAY; }
+        if (dm_up == UP_NEWER) { dm_up_news(); return DR_STAY; }
+        if (dm_up_run("check " DSM_VERSION)) dm_up = UP_CHECKING;
+        return DR_STAY;
+    case MI_INSTALL:
+        if (dm_up == UP_NEWER && dm_up_run("get")) { dm_up = UP_GOT; dm_up_pct = 0; }
         return DR_STAY;
     case MI_DEFAULTS:
         dm_defaults();
@@ -549,7 +654,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
         { MYKEY_UP, DK_UP }, { MYKEY_DOWN, DK_DOWN }, { MYKEY_LEFT, DK_LEFT }, { MYKEY_RIGHT, DK_RIGHT }, { MYKEY_A, DK_A }, { MYKEY_B, DK_B },
         { MYKEY_X, DK_X }, { MYKEY_L1, DK_L }, { MYKEY_R1, DK_R }, { MYKEY_L2, DK_L }, { MYKEY_R2, DK_R }
     };
-    uint32_t prev, now, t0, rep = 0, rep_key = 0, last, m, idle, draws = 0, spent = 0;
+    uint32_t prev, now, t0, rep = 0, rep_key = 0, last, m, idle, polled = 0, draws = 0, spent = 0;
     int i, r = DR_STAY, dirty = 1, menu_down = 0;
     char b[MAX_PATH * 2];
 
@@ -581,6 +686,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
     while (mmiyoo_press()) ;
     prev = mmiyoo_keys();
     idle = last = dm_ms();
+    if (dm_up == UP_NONE && dm_wifi() && access(UPD_W "/asked", F_OK)) dm_up_run("check " DSM_VERSION " auto");   /* once each time the console is on */
     while (r == DR_STAY && dsm_px) {
         if (dirty) {
             t0 = dm_ms();
@@ -616,6 +722,10 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
         if (menu_down && ((prev & ~now) & (1u << MYKEY_MENU))) r = DR_CLOSE;   /* a click on MENU (not the one that opened it) */
         if ((prev & ~now) & rep_key) rep_key = 0;
         if (dm_shot_want && !dirty && t0 - idle > 200) dm_shot_go = dirty = 1;
+        if (t0 - polled > 250) {                                 /* the update */
+            polled = t0;
+            if (dm_up_poll()) dirty = 1;
+        }
         if (prev == now && t0 - last > 5000) {                   /* the clock */
             last = t0;
             dirty = 1;

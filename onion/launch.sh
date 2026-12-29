@@ -1,10 +1,15 @@
 #!/bin/sh
 mydir=$(dirname "$0")
+# RedOnion's optional package keeps this file and its libraries in Emu/NDS/dsfast (DraStic's own launch.sh starts this one);
+# DraStic still runs from Emu/NDS. DSFAST_DIR: where the menu's "Check for updates" puts a new version.
+own=
+[ "$(basename "$mydir")" = dsfast ] && own=dsfast/ && mydir=$(dirname "$mydir")
 cd $mydir
+export DSFAST_DIR=$(pwd)/$own
 
 export HOME=$mydir
 export PATH=$mydir:$PATH
-export LD_LIBRARY_PATH=$mydir/libs:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH=$mydir/${own}libs:$mydir/libs:$LD_LIBRARY_PATH
 export SDL_VIDEODRIVER=mmiyoo
 export SDL_AUDIODRIVER=mmiyoo
 export EGL_VIDEODRIVER=mmiyoo
@@ -163,7 +168,7 @@ if [ -f "$gcfg" ] && [ -f "$glay" ]; then
     case "$lalt" in [0-9] | 1[0-5]) sed -i "s/\"alt\":[0-9]*/\"alt\":$lalt/" $settings ;; esac
 fi
 
-DSFAST_FAST3D="${DSFAST_FAST3D:-3}" LD_PRELOAD="$(pwd)/libs/libdsfast.so${LD_PRELOAD:+:$LD_PRELOAD}" ./drastic "$1"
+DSFAST_FAST3D="${DSFAST_FAST3D:-3}" LD_PRELOAD="$(pwd)/${own}libs/libdsfast.so${LD_PRELOAD:+:$LD_PRELOAD}" ./drastic "$1"
 
 sync
 if [ -f "$gcfg" ] && [ -n "$gmode" ]; then

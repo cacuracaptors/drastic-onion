@@ -17,7 +17,7 @@ enum {
     MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
     MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
     MI_APPLY, MI_DELLOCAL, MI_LANG, MI_SOUND, MI_COMPRESS, MI_SNAPSHOT, MI_BACKUP, MI_CHEATSON, MI_UNZIP,
-    MI_AUTOSAVE, MI_DEFAULTS, MI_VERSION, MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
+    MI_AUTOSAVE, MI_DEFAULTS, MI_UPDATE, MI_INSTALL, MI_VERSION, MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
     MI_BTN_RESET, MI_BTN0,                      /* MI_BTN0 + n: button n */
     MI_CHEAT0 = 1000                            /* + n: line n of the cheats */
 };
@@ -233,6 +233,7 @@ static const dsm_item pg_sys[] = {
     { MI_COLOR, "DS: favourite colour", "The games see it, and it is the colour of this menu." },
     { MI_BMONTH, "DS: birthday, month", "" },
     { MI_BDAY, "DS: birthday, day", "" },
+    { MI_UPDATE, "Check for updates", "Looks for a new version over Wi-Fi. Nothing is installed before you say so." },
     { MI_VERSION, "Version", "github.com/cacuracaptors/drastic-onion" }, { 0, 0, 0 } };
 static const struct { const char *name; const dsm_item *it; } dsm_page[N_PAGES] = {
     { "Game", pg_game }, { "Screen", pg_screen }, { "3D", pg_3d }, { "Speed", pg_speed }, { "Controls", pg_ctrl }, { "System", pg_sys }
@@ -241,9 +242,9 @@ static const char *dsm_btn[] = { "Up", "Down", "Left", "Right", "A", "B", "X", "
 #define N_BTN 12
 
 /* ---- where we are */
-enum { SUB_NONE, SUB_CHEATS, SUB_BUTTONS, SUB_NAME };
+enum { SUB_NONE, SUB_CHEATS, SUB_BUTTONS, SUB_NAME, SUB_NEWS };
 static int dsm_pg, dsm_sel[N_PAGES], dsm_top[N_PAGES], dsm_sub, dsm_ssel, dsm_stop, dsm_ask, dsm_npos;
-static char dsm_msg[96], dsm_name[11];
+static char dsm_msg[200], dsm_name[11];
 static int dsm_list(dsm_item *o)         /* the lines of what is on the screen */
 {
     int n = 0, i;
@@ -264,6 +265,41 @@ static int dsm_list(dsm_item *o)         /* the lines of what is on the screen *
             n++;
         }
     return n;
+}
+/* what is new in the version found: the text of the release, cut in lines of the width of the window */
+static char dsm_news[24000];
+static int dsm_nline, dsm_ntop, dsm_line[600];
+static int dsm_nvis(void) { return (dsm_h - 72 - 8 - 92 - 46) / 30; }
+static void dsm_news_open(const char *text)
+{
+    int max = dsm_w - 28 - 44, i = 0, start = 0, cut = -1;
+    snprintf(dsm_news, sizeof dsm_news, "%s", text);
+    dsm_nline = dsm_ntop = 0;
+    while (dsm_nline < 600) {
+        char c = dsm_news[i];
+        if (c == ' ' || c == '\n' || !c) {
+            dsm_news[i] = 0;
+            if (dsm_tw(DF_M, dsm_news + start) > max && cut >= 0) {     /* the last space that fits ends the line */
+                dsm_news[i] = c;
+                dsm_news[cut] = 0;
+                dsm_line[dsm_nline++] = start;
+                i = start = cut + 1;
+                cut = -1;
+                continue;
+            }
+            if (c != ' ') {
+                dsm_line[dsm_nline++] = start;
+                start = i + 1;
+                cut = -1;
+                if (!c) break;
+            } else {
+                dsm_news[i] = c;
+                cut = i;
+            }
+        }
+        i++;
+    }
+    dsm_sub = SUB_NEWS;
 }
 static void dsm_say(const char *s) { snprintf(dsm_msg, sizeof dsm_msg, "%s", s); }
 
@@ -482,7 +518,21 @@ static void dsm_draw(void)
         int t = lh - 24, s = t * vis / n;
         dsm_round(lx + lw - 6, ly + 12 + (t - s) * *top / (n - vis), 4, s, 2, SOFT);
     }
-    dsm_screens(px, ly, pw, n && !dsm_sub ? it[sel].id : 0, acc);
+    if (dsm_sub == SUB_NEWS) {
+        int w = W - 2 * lx, m = dsm_nvis();
+        dsm_box(lx, ly, w, fy - 8 - ly, 12, RGB(196, 206, 216), WHITE);
+        dsm_v_text(MI_UPDATE, c, sizeof c);
+        snprintf(b, sizeof b, "%s %s", dsm_v_tr("New in version"), c);
+        dsm_text(DF_B, lx + 18, ly + 8, b, acc, w - 36);
+        for (i = 0; i < m && dsm_ntop + i < dsm_nline; i++)
+            dsm_text(DF_M, lx + 18, ly + 42 + i * 30, dsm_news + dsm_line[dsm_ntop + i], INK, w - 40);
+        if (dsm_nline > m) {
+            int t = fy - 8 - ly - 24, s = t * m / dsm_nline;
+            if (s < 12) s = 12;
+            dsm_round(lx + w - 8, ly + 12 + (t - s) * dsm_ntop / (dsm_nline - m), 4, s, 2, SOFT);
+        }
+    } else
+        dsm_screens(px, ly, pw, n && !dsm_sub ? it[sel].id : 0, acc);
     /* foot: what the option does, in the letters of the list (smaller ones are hard to read on the smaller devices): the first
        line has the whole width, the second one shares it with the buttons */
     dsm_fill(0, fy, W, H - fy, WHITE);
@@ -501,7 +551,9 @@ static void dsm_draw(void)
             int f; const char *nm;
             dsm_v_cheat(sel, &nm, &note, &f);
             h = note && note[0] ? note : nm;
-        } else if (!h && n)
+        } else if (!h && dsm_sub == SUB_NEWS)
+            h = dsm_v_tr("A downloads and installs it. Your games, saves and options stay.");
+        else if (!h && n)
             h = dsm_v_tr(it[sel].help);
         if (h) {                               /* two lines at most */
             char l1[240];
@@ -551,6 +603,16 @@ static int dsm_key(int k)
             for (n = (int)strlen(dsm_name); n && dsm_name[n - 1] == ' '; n--) dsm_name[n - 1] = 0;
             if (k == DK_A && dsm_name[0]) dsm_v_action(MI_USER);
             dsm_sub = SUB_NONE;
+        }
+        return DR_STAY;
+    }
+    if (dsm_sub == SUB_NEWS) {
+        int m = dsm_nvis(), end = dsm_nline > m ? dsm_nline - m : 0;
+        dsm_ntop += k == DK_UP ? -1 : k == DK_DOWN ? 1 : k == DK_L || k == DK_LEFT ? 1 - m : k == DK_R || k == DK_RIGHT ? m - 1 : 0;
+        dsm_ntop = dsm_ntop < 0 ? 0 : dsm_ntop > end ? end : dsm_ntop;
+        if (k == DK_A || k == DK_B) {
+            dsm_sub = SUB_NONE;
+            if (k == DK_A) dsm_v_action(MI_INSTALL);
         }
         return DR_STAY;
     }

@@ -194,3 +194,14 @@ Saves as you play, in the state that opens next time: if the battery ends, littl
 Done. All the options are as they came.=Hecho. Todas las opciones están como venían.
 Saved by itself=Guardado solo
 Version=Versión
+Check for updates=Buscar actualizaciones
+Looks for a new version over Wi-Fi. Nothing is installed before you say so.=Busca una versión nueva por Wi-Fi. No se instala nada sin tu permiso.
+New in version=Novedades de la versión
+A downloads and installs it. Your games, saves and options stay.=A la descarga y la instala. Tus juegos, partidas y opciones se quedan.
+This is the newest version.=Esta es la versión más nueva.
+There is a new version: System page, Check for updates.=Hay una versión nueva: página Sistema, Buscar actualizaciones.
+Installed. It is used from the next time a game opens.=Instalada. Se usa la próxima vez que se abra un juego.
+There is no Wi-Fi connection.=No hay conexión Wi-Fi.
+GitHub did not answer. Try again later.=GitHub no respondió. Prueba más tarde.
+There is not enough room on the card.=No hay espacio suficiente en la tarjeta.
+It did not work. The version you had stays.=No funcionó. Sigue la versión que tenías.
