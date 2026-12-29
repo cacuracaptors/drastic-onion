@@ -215,7 +215,7 @@ static const dsm_item pg_ctrl[] = {
     { MI_PENX, "Stylus speed, sideways", "The normal speed, without R." },
     { MI_PENY, "Stylus speed, up and down", "The normal speed, without R." },
     { MI_PENSLOW, "Stylus slow speed", "While R is held, to aim at small things: how much of the normal speed." },
-    { MI_PENACC, "Stylus acceleration", "How soon it reaches its speed: low is better to aim, high answers at once. Off: always at full speed." },
+    { MI_PENACC, "Stylus acceleration", "How soon it reaches the normal speed: low is better to aim, high answers at once. No effect with R." },
     { MI_PENIMG, "Stylus picture", "Also MENU+Y with the stylus in use." },
     { MI_MIRROR, "Mirror the touch", "Left becomes right on the touch screen." }, { 0, 0, 0 } };
 static const dsm_item pg_sys[] = {

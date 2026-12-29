@@ -268,6 +268,13 @@ static int pen_axis(int k, int dir, float speed, float dt)
     if (dir == 0) {
         return 0;
     }
+    if (lower_speed) {                          /* R: always the same speed, to aim; without R it goes on from there */
+        part[k] += speed * nds.pen.slow / 100.0f * dt;
+        held[k] = r * nds.pen.slow / 100.0f;
+        px = (int)part[k];
+        part[k] -= px;
+        return dir * px;
+    }
     t0 = held[k];
     t1 = held[k] = t0 + dt;
     if (r <= 0.0f || t0 >= r) {
@@ -279,7 +286,7 @@ static int pen_axis(int k, int dir, float speed, float dt)
     else {
         a = (r * r - t0 * t0) / (2.0f * r) + (t1 - r);
     }
-    part[k] += speed * a * (lower_speed ? nds.pen.slow / 100.0f : 1.0f);
+    part[k] += speed * a;
     px = (int)part[k];
     part[k] -= px;
     return dir * px;
