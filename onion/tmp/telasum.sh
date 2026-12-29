@@ -1,0 +1,2 @@
+# telasum.sh arquivo nome: intervalos entre mudancas da imagem na tela (atualizacoes) e entre passos do jogo (quadros)
+awk -v N="$2" '/^F/ { if (n++) { d=int(($2-t)/16757+.5); h[d>9?9:d]++; if (d!=pd) r++; pd=d } t=$2 } /^S/ { if (m++) { d=$2-q; s[d>9?9:d]++; if (d!=qd) w++; qd=d } q=$2 } END { printf "%s | tela: %d imagens novas;", N, n; for (i=0;i<10;i++) if (h[i]) printf " %d=%d", i, h[i]; printf "; mudancas de ritmo %d | jogo: %d passos;", r, m; for (i=1;i<10;i++) if (s[i]) printf " %d=%d", i, s[i]; printf "; mudancas %d\n", w }' "$1"
