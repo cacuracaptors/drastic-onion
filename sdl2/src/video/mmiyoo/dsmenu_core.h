@@ -371,7 +371,7 @@ static void dsm_draw(void)
 {
     static const char *hint_n[2][2] = { { "A", "OK" }, { "B", "Back" } };
     unsigned int acc = dsm_accent(), pap = RGB(236, 240, 244), lin = RGB(222, 229, 236);
-    int W = dsm_w, H = dsm_h, x, y, i, n, vis, rh = 36, lx = 14, ly = 92, lw, lh, px, pw = 212, sel, *top, fy = H - 62, bat = -1;
+    int W = dsm_w, H = dsm_h, x, y, i, n, vis, rh = 36, lx = 14, ly = 92, lw, lh, px, pw = 212, sel, *top, fy = H - 72, bat = -1;
     static dsm_item it[64];
     char b[96], c[16];
     dsm_fill(0, 0, W, H, pap);
@@ -480,7 +480,8 @@ static void dsm_draw(void)
         dsm_round(lx + lw - 6, ly + 12 + (t - s) * *top / (n - vis), 4, s, 2, SOFT);
     }
     dsm_screens(px, ly, pw, n && !dsm_sub ? it[sel].id : 0, acc);
-    /* foot: what the option does, the buttons */
+    /* foot: what the option does, in the letters of the list (smaller ones are hard to read on the smaller devices): the first
+       line has the whole width, the second one shares it with the buttons */
     dsm_fill(0, fy, W, H - fy, WHITE);
     dsm_fill(0, fy, W, 2, RGB(196, 206, 216));
     if (dsm_sub == SUB_NAME) {
@@ -500,34 +501,31 @@ static void dsm_draw(void)
         } else if (!h && n)
             h = dsm_v_tr(it[sel].help);
         if (h) {                               /* two lines at most */
-            char l1[200];
-            int max = W - 32 - 170, k = 0, cut = 0;
+            char l1[240];
+            unsigned int fg = dsm_msg[0] ? acc : dsm_mix(SOFT, INK, 6);
+            int max = W - 32, max2 = max, k, cut = 0;
+            for (i = 0; i < 2; i++) max2 -= dsm_tw(DF_M, dsm_v_tr(hint_n[i][1])) + 42;
             snprintf(l1, sizeof l1, "%s", h);
-            if (dsm_tw(DF_S, l1) > max) {
-                char *p = l1;
-                for (k = 0; p[k]; k++)
-                    if (p[k] == ' ') {
-                        p[k] = 0;
-                        if (dsm_tw(DF_S, l1) <= max) cut = k;
-                        p[k] = ' ';
-                        if (dsm_tw(DF_S, l1) > max && cut && k > cut + 40) break;
+            if (dsm_tw(DF_M, l1) > max)
+                for (k = 0; l1[k]; k++)
+                    if (l1[k] == ' ') {
+                        l1[k] = 0;
+                        if (dsm_tw(DF_M, l1) <= max) cut = k;
+                        l1[k] = ' ';
+                        if (cut < k) break;
                     }
-            }
-            if (cut) {
-                l1[cut] = 0;
-                dsm_text(DF_S, 16, fy + 8, l1, dsm_msg[0] ? acc : SOFT, max);
-                dsm_text(DF_S, 16, fy + 30, l1 + cut + 1, dsm_msg[0] ? acc : SOFT, max);
-            } else
-                dsm_text(DF_S, 16, fy + 19, l1, dsm_msg[0] ? acc : SOFT, max);
+            if (cut) l1[cut] = 0;
+            dsm_text(DF_M, 16, fy + 7, l1, fg, max);
+            if (cut) dsm_text(DF_M, 16, fy + 37, l1 + cut + 1, fg, max2);
         }
     }
     x = W - 14;
     for (i = 1; i >= 0; i--) {
         const char *s = dsm_v_tr(hint_n[i][1]);
-        x -= dsm_tw(DF_S, s);
-        dsm_text(DF_S, x, fy + 19, s, SOFT, 0);
+        x -= dsm_tw(DF_M, s);
+        dsm_text(DF_M, x, fy + 37, s, SOFT, 0);
         x -= 28;
-        dsm_badge(x, fy + 32, hint_n[i][0], i ? SOFT : acc);
+        dsm_badge(x, fy + 52, hint_n[i][0], i ? SOFT : acc);
         x -= 14;
     }
 }
