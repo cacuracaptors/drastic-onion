@@ -279,7 +279,7 @@ static int pen_axis(int k, int dir, float speed, float dt)
     else {
         a = (r * r - t0 * t0) / (2.0f * r) + (t1 - r);
     }
-    part[k] += speed * a * (lower_speed ? 0.5f : 1.0f);
+    part[k] += speed * a * (lower_speed ? nds.pen.slow / 100.0f : 1.0f);
     px = (int)part[k];
     part[k] -= px;
     return dir * px;

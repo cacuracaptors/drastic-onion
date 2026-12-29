@@ -257,6 +257,7 @@
 #define JSON_NDS_PEN_YV             "yv"
 #define JSON_NDS_PEN_SEL            "pen"
 #define JSON_NDS_PEN_ACCEL          "pen_accel"
+#define JSON_NDS_PEN_SLOW           "pen_slow"
 #define JSON_NDS_PEN_POS            "touchpad"
 #define JSON_NDS_THEME_SEL          "theme"
 #define JSON_NDS_DIS_MODE           "mode"
@@ -303,6 +304,7 @@
 
 #define PEN_ACCEL_MAX                   10          /* stylus: 0 = always at full speed; 1 slow to 10 quick */
 #define PEN_ACCEL_DEF                   7
+#define PEN_SLOW_DEF                    50
 #define PEN_XV_MIN                      5000
 #define PEN_XV_DEC                      1000
 #define PEN_XV_INC                      1000
@@ -487,6 +489,7 @@ typedef struct _NDS {
         SDL_Surface *img;
         char path[MAX_PATH];
         int accel;
+        int slow;                               /* with R held: % of the speed */
     } pen;
 } NDS;
 

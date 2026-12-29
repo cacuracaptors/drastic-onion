@@ -2222,6 +2222,15 @@ static int read_config(void)
         nds.pen.yv = json_object_get_int(jval);
     }
 
+    nds.pen.slow = PEN_SLOW_DEF;
+    json_object_object_get_ex(jfile, JSON_NDS_PEN_SLOW, &jval);
+    if (jval) {
+        nds.pen.slow = json_object_get_int(jval);
+        if ((nds.pen.slow < 10) || (nds.pen.slow > 90)) {
+            nds.pen.slow = PEN_SLOW_DEF;
+        }
+    }
+
     nds.pen.accel = PEN_ACCEL_DEF;
     json_object_object_get_ex(jfile, JSON_NDS_PEN_ACCEL, &jval);
     if (jval) {
@@ -2443,6 +2452,7 @@ static int write_config(void)
     json_object_object_add(jfile, JSON_NDS_SWAP_R1R2, json_object_new_int(nds.swap_r1r2));
     json_object_object_add(jfile, JSON_NDS_PEN_XV, json_object_new_int(nds.pen.xv));
     json_object_object_add(jfile, JSON_NDS_PEN_YV, json_object_new_int(nds.pen.yv));
+    json_object_object_add(jfile, JSON_NDS_PEN_SLOW, json_object_new_int(nds.pen.slow));
     json_object_object_add(jfile, JSON_NDS_PEN_ACCEL, json_object_new_int(nds.pen.accel));
     json_object_object_add(jfile, JSON_NDS_MENU_BG, json_object_new_int(nds.menu.sel));
     json_object_object_add(jfile, JSON_NDS_MENU_CURSOR, json_object_new_int(nds.menu.show_cursor));
