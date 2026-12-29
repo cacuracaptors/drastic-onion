@@ -78,8 +78,8 @@ measured from outside in the same way (DraStic's own frame counter and the chang
 
 At 1800 MHz the standard one reaches 100%, 99% and 95% in low resolution (37, 25 and 21 pictures/s) and 99%, 80% and 71% in high resolution (20, 16 and 14); 1.0 stays at 100%, with the same pictures per second as above.
 
-In high resolution GTA and that Zelda scene draw a new 3D picture for the screen in sight 30 times a second. The standard launcher
-runs at 1500 MHz.
+In high resolution GTA and that Zelda scene make a new 3D picture for the screen in sight 30 times a second, and
+1.0 does not send the same one twice. The standard launcher runs at 1500 MHz.
 
 With the first versions, in low resolution at 1800 MHz, the recorded Mario Kart DS race had 99.8-99.9% of the refreshes of the
 screen showing exactly the next frame (also at 1600 MHz, the clock of the Mini and the Flip).
