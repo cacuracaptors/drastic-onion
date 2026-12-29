@@ -49,8 +49,9 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
 }
 CLK=1800; export DSFAST_ASYNCCPU=0; cp $D/libdsfast_cpu.so $B/libs/libdsfast.so
 export DSFAST_TELA=1
-for x in ${CASOS2:-1_base 1_pair0 1_rep 1_hold0 1_ovl0 1_tudo0 0_base}; do a=${x%_*}
+for x in ${CASOS2:-1_base 1_hold2 1_rep2 1_rep0}; do a=${x%_*}
     unset DSFAST_PAIR DSFAST_REP DSFAST_HOLD DSFAST_OVL
-    case ${x#*_} in pair0) export DSFAST_PAIR=0 ;; rep) export DSFAST_REP=1 ;; hold0) export DSFAST_HOLD=0 ;; ovl0) export DSFAST_OVL=0 ;; tudo0) export DSFAST_PAIR=0 DSFAST_REP=1 DSFAST_HOLD=0 ;; esac
-    rm -f tela.txt; roda nosso $a "$ST" "$D/st/inicio.dss" $D/st/regis.ir st_$x; mv tela.txt $O/${x}_tela.txt; sh $D/telasum.sh $O/${x}_tela.txt $x >> $L; done
+    case ${x#*_} in hold2) export DSFAST_HOLD=2 ;; rep2) export DSFAST_REP=2 ;; rep0) export DSFAST_REP=0 ;; esac
+    for CLK in ${CLKS2:-1800 1600}; do
+    rm -f tela.txt; roda nosso $a "$ST" "$D/st/inicio.dss" $D/st/regis.ir st_${x}_$CLK; mv tela.txt $O/${x}_${CLK}_tela.txt; sh $D/telasum.sh $O/${x}_${CLK}_tela.txt ${x}_$CLK >> $L; done; done
 exit 0
