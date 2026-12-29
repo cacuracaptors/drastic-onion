@@ -232,3 +232,7 @@ Up, Down=Haut, Bas
 D-pad=Croix
 Up and down show the others. The button held is chosen in Controls, Shortcut button.=Haut et bas montrent les autres. Le bouton à tenir se choisit dans Contrôles.
 This ROM is translated or changed: these are of the original game, and some may not work.=Cette ROM est traduite ou modifiée : ces codes sont ceux du jeu d'origine, certains peuvent échouer.
+Second screen=Second écran
+In high resolution, the other screen in a corner. It takes some speed: only for the lighter games.=En haute résolution, l'autre écran dans un coin. Un peu lourd : pour les jeux les plus légers.
+Small=Petit
+Large=Grand

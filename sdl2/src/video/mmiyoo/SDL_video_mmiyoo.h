@@ -277,6 +277,7 @@
 #define JSON_NDS_MENU_C2            "menu_c2"
 #define JSON_NDS_AUTO_STATE         "auto_state"
 #define JSON_NDS_AUTO_SAVE          "auto_save"
+#define JSON_NDS_SMALL_HIRES        "small_hires"
 #define JSON_NDS_AUTO_SLOT          "auto_slot"
 #define JSON_NDS_HOTKEY             "hotkey"
 #define JSON_NDS_STATES             "states"
@@ -389,6 +390,7 @@ typedef struct _NDS {
     int swap_r1r2;
     int auto_slot;
     int auto_state;
+    int small_hires;           /* the other screen in the corner in high resolution: 0 no, 1 small, 2 larger */
     int auto_save;             /* minutes of play between two saves by itself; 0 = off */
     int keys_rotate;
     int update_screen;

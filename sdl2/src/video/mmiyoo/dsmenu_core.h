@@ -13,7 +13,7 @@ enum { DR_STAY, DR_CLOSE };
 enum {
     MI_NONE, MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESTART, MI_CHEATS, MI_KEYS, MI_EXIT,
     MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
-    MI_HIRES, MI_EDGES, MI_THREAD3D, MI_FIX2D,
+    MI_HIRES, MI_SMALLHI, MI_EDGES, MI_THREAD3D, MI_FIX2D,
     MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
     MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENSLOW, MI_PENACC, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
     MI_APPLY, MI_DELLOCAL, MI_LANG, MI_SOUND, MI_COMPRESS, MI_SNAPSHOT, MI_BACKUP, MI_CHEATSON, MI_UNZIP,
@@ -198,6 +198,7 @@ static const dsm_item pg_screen[] = {
     { MI_SHOWSPEED, "Show speed", "Speed and frames per second in the corner." }, { 0, 0, 0 } };
 static const dsm_item pg_3d[] = {
     { MI_HIRES, "High-resolution 3D", "3D drawn with 4 times the pixels: much sharper. A few scenes may slow down a little." },
+    { MI_SMALLHI, "Second screen", "In high resolution, the other screen in a corner. It takes some speed: only for the lighter games." },
     { MI_EDGES, "Outlines", "The dark lines some games draw around objects. Off is a little faster." },
     { MI_THREAD3D, "3D on both cores", "Keep it on: without it the 3D is much slower." },
     { MI_FIX2D, "Keep the 3D screen", "Only for games whose 3D flickers from one screen to the other. Leave it off in the others." }, { 0, 0, 0 } };

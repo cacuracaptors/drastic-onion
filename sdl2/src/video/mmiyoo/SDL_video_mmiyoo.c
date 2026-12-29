@@ -79,6 +79,8 @@ int TMP_SIZE = 0;
 int DUP_SIZE = 0;
 /* Ping-pong cached CMA screen slots in gfx.dup for zero-copy 1x and 4x capture */
 static void *sdl_disp_ptr[2] = {NULL, NULL};
+static void *sdl_small_ptr = NULL;         /* high resolution: this frame of the other screen, for the corner */
+#define SMALL_BYTES (256 * 192 * 4)
 static uintptr_t dup_base_keep = 0;
 static size_t dup_size_keep = 0;
 int FONT_SIZE = 0;
@@ -1776,6 +1778,16 @@ static int process_screen(void)
                 drt.h = 192;
                 GFX_Copy(nds.screen.pixels[0], srt, drt, nds.screen.pitch[0], 1, rotate);
                 break;
+            case NDS_DIS_MODE_HRES0:
+            case NDS_DIS_MODE_HRES1:
+                if (nds.small_hires && sdl_small_ptr) {
+                    srt.w = 256;
+                    srt.h = 192;
+                    drt.w = (nds.small_hires == 1) ? 170 : 256;
+                    drt.h = (nds.small_hires == 1) ? 128 : 192;
+                    GFX_Copy(sdl_small_ptr, srt, drt, 256 * 4, 1, rotate);
+                }
+                break;
             }
 #endif
         }
@@ -1830,6 +1842,12 @@ __attribute__((visibility("default"))) int *mmiyoo_get_pen_pos(void)
 __attribute__((visibility("default"))) int *mmiyoo_get_dis_mode(void)
 {
     return &nds.dis_mode;
+}
+
+/* libdsfast draws the other screen too while this is not 0 */
+__attribute__((visibility("default"))) int *mmiyoo_get_small_hires(void)
+{
+    return &nds.small_hires;
 }
 
 __attribute__((visibility("default"))) void *mmiyoo_get_nds(void)
@@ -1893,6 +1911,18 @@ void sdl_update_screen(void)
         uint8_t *s0 = (uint8_t *)gfx.dup.virAddr;
         uint8_t *s1 = s0 + (512 * 384 * 4);
 
+        sdl_small_ptr = NULL;
+        if (hres && s0 && nds.small_hires && (hres0 != hres1)) {
+            /* DraStic draws the next frame over it while this one goes to the screen: a copy, in turns (192 KB) */
+            static int turn = 0;
+            void *o = hres1 ? p0 : p1;
+
+            if (o && (bpp == 4)) {
+                turn ^= 1;
+                sdl_small_ptr = s0 + (2 * 512 * 384 * 4) + (turn * SMALL_BYTES);
+                neon_memcpy(sdl_small_ptr, o, SMALL_BYTES);
+            }
+        }
         if (hres && s0 && (frame_bytes <= (512u * 384u * 4u))) {
             /* Point DraStic's active high-res screen at alternating CMA slots to skip 768 KB neon_memcpy */
             uint32_t *pix_reg = (uint32_t *)((hres1 && p1) ? VAR_SDL_SCREEN1_PIXELS : VAR_SDL_SCREEN0_PIXELS);
@@ -2323,6 +2353,16 @@ static int read_config(void)
         nds.auto_slot = json_object_get_int(jval);
     }
 
+    nds.small_hires = 0;
+    json_object_object_get_ex(jfile, JSON_NDS_SMALL_HIRES, &jval);
+    if (jval) {
+        nds.small_hires = json_object_get_int(jval);
+        if ((nds.small_hires < 0) || (nds.small_hires > 2)) {
+            nds.small_hires = 0;
+        }
+        jval = NULL;
+    }
+
     nds.auto_save = 0;
     json_object_object_get_ex(jfile, JSON_NDS_AUTO_SAVE, &jval);
     if (jval) {
@@ -2460,6 +2500,7 @@ static int write_config(void)
     json_object_object_add(jfile, JSON_NDS_PEN_ACCEL, json_object_new_int(nds.pen.accel));
     json_object_object_add(jfile, JSON_NDS_MENU_BG, json_object_new_int(nds.menu.sel));
     json_object_object_add(jfile, JSON_NDS_MENU_CURSOR, json_object_new_int(nds.menu.show_cursor));
+    json_object_object_add(jfile, JSON_NDS_SMALL_HIRES, json_object_new_int(nds.small_hires));
     json_object_object_add(jfile, JSON_NDS_AUTO_SAVE, json_object_new_int(nds.auto_save));
     json_object_object_add(jfile, JSON_NDS_FAST_FORWARD, json_object_new_int(nds.fast_forward));
 
@@ -3970,7 +4011,7 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
             sw_alpha = (e && e[0] == '1') ? 1 : 0;
         }
         if ((nds.alpha.val > 0) && !sw_alpha &&
-            ((nds.dis_mode == NDS_DIS_MODE_VH_T0) || (nds.dis_mode == NDS_DIS_MODE_VH_T1))) {
+            ((nds.dis_mode == NDS_DIS_MODE_VH_T0) || (nds.dis_mode == NDS_DIS_MODE_VH_T1) || (nds.dis_mode > NDS_DIS_MODE_LAST))) {
             hw_alpha = 1;
         }
         else if (nds.alpha.val > 0) {
@@ -5410,7 +5451,7 @@ int MMIYOO_VideoInit(_THIS)
     }
 #endif
 
-    DUP_SIZE = (TMP_SIZE > (2 * 512 * 384 * 4)) ? TMP_SIZE : (2 * 512 * 384 * 4);
+    DUP_SIZE = (TMP_SIZE > (2 * 512 * 384 * 4 + 2 * SMALL_BYTES)) ? TMP_SIZE : (2 * 512 * 384 * 4 + 2 * SMALL_BYTES);
 
     GFX_Init();
     read_config();

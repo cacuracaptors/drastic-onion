@@ -204,6 +204,7 @@ static int dm_get(int id, int *lo, int *hi)
     case MI_ALT: *hi = NDS_DIS_MODE_LAST; return nds.alt_mode;
     case MI_FILTER: return down_scale ? 1 : 0;
     case MI_ALPHA: *hi = NDS_ALPHA_MAX; return NDS_ALPHA_MAX - nds.alpha.val;
+    case MI_SMALLHI: *hi = 2; return nds.small_hires;
     case MI_BORDER: *hi = NDS_BORDER_MAX - 1; return nds.alpha.border;
     case MI_POSITION: *hi = 3; return nds.alpha.pos;
     case MI_OVERLAY: *hi = nds.overlay.max; return nds.overlay.sel >= nds.overlay.max ? 0 : nds.overlay.sel + 1;
@@ -248,6 +249,7 @@ static void dm_set(int id, int v)
     case MI_ALT: nds.alt_mode = v; break;
     case MI_FILTER: down_scale = v; break;
     case MI_ALPHA: nds.alpha.val = NDS_ALPHA_MAX - v; break;
+    case MI_SMALLHI: nds.small_hires = v; break;
     case MI_BORDER: nds.alpha.border = v; break;
     case MI_POSITION: nds.alpha.pos = v; break;
     case MI_OVERLAY: nds.overlay.sel = v ? v - 1 : nds.overlay.max; reload_overlay(); break;
@@ -290,11 +292,12 @@ static int dsm_v_hidden(int id)
 }
 static int dsm_v_disabled(int id)
 {
-    int t = nds.dis_mode == NDS_DIS_MODE_VH_T0 || nds.dis_mode == NDS_DIS_MODE_VH_T1;
+    int t = nds.dis_mode == NDS_DIS_MODE_VH_T0 || nds.dis_mode == NDS_DIS_MODE_VH_T1 || (nds.hres_mode && nds.small_hires);
     switch (id) {
     case MI_LOAD: return 0;
     case MI_CHEATS: return dm_no_cheats();
     case MI_ALT: return nds.hres_mode != 0;
+    case MI_SMALLHI: return !DS_C(C_HIRES);
     case MI_ALPHA: case MI_POSITION: return !t;
     case MI_BORDER: return !t || nds.alpha.val <= 0;
     case MI_SKIPVAL: return !DS_C(C_SKIPTYPE);
@@ -348,6 +351,7 @@ static void dsm_v_text(int id, char *o, int n)
     case MI_SWAP: case MI_SWAPL: case MI_SWAPR: s = v ? "Yes" : "No"; break;
     case MI_FILTER: s = v ? "Pixel" : "Blur"; break;
     case MI_ALPHA: snprintf(o, n, "%d%%", 100 - 10 * nds.alpha.val); return;
+    case MI_SMALLHI: s = v == 2 ? "Large" : v ? "Small" : "No"; break;
     case MI_BORDER: s = BORDER[v]; break;
     case MI_POSITION: s = POS[v]; break;
     case MI_OVERLAY: case MI_WALL:
@@ -424,7 +428,7 @@ static void dm_defaults(void)
 {
     static const struct { short id, v; } D[] = {
         { MI_ALT, NDS_DIS_MODE_S0 }, { MI_SWAP, 1 }, { MI_FILTER, 1 }, { MI_ALPHA, NDS_ALPHA_MAX - 3 }, { MI_BORDER, 1 }, { MI_POSITION, 0 },
-        { MI_OVERLAY, 2 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
+        { MI_OVERLAY, 2 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_SMALLHI, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
         { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
         { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENSLOW, PEN_SLOW_DEF / 5 }, { MI_PENACC, PEN_ACCEL_DEF }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
         { MI_COMPRESS, 0 }, { MI_SNAPSHOT, 1 }, { MI_BACKUP, 0 }, { MI_CHEATSON, 1 }, { MI_UNZIP, 1 }
