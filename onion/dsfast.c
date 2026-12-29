@@ -2858,92 +2858,70 @@ LO_INLINE void f3d_marks(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 *
                 depth[(r << (9 - lo)) + k] &= 0x7fffffff;
         }
 }
+typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
+typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
+extern f3d_zfn f3d_zpick(int v, int lo) __attribute__((visibility("hidden")));
+extern f3d_zxfn f3d_zxpick(int v, int lo) __attribute__((visibility("hidden")));
+static f3d_zfn f3d_zdraw[2];                 /* depth by Z instead of W; high, low resolution */
+static f3d_zxfn f3d_zxdraw[2];
+static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
+/* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
+LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo)
+{
+    int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2);
+    if (!(flags & 8)) {
+        const u32 *zc = flags & 0x10 ? a8 : 0;
+        return ext ? f3d_zxdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, notex, 0, zc, flags & 0x20)
+                   : f3d_zdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, zc, flags & 0x20);
+    }
+    return ext ? (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
+               : (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
+}
+/* -1: DraStic draws it, 0: the usual kinds, 1: the extra ones (toon, no texture, one depth) */
+static int f3d_kind(u8 *rt, u8 *poly, u32 flags)
+{
+    u32 kind = (*(u32 *)(poly + 4) >> 4) & 3, notex = !(flags & 2);
+    if (!(flags & 8)) {
+        if (!f3d_zdraw[0])
+            return -1;
+    } else if ((flags & 0x30) && (flags & 0x30) != 0x30)
+        return -1;
+    if (kind == 3) {                         /* shadows: without texture, one colour, translucent */
+        if ((flags & 7) != 5)
+            return -1;
+    } else if ((kind & 1) || (kind == 2 && notex && !(flags & 4)))
+        return -1;
+    if (!notex && f3d_check(rt, poly, 1))
+        return -1;
+    return kind >= 2 || notex || ((flags & 8) && (flags & 0x30));
+}
 /* all the rows of a polygon, if its kind is drawn here (the same questions as f3d_flush, which also has the test modes) */
 LO_INLINE int f3d_whole(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, u32 a8, const int lo)
 {
-    u32 f4 = flags & 15, kind = (*(u32 *)(poly + 4) >> 4) & 3, *color = (u32 *)(rt + (scan << (11 - lo))), *depth = (u32 *)(rt + 0x10000 + (scan << (11 - lo)));
-    u8 *ids = rt + 0x20000 + (scan << (9 - lo));
-    const u32 *wc = (flags & 0x30) == 0x30 ? (const u32 *)a8 : 0;
-    int gour = !(f4 & 4), alpha = f4 & 1, notex = f4 == 0x0d, any;
-    if (f3d_xdraw && (kind == 2 || notex || wc)) {
-        if ((kind & 1) || ((flags & 0x30) && !wc) || !(f4 >= 0x0d || f4 == 0x0a || f4 == 0x0b) || (!notex && f3d_check(rt, poly, 1)))
-            return 0;
-        any = (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, wc);
-    } else {
-        if ((flags & 0x10) || !(f4 >= 0x0e || f4 == 0x0a || f4 == 0x0b) || f3d_check(rt, poly, 0))
-            return 0;
-        any = (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
-    }
-    if (any && (*(u32 *)(poly + 4) & 0x8000))
+    int ext = f3d_xdraw ? f3d_kind(rt, poly, flags) : -1;
+    if (ext < 0 || ((*(u32 *)(poly + 4) >> 4) & 3) == 3)
+        return 0;
+    if (f3d_go(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), rt + 0x20000 + (scan << (9 - lo)),
+               flags, (const u32 *)a8, ext, lo) && (*(u32 *)(poly + 4) & 0x8000))
         *(u32 *)(rt + 0x24000 + 0xc) = 1;
     return 1;
 }
 LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf, u32 pixels, u32 flags, u32 a8, u32 a9, const int lo)
 {
-    u32 f5 = flags & 31;
-    int why, cs = f5 == 0x0e ? 1 : f5 == 0x0a ? 2 : f5 == 0x0f ? 4 : f5 == 0x0b ? 8 : 0, gour = (cs & 10) != 0, alpha = (cs & 12) != 0;
+    int ext = f3d_xdraw ? f3d_kind(rt, poly, flags) : -1, shadow = ((*(u32 *)(poly + 4) >> 4) & 3) == 3, alpha = flags & 1, gour = !(flags & 4), notex = !(flags & 2);
     u8 *ids = rt + 0x20000 + (scan << (9 - lo));
-    int ext = 0, notex = 0, shadow = 0;
-    const u32 *wc = 0;
-    if (f3d_xdraw && (f3d_mode == 3 || f3d_mode == 4)) {
-        u32 kind = (*(u32 *)(poly + 4) >> 4) & 3, f4 = flags & 15;
-        if ((flags & 0x30) == 0x30)
-            wc = (const u32 *)a8;
-        notex = f4 == 0x0d;
-        shadow = kind == 3 && notex;
-        if ((kind == 2 || notex || wc) && (!(kind & 1) || shadow) && (!(flags & 0x30) || wc) && (f4 >= 0x0d || f4 == 0x0a || f4 == 0x0b)) {
-            ext = 1;
-            gour = !(f4 & 4);
-            alpha = f4 & 1;
-            cs = 1;
-        }
-    }
-    if (!(cs & f3d_cases))
-        cs = 0;
-    if (!lo && f3d_timed && cs && !f3d_check(rt, poly, 0)) {   /* modes 5/6/7: time the flush alone */
-        s64 t0 = mono_us();
-        u32 r, px = 0;
-        for (r = 0; r < height; r++)
-            px += *(unsigned short *)(edge + 1584 + r * 4);
-        if (f3d_mode >= 6) {
-            if ((f3d_mode == 6 ? (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), gour, alpha, ids)
-                               : f3d_draw_0e_neon(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))))) &&
-                (*(u32 *)(poly + 4) & 0x8000))
-                *(u32 *)(rt + 0x24000 + 0xc) = 1;
-        } else
-            ((fl4_fn)(void *)(lo ? fl1_tramp : fl4_tramp))(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
-        __sync_fetch_and_add(&f3d_tus, (u32)(mono_us() - t0));
-        if (!(f3d_tn & 63)) {   /* cost of the stopwatch itself, sampled: 64 empty pairs every 64 calls */
-            s64 a = mono_us(); int q;
-            for (q = 0; q < 64; q++) (void)mono_us();
-            __sync_fetch_and_add(&f3d_tov, (u32)(mono_us() - a));
-        }
-        __sync_fetch_and_add(&f3d_tpx, px);
-        __sync_fetch_and_add(&f3d_tn, 1);
-        return;
-    }
-    if (!lo && f3d_mode == 8) {
-        if (cs && !f3d_check(rt, poly, 0))
-            f3d_dump_call(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
-        else
-            ((fl4_fn)(void *)(lo ? fl1_tramp : fl4_tramp))(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
-        return;
-    }
-    if (!cs || (why = notex ? 0 : f3d_check(rt, poly, ext))) {
-        F3D_COUNT(cs ? f3d_why[why & 7]++ : f3d_other++);
+    if (ext < 0) {
+        F3D_COUNT(f3d_other++);
         ((fl4_fn)(void *)(lo ? fl1_tramp : fl4_tramp))(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         return;
     }
-    if (f3d_mode == 1 || f3d_mode == 3 || (f3d_xsamp && (!ext || __sync_fetch_and_add(&f3d_xsn, 1) % f3d_xsamp))) {
+    if (f3d_mode == 3 || (f3d_xsamp && (!ext || __sync_fetch_and_add(&f3d_xsn, 1) % f3d_xsamp))) {
+        u32 *color = (u32 *)(rt + (scan << (11 - lo))), *depth = (u32 *)(rt + 0x10000 + (scan << (11 - lo)));
         if (shadow)
-            f3d_marks(rt, edge, poly, scan, height, (u32 *)(rt + 0x10000 + (scan << (11 - lo))), lo);
-        if ((ext ? (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), gour, alpha, ids, notex, wc)
-                 : f3d_mode >= 3 ? (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), gour, alpha, ids)
-                           : f3d_draw_0e(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))))) &&
-            (*(u32 *)(poly + 4) & 0x8000))
+            f3d_marks(rt, edge, poly, scan, height, depth, lo);
+        if (f3d_go(rt, edge, poly, height, color, depth, ids, flags, (const u32 *)a8, ext, lo) && (*(u32 *)(poly + 4) & 0x8000))
             *(u32 *)(rt + 0x24000 + 0xc) = 1;
         F3D_COUNT(f3d_fast++);
-        F3D_COUNT(alpha ? f3d_acnt[(flags & 31) == 0x0b]++ : 0);
         return;
     }
     {   /* check: ours into a copy of the rows, then the original, then compare whole rows */
@@ -2971,12 +2949,7 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
             st1 = *(u32 *)(rt + 0x24008);
             *(u32 *)(rt + 0x24008) = st0;
         }
-        if (ext)
-            (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, c, d, gour, alpha, ic, notex, wc);
-        else if (f3d_mode == 4)
-            (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, c, d, gour, alpha, ic);
-        else
-            f3d_draw_0e(rt, edge, poly, height, c, d);
+        f3d_go(rt, edge, poly, height, c, d, ic, flags, (const u32 *)a8, ext, lo);
         ((fl4_fn)(void *)(lo ? fl1_tramp : fl4_tramp))(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         for (i = 0; i < (bytes >> 2); i++)
             if (c[i] != rc[i] || d[i] != rd[i]) {
@@ -3015,8 +2988,15 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
             __sync_fetch_and_add(&f3d_aw[(flags & 31) == 0x0b], bad);
         }
         __sync_fetch_and_add(&f3d_vcalls, 1);
+        if (!(flags & 8)) {
+            u32 ib = 0;
+            for (i = 0; alpha && i < (height << (9 - lo)); i++)
+                ib += ic[i] != ids[i];
+            __sync_fetch_and_add(&f3d_zn[flags & 7][!!ext], 1);
+            __sync_fetch_and_add(&f3d_zbad[flags & 7][!!ext], bad + ib);
+        }
         if (ext) {
-            u32 q = shadow ? 6 + !!(*(u32 *)(poly + 4) & 0x3f000000) : notex ? 0 : wc ? 1 : 2 + gour + 2 * alpha, ib = st1 != *(u32 *)(rt + 0x24008);
+            u32 q = shadow ? 6 + !!(*(u32 *)(poly + 4) & 0x3f000000) : notex ? 0 : (flags & 0x30) ? 1 : 2 + gour + 2 * alpha, ib = st1 != *(u32 *)(rt + 0x24008);
             for (i = 0; alpha && i < (height << (9 - lo)); i++)
                 ib += ic[i] != ids[i];
             __sync_fetch_and_add(&f3d_xn[q], 1);
@@ -3282,6 +3262,13 @@ static void f3d_setup(void)
         f3d_xoff = getenv("DSFAST_F3DX") && getenv("DSFAST_F3DX")[0] == '0';
         f3d_xdraw = f3d_xoff ? 0 : f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
+        if (!getenv("DSFAST_F3DZ") && f3d_ver >= 8) {
+            int lo;
+            for (lo = 0; lo < 2; lo++) {
+                f3d_zdraw[lo] = f3d_zpick(f3d_ver, lo);
+                f3d_zxdraw[lo] = f3d_zxpick(f3d_ver, lo);
+            }
+        }
     }
     f3d_timed = f3d_mode >= 5 && f3d_mode <= 7;
     { char *k = getenv("DSFAST_F3DCASES"); if (k) { f3d_cases = 0; for (; *k; k++) f3d_cases |= *k == 'e' ? 1 : *k == 'a' ? 2 : *k == 'f' ? 4 : *k == 'b' ? 8 : 0; } }
@@ -3353,6 +3340,9 @@ static void f3d_write(void)
         log_printf(f, "stopwatch: %u ns per mono_us() call (2 per timed flush)\n", f3d_tn ? (u32)((float)f3d_tov * 1000.0f / (float)((f3d_tn / 64 + 1) * 65)) : 0);
     if (f3d_mode == 8)
         log_printf(f, "recorded %u calls, %u bytes\n", f3d_dn, f3d_dbytes);
+    for (i = 0; i < 16; i++)
+        if (f3d_zn[i >> 1][i & 1])
+            log_printf(f, "Z depth, kind %u%s: checked %u calls, different %u\n", i >> 1, i & 1 ? " extra" : "", f3d_zn[i >> 1][i & 1], f3d_zbad[i >> 1][i & 1]);
     log_printf(f, "differing words: color %u, depth only bit 30 %u, depth other %u; in fog polygons %u; fog calls checked %u\n",
                f3d_cbad, f3d_d30, f3d_dother, f3d_badfog, f3d_vfog);
     for (i = 0; i < 8 && i < f3d_log_n; i++)

@@ -21,6 +21,28 @@ static void f3d_v8_init(void)
    0.05 n (dw / w)^2 <= 0.05 / n pixels off (1/100 of a pixel), and exact at both ends. F3D_NAME: the function's name; F3D_ST4: the full group stored with vst4 (bench only) */
 /* alpha (flags 0x0f / 0x0b): as render_polygon_alpha_blend (or alpha_pass when DISP3DCNT bit 3 is off), alpha_id_test
    and alpha_combine[_depth][_fog]; ids = the polygon-id byte plane of the first row (rows of 512) */
+/* the depth of 8 (4) pixels: W, along the perspective step; or, for games that use the DS's Z (F3D_Z: Castlevania Dawn of
+   Sorrow...), in equal steps, as render_polygon_interpolate_z does: (z << 30) + k * (dz * (2^30 / n) + (dz < 0 ? 2^30 - 1 : 0)) */
+#undef F3D_DEPTH8
+#undef F3D_DEPTH4
+#ifdef F3D_Z
+#define F3D_DEPTH8 \
+            if (zflat) \
+                w_0 = w_1 = vw0; \
+            else { \
+                w_0 = vcombine_s32(vshrn_n_s64(Z0, 30), vshrn_n_s64(Z1, 30)); \
+                w_1 = vcombine_s32(vshrn_n_s64(Z2, 30), vshrn_n_s64(Z3, 30)); \
+                Z0 = vaddq_s64(Z0, Z8); Z1 = vaddq_s64(Z1, Z8); Z2 = vaddq_s64(Z2, Z8); Z3 = vaddq_s64(Z3, Z8); \
+            }
+#define F3D_DEPTH4 \
+            w_0 = zflat ? vw0 : vcombine_s32(vshrn_n_s64(Z0, 30), vshrn_n_s64(Z1, 30));
+#else
+#define F3D_DEPTH8 \
+            w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0); \
+            w_1 = vaddq_s32(vqdmulhq_s32(vdw4, c1), vw0);
+#define F3D_DEPTH4 \
+            w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0);
+#endif
 /* pass 1a for 8 (4) pixels, from c0, c1 = (s16)t << 16: w, depth test, depth value to write */
 #undef F3D_ROWS
 #define F3D_ROWS(type, name, g) type name[520] __attribute__((aligned(16)))
@@ -29,8 +51,7 @@ static void f3d_v8_init(void)
             int32x4_t w_0, w_1; \
             uint32x4_t db0 = vld1q_u32(dp + k), db1 = vld1q_u32(dp + k + 4), m0, m1, z0, z1; \
             vst1q_s16(ts + k, vcombine_s16(vshrn_n_s32(c0, 16), vshrn_n_s32(c1, 16))); \
-            w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0); \
-            w_1 = vaddq_s32(vqdmulhq_s32(vdw4, c1), vw0); \
+            F3D_DEPTH8 \
             z0 = vandq_u32(db0, m24); \
             z1 = vandq_u32(db1, m24); \
             if (eq) { \
@@ -52,7 +73,7 @@ static void f3d_v8_init(void)
             int32x4_t w_0; \
             uint32x4_t z0 = vandq_u32(vld1q_u32(dp + k), m24), m0; \
             vst1_s16(ts + k, vshrn_n_s32(c0, 16)); \
-            w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0); \
+            F3D_DEPTH4 \
             if (eq) \
                 m0 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_0, vreinterpretq_s32_u32(z0)))), c100); \
             else if (le) \
@@ -65,6 +86,9 @@ static void f3d_v8_init(void)
 static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int gour, int alpha, u8 *ids
 #ifdef F3D_EXT
                     , int notex, const u32 *wc   /* no texture (0x0d); one depth for the whole polygon (flags 0x30) */
+#endif
+#ifdef F3D_Z
+                    , const u32 *zc, int wconst  /* one Z for the whole polygon (flags 0x10); one W: equal steps (flags 0x20) */
 #endif
                     )
 {
@@ -144,7 +168,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     for (r = 0; r < height; r++, color += F3D_W, depth += F3D_W, ids += F3D_W) {
         u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
         s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
-#ifdef F3D_EXT
+#if defined(F3D_EXT) && !defined(F3D_Z)
         if (wc) {
             w0 = (s32)*wc;
             dw = 0;
@@ -153,7 +177,17 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         float w0f = (float)w0, dwf = (float)dw, nw = (float)(s32)(w0 + dw) * (float)(s32)n;
         float32x4_t den0, den1, num0, num1, d8 = vdupq_n_f32(8.0f * dwf), n8 = vdupq_n_f32(8.0f * w0f);
         int32x4_t vdw4 = vdupq_n_s32(dw);
+#ifdef F3D_Z
+        s32 z0 = zc ? (s32)*zc : *(s32 *)(edge + 0x160 + r * 4), dz = zc ? 0 : *(s32 *)(edge + 0x210 + r * 4);
+        int zflat = !dz;
+        int32x4_t vw0 = vdupq_n_s32(z0);
+        s64 zs = n && dz ? (s64)dz * ((const s32 *)0x0aedf120)[n] + (dz < 0 ? 0x3fffffff : 0) : 0, zb = (s64)((u64)(u32)z0 << 30);
+        int64x2_t Z0 = vcombine_s64(vcreate_s64((u64)zb), vcreate_s64((u64)(zb + zs))), Z1 = vaddq_s64(Z0, vdupq_n_s64(2 * zs)),
+                  Z2 = vaddq_s64(Z0, vdupq_n_s64(4 * zs)), Z3 = vaddq_s64(Z0, vdupq_n_s64(6 * zs)), Z8 = vdupq_n_s64(8 * zs);
+        (void)vdw4;
+#else
         int32x4_t vw0 = vdupq_n_s32(w0);
+#endif
         uint32x4_t rowany = vdupq_n_u32(0);
         u32 *cp = color + x0, *dp = depth + x0, k;
         u8 *ip = ids + x0;
@@ -171,8 +205,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
                     vst1_u8(ei + k, vld1_u8(ip + k));
             cp = ec; dp = ed; ip = ei;
         }
-#ifdef F3D_EXT
+#if defined(F3D_EXT) || defined(F3D_Z)
+#ifdef F3D_Z
+        if (wconst) {
+#else
         if (wc) {   /* t in equal steps (render_polygon_setup_perspective_steps_w_constant) */
+#endif
             static const s32 kk[4] = { 0, 1, 2, 3 };
             s32 st = ((const s32 *)0x0aee0520)[n];
             int32x4_t T0 = vmulq_n_s32(vld1q_s32(kk), st), T1 = vaddq_s32(T0, vdupq_n_s32(4 * st)), D = vdupq_n_s32(8 * st),
@@ -248,7 +286,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             c0 = vshlq_n_s32(vcvtq_n_s32_f32(vmulq_f32(num0, e0), 15), 16);
             F3D_1A_TAIL
         }
-#if defined(F3D_PERSP) || defined(F3D_EXT)
+#if defined(F3D_PERSP) || defined(F3D_EXT) || defined(F3D_Z)
 done_1a:
 #endif
         /* pixels past the end of the row: never drawn */
@@ -329,7 +367,7 @@ done_1a:
             vdB = vdupq_n_s16((short)dbb);
         }
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
-        if (!(f3d_skip & 1) && !notex) for (k = 0; k < n; k += 8) {
+        if (!(f3d_skip & 1) && (!notex || gour)) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
             if (gour) {
                 vst1_u8(crb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_s16(vdR, t))), 3));
@@ -349,6 +387,8 @@ done_1a:
                 }
 #endif
             }
+            if (notex)
+                continue;
             uint8x8_t mb = vld1_u8(msk + k);
             int16x8_t m16 = vmovl_s8(vreinterpret_s8_u8(mb));
             uint32x4_t m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(m16))), m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(m16)));

@@ -47,8 +47,9 @@ static inline __attribute__((always_inline)) void hid_box(const u8 *p, const u8 
 {
     u32 i, n = *(const u32 *)(p + 8) & 15, x0 = 0xffff, x1 = 0, y0 = 0xffff, y1 = 0, w0 = 0xffffffffu, w1 = 0;
     const u8 *v = verts + (u32)*(const unsigned short *)(p + 18) * 16;
+    const int z = !(p[9] & 8);               /* depth by Z, not by W */
     for (i = 0; i < n; i++, v += 16) {
-        u32 w = *(const u32 *)v, x = *(const unsigned short *)(v + 4), y = *(const unsigned short *)(v + 6);
+        u32 w = z ? (u32)*(const unsigned short *)(v + 8) << 9 : *(const u32 *)v, x = *(const unsigned short *)(v + 4), y = *(const unsigned short *)(v + 6);
         if (x < x0) x0 = x;
         if (x > x1) x1 = x;
         if (y < y0) y0 = y;
@@ -63,8 +64,10 @@ static int hid_fixed(const u8 *p)            /* must keep its place */
 {
     u32 a = *(const u32 *)(p + 4), w, h;
     const u8 *tc = *(u8 *const *)(p + 0xc);
-    if ((a & 0x4010) || !tc || !(p[9] & 8))
+    if ((a & 0x4010) || (p[9] & 0x40))       /* (0x40: upright rectangles, drawn by DraStic without the usual steps) */
         return 1;
+    if (!tc)
+        return (a & 0x20) != 0;
     w = *(const unsigned short *)(tc + 0x24);
     h = *(const unsigned short *)(tc + 0x26);
     return !w || !h || (w & (w - 1)) || (h & (h - 1));
@@ -191,7 +194,7 @@ static inline __attribute__((always_inline)) void hid_polygon(u8 *rt, u8 *poly, 
         s->seen++;
         if (s->n >= (u32)hid_k && s->dirty_y0 <= s->dirty_y1)
             hid_scan(s);
-        if ((poly[9] & 8) && ((a >> 4) & 3) != 3) {          /* w-buffer, not a shadow */
+        if (((a >> 4) & 3) != 3) {           /* (shadows also mark what is behind) */
             w = b.w0 > HID_GAP(b.w0) ? b.w0 - HID_GAP(b.w0) : 0;
             for (y = y0; y <= y1; y++)
                 for (x = x0; x <= x1; x++)
