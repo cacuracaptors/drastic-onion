@@ -417,7 +417,7 @@ static void dm_defaults(void)
         { MI_ALT, NDS_DIS_MODE_S0 }, { MI_SWAP, 1 }, { MI_FILTER, 1 }, { MI_ALPHA, NDS_ALPHA_MAX - 3 }, { MI_BORDER, 1 }, { MI_POSITION, 0 },
         { MI_OVERLAY, 2 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
         { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
-        { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 2 }, { MI_SOUND, 1 },
+        { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
         { MI_COMPRESS, 0 }, { MI_SNAPSHOT, 1 }, { MI_BACKUP, 0 }, { MI_CHEATSON, 1 }, { MI_UNZIP, 1 }
     };
     int i, lo, hi;

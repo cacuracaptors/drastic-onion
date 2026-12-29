@@ -49,7 +49,8 @@ New functions in the System page (1.0):
   and with A downloads and installs it. The connection is checked with Mozilla's list of certificates and the zip with the SHA-256
   that GitHub gives; if anything fails, the version there stays. The new one is used from the next time a game opens. Once
   each time the console is on, opening the menu looks by itself and only tells. Pre-releases are not offered.
-- **Save by itself**: every 10 minutes of play (5, 15, 30 or off) the automatic state is written again (14-17 ms).
+- **Save by itself** (off unless turned on): every 5, 10, 15 or 30 minutes of play the automatic state is written again. The
+  game waits 14-17 ms, and a heavy one may slow down for a moment while the card is written.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
 `launch.sh` works both in `Emu/NDS` and, as RedOnion's optional package has it, in `Emu/NDS/dsfast` with its `libs` beside it;
