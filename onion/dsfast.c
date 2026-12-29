@@ -3703,6 +3703,8 @@ static void ar_write(void *f)
                ar_n_cpu_forced, ar_cpu_on ? "" : " (off: DSFAST_ASYNCCPU=0)");
 }
 
+#include "state.h"
+
 /* Programs started by DraStic (the SDL layer runs fbset at start to choose its screen layout) inherit LD_PRELOAD and
    would load this library too. Its ioctl/usleep/pthread_create wrappers look up the real functions with dlsym, and
    a program without libdl (busybox fbset, ls) then stops with "undefined symbol: dlsym": fbset printed nothing, the
