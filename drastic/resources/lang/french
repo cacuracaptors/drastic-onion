@@ -24,6 +24,7 @@ Swap screens=Inverser les écrans
 Which of the two screens takes the main place. Also R2 in the game.=Lequel des deux écrans prend la place principale. Aussi R2 en jeu.
 Filter=Filtre
 For 3D in low resolution: Blur is soft, Pixel shows sharp squares. In high resolution it is always soft. Also MENU+B.=Pour la 3D en basse résolution : doux, ou pixels nets. En haute résolution, toujours doux. Aussi MENU+B.
+Small screen size=Taille du petit écran
 Small screen opacity=Opacité du petit
 Small screen border=Bord du petit
 Small screen corner=Coin du petit
@@ -234,5 +235,3 @@ Up and down show the others. The button held is chosen in Controls, Shortcut but
 This ROM is translated or changed: these are of the original game, and some may not work.=Cette ROM est traduite ou modifiée : ces codes sont ceux du jeu d'origine, certains peuvent échouer.
 Second screen=Second écran
 In high resolution, the other screen in a corner. It takes some speed: only for the lighter games.=En haute résolution, l'autre écran dans un coin. Un peu lourd : pour les jeux les plus légers.
-Small=Petit
-Large=Grand

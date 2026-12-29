@@ -12,7 +12,7 @@ enum { DK_UP, DK_DOWN, DK_LEFT, DK_RIGHT, DK_A, DK_B, DK_X, DK_L, DK_R };
 enum { DR_STAY, DR_CLOSE };
 enum {
     MI_NONE, MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESTART, MI_CHEATS, MI_KEYS, MI_EXIT,
-    MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
+    MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_SMALLSIZE, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
     MI_HIRES, MI_SMALLHI, MI_EDGES, MI_THREAD3D, MI_FIX2D,
     MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
     MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENSLOW, MI_PENACC, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
@@ -190,6 +190,7 @@ static const dsm_item pg_screen[] = {
     { MI_ALT, "Second layout", "MENU+A switches between this layout and the one above." },
     { MI_SWAP, "Swap screens", "Which of the two screens takes the main place. Also R2 in the game." },
     { MI_FILTER, "Filter", "For 3D in low resolution: Blur is soft, Pixel shows sharp squares. In high resolution it is always soft. Also MENU+B." },
+    { MI_SMALLSIZE, "Small screen size", "For the layouts with the small screen over the big one." },
     { MI_ALPHA, "Small screen opacity", "For the layouts with the small screen over the big one." },
     { MI_BORDER, "Small screen border", "For the layouts with the small screen over the big one." },
     { MI_POSITION, "Small screen corner", "For the layouts with the small screen over the big one." },

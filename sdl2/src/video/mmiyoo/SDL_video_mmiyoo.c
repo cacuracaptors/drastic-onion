@@ -80,6 +80,7 @@ int DUP_SIZE = 0;
 /* Ping-pong cached CMA screen slots in gfx.dup for zero-copy 1x and 4x capture */
 static void *sdl_disp_ptr[2] = {NULL, NULL};
 static void *sdl_small_ptr = NULL;         /* high resolution: this frame of the other screen, for the corner */
+static const int SMALL_W[] = { 170, 200, 221, 256 }, SMALL_H[] = { 128, 150, 166, 192 };
 #define SMALL_BYTES (512 * 384 * 4)
 static uint8_t *small_vir = NULL;          /* two pictures of it, in turns, as the big screen has: nothing is copied */
 static MI_PHY small_phy = 0;
@@ -1818,8 +1819,8 @@ static int process_screen(void)
                 if (nds.small_hires && sdl_small_ptr) {
                     srt.w = 512;
                     srt.h = 384;
-                    drt.w = (nds.small_hires == 1) ? 170 : 256;
-                    drt.h = (nds.small_hires == 1) ? 128 : 192;
+                    drt.w = SMALL_W[nds.small_size];
+                    drt.h = SMALL_H[nds.small_size];
                     GFX_Copy(sdl_small_ptr, srt, drt, 512 * 4, 1, rotate);
                 }
                 break;
@@ -2417,10 +2418,16 @@ static int read_config(void)
     json_object_object_get_ex(jfile, JSON_NDS_SMALL_HIRES, &jval);
     if (jval) {
         nds.small_hires = json_object_get_int(jval);
-        if ((nds.small_hires < 0) || (nds.small_hires > 2)) {
-            nds.small_hires = 0;
+        nds.small_hires = nds.small_hires != 0;
+    }
+
+    nds.small_size = 0;
+    json_object_object_get_ex(jfile, JSON_NDS_SMALL_SIZE, &jval);
+    if (jval) {
+        nds.small_size = json_object_get_int(jval);
+        if ((nds.small_size < 0) || (nds.small_size > 3)) {
+            nds.small_size = 0;
         }
-        jval = NULL;
     }
 
     nds.auto_save = 0;
@@ -2561,6 +2568,7 @@ static int write_config(void)
     json_object_object_add(jfile, JSON_NDS_MENU_BG, json_object_new_int(nds.menu.sel));
     json_object_object_add(jfile, JSON_NDS_MENU_CURSOR, json_object_new_int(nds.menu.show_cursor));
     json_object_object_add(jfile, JSON_NDS_SMALL_HIRES, json_object_new_int(nds.small_hires));
+    json_object_object_add(jfile, JSON_NDS_SMALL_SIZE, json_object_new_int(nds.small_size));
     json_object_object_add(jfile, JSON_NDS_AUTO_SAVE, json_object_new_int(nds.auto_save));
     json_object_object_add(jfile, JSON_NDS_FAST_FORWARD, json_object_new_int(nds.fast_forward));
 
@@ -4172,8 +4180,8 @@ int GFX_Copy(const void *pixels, SDL_Rect srcrect, SDL_Rect dstrect, int pitch, 
 
         switch (nds.dis_mode) {
         case NDS_DIS_MODE_VH_T0:
-            dstrect.w = 170;
-            dstrect.h = 128;
+            dstrect.w = (hw_alpha || (nds.alpha.val <= 0)) ? SMALL_W[nds.small_size] : 170;   /* (the CPU blend knows one size) */
+            dstrect.h = (hw_alpha || (nds.alpha.val <= 0)) ? SMALL_H[nds.small_size] : 128;
             if ((nds.alpha.val > 0) && !hw_alpha) {
                 srcrect.w = dstrect.w;
                 srcrect.h = dstrect.h;
