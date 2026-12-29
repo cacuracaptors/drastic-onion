@@ -248,6 +248,7 @@
 #define NDS_STATE_QSAVE             1
 #define NDS_STATE_QLOAD             2
 #define NDS_STATE_FF                4
+#define NDS_STATE_ASAVE             8
 
 #define NDS_SCALE_BLUR              0
 #define NDS_SCALE_PIXEL             1
@@ -273,6 +274,7 @@
 #define JSON_NDS_MENU_C1            "menu_c1"
 #define JSON_NDS_MENU_C2            "menu_c2"
 #define JSON_NDS_AUTO_STATE         "auto_state"
+#define JSON_NDS_AUTO_SAVE          "auto_save"
 #define JSON_NDS_AUTO_SLOT          "auto_slot"
 #define JSON_NDS_HOTKEY             "hotkey"
 #define JSON_NDS_STATES             "states"
@@ -382,6 +384,7 @@ typedef struct _NDS {
     int swap_r1r2;
     int auto_slot;
     int auto_state;
+    int auto_save;             /* minutes of play between two saves by itself; 0 = off */
     int keys_rotate;
     int update_screen;
     int enable_752x560;

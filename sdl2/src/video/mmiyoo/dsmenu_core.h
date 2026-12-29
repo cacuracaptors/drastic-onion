@@ -17,7 +17,7 @@ enum {
     MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
     MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
     MI_APPLY, MI_DELLOCAL, MI_LANG, MI_SOUND, MI_COMPRESS, MI_SNAPSHOT, MI_BACKUP, MI_CHEATSON, MI_UNZIP,
-    MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
+    MI_AUTOSAVE, MI_DEFAULTS, MI_VERSION, MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
     MI_BTN_RESET, MI_BTN0,                      /* MI_BTN0 + n: button n */
     MI_CHEAT0 = 1000                            /* + n: line n of the cheats */
 };
@@ -219,6 +219,8 @@ static const dsm_item pg_ctrl[] = {
 static const dsm_item pg_sys[] = {
     { MI_APPLY, "Keep changes for", "Changes in the 3D, Speed and System pages: for all games, or only for this one." },
     { MI_DELLOCAL, "Forget this game's own", "Erases the options kept only for this game. Next time it uses those of all games." },
+    { MI_DEFAULTS, "All options as they came", "Every option of this menu and the buttons go back. Your saves, the menu language and the DS user stay." },
+    { MI_AUTOSAVE, "Save by itself", "Saves as you play, in the state that opens next time: if the battery ends, little is lost." },
     { MI_LANG, "Menu language", "" },
     { MI_SOUND, "Sound", "" },
     { MI_CHEATSON, "Cheats", "Turns all the cheats on or off." },
@@ -230,7 +232,8 @@ static const dsm_item pg_sys[] = {
     { MI_DSLANG, "DS: language", "The language the games start in. Restart the game to see it." },
     { MI_COLOR, "DS: favourite colour", "The games see it, and it is the colour of this menu." },
     { MI_BMONTH, "DS: birthday, month", "" },
-    { MI_BDAY, "DS: birthday, day", "" }, { 0, 0, 0 } };
+    { MI_BDAY, "DS: birthday, day", "" },
+    { MI_VERSION, "Version", "github.com/cacuracaptors/drastic-onion" }, { 0, 0, 0 } };
 static const struct { const char *name; const dsm_item *it; } dsm_page[N_PAGES] = {
     { "Game", pg_game }, { "Screen", pg_screen }, { "3D", pg_3d }, { "Speed", pg_speed }, { "Controls", pg_ctrl }, { "System", pg_sys }
 };
@@ -579,7 +582,7 @@ static int dsm_key(int k)
         if (id == MI_CHEATS) { dsm_sub = SUB_CHEATS; dsm_ssel = dsm_stop = 0; break; }
         if (id == MI_BUTTONS) { dsm_sub = SUB_BUTTONS; dsm_ssel = dsm_stop = 0; break; }
         if (id == MI_USER) { dsm_sub = SUB_NAME; dsm_npos = 0; memset(dsm_name, 0, sizeof dsm_name); dsm_v_text(MI_USER, dsm_name, sizeof dsm_name); break; }
-        if ((id == MI_RESTART || id == MI_DELLOCAL) && ask != id) { dsm_ask = id; break; }
+        if ((id == MI_RESTART || id == MI_DELLOCAL || id == MI_DEFAULTS) && ask != id) { dsm_ask = id; break; }
         {
             int r = dsm_v_action(id);
             if (r >= 0) return r;

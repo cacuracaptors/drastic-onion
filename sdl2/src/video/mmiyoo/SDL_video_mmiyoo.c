@@ -1500,6 +1500,11 @@ static int process_screen(void)
             sprintf(show_info_buf, " %s ", to_lang("Fast Forward"));
             nds.state&= ~NDS_STATE_FF;
         }
+        else if (nds.state & NDS_STATE_ASAVE) {
+            show_info_cnt = 50;
+            sprintf(show_info_buf, " %s ", to_lang("Saved by itself"));
+            nds.state&= ~NDS_STATE_ASAVE;
+        }
     }
 
     nds.screen.bpp = *((uint32_t *)VAR_SDL_SCREEN_BPP);
@@ -2291,6 +2296,12 @@ static int read_config(void)
         nds.auto_slot = json_object_get_int(jval);
     }
 
+    nds.auto_save = 0;
+    json_object_object_get_ex(jfile, JSON_NDS_AUTO_SAVE, &jval);
+    if (jval) {
+        nds.auto_save = json_object_get_int(jval);
+    }
+
     lang_enum();
     json_object_object_get_ex(jfile, JSON_NDS_LANG, &jval);
     if (jval) {
@@ -2420,6 +2431,7 @@ static int write_config(void)
     json_object_object_add(jfile, JSON_NDS_PEN_YV, json_object_new_int(nds.pen.yv));
     json_object_object_add(jfile, JSON_NDS_MENU_BG, json_object_new_int(nds.menu.sel));
     json_object_object_add(jfile, JSON_NDS_MENU_CURSOR, json_object_new_int(nds.menu.show_cursor));
+    json_object_object_add(jfile, JSON_NDS_AUTO_SAVE, json_object_new_int(nds.auto_save));
     json_object_object_add(jfile, JSON_NDS_FAST_FORWARD, json_object_new_int(nds.fast_forward));
 
     json_object_to_file_ext(nds.cfg.path, jfile, JSON_C_TO_STRING_PRETTY);
@@ -5634,6 +5646,7 @@ static const char *MENU_ITEM[] = {
 
 #ifdef MMIYOO
 #include "SDL_dsmenu_mmiyoo.h"
+#include "SDL_autosave_mmiyoo.h"
 #endif
 
 int handle_menu(int key)

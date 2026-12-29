@@ -968,6 +968,9 @@ void MMIYOO_EventDeinit(void)
 #endif
 }
 
+#ifdef MMIYOO
+extern void mmiyoo_autosave_tick(uint32_t keys);
+#endif
 void MMIYOO_PumpEvents(_THIS)
 {
     SDL_SemWait(event_sem);
@@ -1138,6 +1141,9 @@ void MMIYOO_PumpEvents(_THIS)
         }
     }
     SDL_SemPost(event_sem);
+#ifdef MMIYOO
+    mmiyoo_autosave_tick(evt.keypad.bitmaps);
+#endif
 }
 
 #endif

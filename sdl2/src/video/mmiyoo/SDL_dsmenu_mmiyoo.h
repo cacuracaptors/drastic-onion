@@ -39,6 +39,8 @@ extern uint32_t mmiyoo_keys(void);
 extern uint32_t mmiyoo_press(void);
 extern int dtr_fastforward(uint8_t v);
 
+#define DSM_VERSION "1.0"
+
 static uint16_t *dm_game[2], *dm_shot[2];      /* the picture of the game now; of a state */
 static int dm_shot_slot = -1, dm_shot_ok, dm_cfg_dirty, dm_local, dm_reset, dm_cheat_dirty;
 static uint32_t dm_clock, dm_clock0;
@@ -65,6 +67,7 @@ static const char *DM_LANG[] = { "Japanese", "English", "French", "German", "Ita
 static const char *DM_MONTH[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
 static const char *DM_COLOR[] = { "Grey blue", "Brown", "Red", "Pink", "Orange", "Yellow", "Lime", "Green", "Dark green", "Sea green",
                                   "Turquoise", "Blue", "Dark blue", "Violet", "Purple", "Fuchsia" };
+static const uint8_t DM_MIN[] = { 0, 5, 10, 15, 30 };       /* save by itself: minutes */
 static const uint16_t DM_PCT[] = { 0, 50, 150, 200, 250, 300, 350, 400 };
 /* DraStic's codes for the keys this layer sends, in the order of dsm_btn */
 static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484 };
@@ -130,6 +133,7 @@ static int dm_get(int id, int *lo, int *hi)
     case MI_PENY: *lo = 1; *hi = 20; return 21 - (nds.pen.yv + 2500) / 5000;
     case MI_PENIMG: *hi = nds.pen.max - 1; return nds.pen.sel;
     case MI_APPLY: return dm_local;
+    case MI_AUTOSAVE: *hi = 4; for (*lo = 4; *lo && DM_MIN[*lo] > nds.auto_save; --*lo) ; off = *lo; *lo = 0; return (int)off;
     case MI_DSLANG: *hi = 5; return (int)DS_C(C_LANG);
     case MI_COLOR: *hi = 15; return (int)DS_C(C_COLOR);
     case MI_BMONTH: *lo = 1; *hi = 12; return (int)DS_C(C_BMONTH);
@@ -170,6 +174,7 @@ static void dm_set(int id, int v)
     case MI_PENY: nds.pen.yv = (21 - v) * 5000; break;
     case MI_PENIMG: nds.pen.sel = v; reload_pen(); break;
     case MI_APPLY: dm_local = v; dm_cfg_dirty = 1; break;
+    case MI_AUTOSAVE: nds.auto_save = DM_MIN[v]; break;
     case MI_DSLANG: dm_cfg_set(C_LANG, (uint32_t)v); break;
     case MI_COLOR: dm_cfg_set(C_COLOR, (uint32_t)v); break;
     case MI_BMONTH: dm_cfg_set(C_BMONTH, (uint32_t)v); break;
@@ -184,6 +189,7 @@ static int dsm_v_hidden(int id)
     case MI_OVERLAY: return nds.overlay.max <= 0;
     case MI_WALL: return nds.theme.max <= 0;
     case MI_PENIMG: return nds.pen.max <= 1;
+    case MI_AUTOSAVE: return nds.auto_state <= 0;
     case MI_DELLOCAL: dm_local_path(b, sizeof(b)); return !dm_exists(b);
     }
     return 0;
@@ -219,6 +225,7 @@ static void dsm_v_text(int id, char *o, int n)
         o[i] = 0;
         return;
     }
+    if (id == MI_VERSION) { snprintf(o, n, "%s", DSM_VERSION); return; }
     if (id == MI_LANG) {
         snprintf(o, n, "%s", nds.lang.trans[DEF_LANG_SLOT]);
         if (o[0] >= 'a' && o[0] <= 'z') o[0] -= 32;
@@ -257,6 +264,7 @@ static void dsm_v_text(int id, char *o, int n)
     case MI_SKIPTYPE: s = DM_SKIP[v % 3]; break;
     case MI_CPU: snprintf(o, n, "%u MHz", (unsigned)dm_clock); return;
     case MI_SPEED: snprintf(o, n, v ? "%d%%" : "%s", v ? DM_PCT[v] : 0); if (!v) snprintf(o, n, "%s", dsm_v_tr("Normal")); return;
+    case MI_AUTOSAVE: if (!v) { s = "Off"; break; } snprintf(o, n, "%d min", DM_MIN[v]); return;
     case MI_ROTATE: s = v == 0 ? "No" : v == 1 ? "Left" : "Right"; break;
     case MI_HOTKEY: s = v ? "SELECT" : "MENU"; break;
     case MI_PENSCREEN: s = v ? "Touch screen" : "Upper screen"; break;
@@ -274,6 +282,7 @@ static int dsm_v_ends(int id)
 {
     int lo, hi, v;
     if (id == MI_LANG || (id >= MI_BTN0 && id < MI_BTN0 + N_BTN)) return 0;
+    if (id == MI_VERSION) return 3;
     v = dm_get(id, &lo, &hi);
     if (id == MI_EDGES) v = !v;
     return (v <= lo ? 1 : 0) | (v >= hi ? 2 : 0);
@@ -305,6 +314,27 @@ static int dsm_v_step(int id, int dir)
     if (v + dir < lo || v + dir > hi) return 0;
     dm_set(id, v + dir);
     return 1;
+}
+/* every option as the release sets it (settings.json, and drastic.cfg as launch.sh leaves it at the first start) */
+static void dm_defaults(void)
+{
+    static const struct { short id, v; } D[] = {
+        { MI_ALT, NDS_DIS_MODE_S0 }, { MI_SWAP, 1 }, { MI_FILTER, 1 }, { MI_ALPHA, NDS_ALPHA_MAX - 3 }, { MI_BORDER, 1 }, { MI_POSITION, 0 },
+        { MI_OVERLAY, 2 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
+        { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
+        { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
+        { MI_COMPRESS, 0 }, { MI_SNAPSHOT, 1 }, { MI_BACKUP, 0 }, { MI_CHEATSON, 1 }, { MI_UNZIP, 1 }
+    };
+    int i, lo, hi;
+    for (i = 0; i < (int)(sizeof(D) / sizeof(D[0])); i++) {
+        dm_get(D[i].id, &lo, &hi);
+        if (hi >= lo && hi >= 0) dm_set(D[i].id, D[i].v > hi ? hi : D[i].v);
+    }
+    if (nds.hres_mode) pre_dis_mode = NDS_DIS_MODE_VH_S0;       /* the layout comes back with the low resolution */
+    else nds.dis_mode = NDS_DIS_MODE_VH_S0;
+    dm_clock = nds.maxcpu >= 1800 ? 1800 : 1600;
+    for (i = 0; i < N_BTN; i++) ((uint16_t *)(DS_CFG + C_KEYS))[i] = DM_CODE[i];
+    dm_cfg_dirty = 1;
 }
 static int dm_cheat_flip(int k);
 static int dm_can_load(int slot) { return dm_state_time(slot) != 0; }
@@ -342,6 +372,10 @@ static int dsm_v_action(int id)
         dm_local = 0;
         dm_cfg_dirty = 0;
         dsm_say(dsm_v_tr("Done. The game uses the options of all games next time."));
+        return DR_STAY;
+    case MI_DEFAULTS:
+        dm_defaults();
+        dsm_say(dsm_v_tr("Done. All the options are as they came."));
         return DR_STAY;
     case MI_USER: {
         uint32_t *w = (uint32_t *)DS_CFG;
