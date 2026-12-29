@@ -19,14 +19,15 @@
 #define HID_MAX 512                          /* longer lists are left as they are */
 extern u8 *f3d_le_rt[2] __attribute__((visibility("hidden")));
 static u32 pf_tramp[4];
-static u32 hid_tramp[4] __attribute__((aligned(16)));
+static int f3d_lo_on(void);
+static u32 hid_tramp[4] __attribute__((aligned(16))), hid1_tramp[4] __attribute__((aligned(16))), hid1_bins[4] __attribute__((aligned(16)));
 static int hid_on, hid_k = 24, hid_use;
 static u32 hid_bins, hid_us[2], hid_drawn, hid_yes, hid_no;
 static u32 thread_us(void);
 struct hbox { unsigned short x0, x1, y0, y1; u32 w0, w1; };
 struct hid {
     u8 *rt, *op0;
-    int off;
+    int off, lo;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
     u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells, moved, held, lists;
     u32 far_[16][32];
     struct hbox bx[HID_MAX];
@@ -130,6 +131,18 @@ static void hid_scan(struct hid *s)
 {
     uint32x4_t m24 = vdupq_n_u32(0xffffff);
     u32 y, x;
+    if (s->lo)
+        for (y = s->dirty_y0; y <= s->dirty_y1; y++) {
+            const u32 *d = (const u32 *)(s->rt + 0x10000) + y * 512;
+            for (x = s->dirty_x0; x <= s->dirty_x1; x++) {
+                const u32 *a = d + x * 8, *b = a + 256;
+                uint32x4_t m = vmaxq_u32(vmaxq_u32(vandq_u32(vld1q_u32(a), m24), vandq_u32(vld1q_u32(a + 4), m24)),
+                                         vmaxq_u32(vandq_u32(vld1q_u32(b), m24), vandq_u32(vld1q_u32(b + 4), m24)));
+                uint32x2_t p = vpmax_u32(vget_low_u32(m), vget_high_u32(m));
+                vst1_lane_u32(&s->far_[y][x], vpmax_u32(p, p), 0);
+            }
+        }
+    else
     for (y = s->dirty_y0; y <= s->dirty_y1; y++) {
         const u32 *d = (const u32 *)(s->rt + 0x10000) + y * 1024;
         for (x = s->dirty_x0; x <= s->dirty_x1; x++) {
@@ -150,7 +163,7 @@ static void hid_scan(struct hid *s)
     s->scans++;
 }
 typedef void (*rp4_fn)(u8 *, u8 *, u8 *, u32, u32);
-static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 max_y)
+static inline __attribute__((always_inline)) void hid_polygon(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 max_y, const int lo)
 {
     struct hid *s = hid_st[0].rt == rt ? &hid_st[0] : &hid_st[1];
     if (s->rt == rt && !s->off) {
@@ -167,12 +180,14 @@ static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 ma
         if (!hid_k)
             goto out;
         a = *(const u32 *)(poly + 4);
-        x0 = b.x0 > 511 ? 31 : b.x0 >> 4;
-        x1 = b.x1 > 511 ? 31 : b.x1 >> 4;
+        x0 = b.x0 >> (4 - lo);
+        x1 = b.x1 >> (4 - lo);
+        if (x0 > 31) x0 = 31;
+        if (x1 > 31) x1 = 31;
         y0 = b.y0 < min_y ? 0 : (b.y0 - min_y) >> 1;
         y1 = b.y1 < min_y ? 0 : (b.y1 - min_y) >> 1;
-        if (y0 > 15) y0 = 15;
-        if (y1 > 15) y1 = 15;
+        if (y0 > (15u >> lo)) y0 = 15 >> lo;
+        if (y1 > (15u >> lo)) y1 = 15 >> lo;
         s->seen++;
         if (s->n >= (u32)hid_k && s->dirty_y0 <= s->dirty_y1)
             hid_scan(s);
@@ -193,9 +208,11 @@ draw:
         if (x1 > s->dirty_x1) s->dirty_x1 = x1;
     }
 out:
-    ((rp4_fn)(void *)hid_tramp)(rt, poly, verts, min_y, max_y);
+    ((rp4_fn)(void *)(lo ? hid1_tramp : hid_tramp))(rt, poly, verts, min_y, max_y);
 }
-static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
+static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 y0, u32 y1) { hid_polygon(rt, poly, verts, y0, y1, 0); }
+static void hid_render_polygon_1x(u8 *rt, u8 *poly, u8 *verts, u32 y0, u32 y1) { hid_polygon(rt, poly, verts, y0, y1, 1); }
+static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
 {
     struct hid *s = hid_slot(rt);
     u32 i, t = 0, way = 1;
@@ -220,6 +237,7 @@ static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
         }
         __sync_fetch_and_add(&hid_drawn, 1);
     }
+    s->lo = lo;
     s->n = 0;
     s->dirty_y0 = s->dirty_x0 = 99;
     s->dirty_y1 = s->dirty_x1 = 0;
@@ -234,7 +252,7 @@ static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
         __sync_fetch_and_add(&hid_us[1], thread_us() - t);
 }
 /* DSFAST_HID=2 (check): the bin is drawn as before, then with this, and the two are compared */
-static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *))
+static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
 {
     static u32 keep[2][0x8000];
     struct hid *s = hid_slot(rt);
@@ -242,14 +260,34 @@ static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *))
     s->off = 1;
     orig(rt);
     memcpy(k, c, 0x20000);
-    hid_draw(rt, bin, orig);
+    hid_draw(rt, bin, orig, lo);
     for (i = 0; i < 0x8000; i++)
-        bad += c[i] != k[i];
+        bad += (!lo || !(i & 0x3000)) && c[i] != k[i];
     __sync_fetch_and_add(&hid_chk, 1);
     if (bad) {
         __sync_fetch_and_add(&hid_mism, 1);
         __sync_fetch_and_add(&hid_px, bad);
     }
+}
+/* low resolution: DraStic's loop over the bins of this thread, one at a time */
+static void hid_render_bins_1x(u8 *rt)
+{
+    void (*orig)(u8 *) = (void (*)(u8 *))(void *)hid1_bins;
+    u32 base = rt[0x240aa], step = rt[0x240ab], bin;
+    if (!step || step > 12) {
+        orig(rt);
+        return;
+    }
+    rt[0x240ab] = 12;
+    for (bin = base; bin < base + 12 / step * step && bin < 12; bin += step) {
+        rt[0x240aa] = (u8)bin;
+        if (hid_on == 2)
+            hid_check(rt, bin, orig, 1);
+        else
+            hid_draw(rt, bin, orig, 1);
+    }
+    rt[0x240aa] = (u8)base;
+    rt[0x240ab] = (u8)step;
 }
 static void hid_setup(void)                  /* after f3d_setup: takes its place in the call */
 {
@@ -266,6 +304,11 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     pf_tramp[0] = 0xe51ff004u;
     pf_tramp[1] = (u32)hid_render_polygon_4x;
     flush_icache(pf_tramp, pf_tramp + 4);
+    if (*(u32 *)0x080718a0u == 0xe16d42f4u && *(u32 *)0x080718a4u == 0xe591c008u &&
+        *(u32 *)0x08074338u == 0xe2803909u && *(u32 *)0x0807433cu == 0xe16d42f4u && f3d_lo_on() && !getenv("DSFAST_HIDLO")) {
+        ov_hook(hid1_tramp, 0x080718a0u, (void *)hid_render_polygon_1x);
+        ov_hook(hid1_bins, 0x08074338u, (void *)hid_render_bins_1x);
+    }
     hid_on = e && (*e == '2' || *e == '3') ? *e - '0' : 1;
 }
 static void hid_write(void *f)

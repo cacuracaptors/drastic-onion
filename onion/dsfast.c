@@ -2233,9 +2233,9 @@ static void dsfast_render_bins_4x(u8 *rt)
         { s64 w0 = mono_us(); u32 c0 = wt_cpu(3);
 #endif
         if (hid_on == 2)
-            hid_check(rt, bin, orig);
+            hid_check(rt, bin, orig, 0);
         else if (hid_on)
-            hid_draw(rt, bin, orig);
+            hid_draw(rt, bin, orig, 0);
         else
             orig(rt);
 #ifdef DSFAST_WAITS
@@ -3265,6 +3265,7 @@ __attribute__((naked)) static void pf_render_polygon_4x(void)
             "2:\t.word pf_tramp - (1b + 12)\n");
 }
 
+static int f3d_lo_on(void) { return f3d_draw1 != 0; }
 static void f3d_setup(void)
 {
     char *e = getenv("DSFAST_FAST3D");
