@@ -998,6 +998,7 @@ static void settings_save(void)
 
 static void ar_write(void *f);
 static void hid_write(void *f);
+static void ed_write(void *f);
 /* 22. (keep2d.h) */
 static int k2_mode = 1, k2_y = -1, k2_chk;
 static u32 k2_frames, k2_kept, k2_new, k2_used, k2_left, k2_cmp, k2_bad, k2_badst, k2_why[8], k2_tot;
@@ -1044,6 +1045,7 @@ static void write_log(void)
     }
     ar_write(f);
     hid_write(f);
+    ed_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
                    k2_mode, k2_frames, k2_kept, k2_new, k2_why[1], k2_why[2], k2_why[3], k2_why[4], k2_why[5], k2_why[6], k2_used, k2_left,
@@ -3713,6 +3715,7 @@ static void ar_write(void *f)
 }
 
 #include "state.h"
+#include "edges.h"
 
 /* Programs started by DraStic (the SDL layer runs fbset at start to choose its screen layout) inherit LD_PRELOAD and
    would load this library too. Its ioctl/usleep/pthread_create wrappers look up the real functions with dlsym, and
@@ -3811,6 +3814,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     f3d_setup();
     if (steal3d_on)
         hid_setup();
+    ed_setup();
     gl_setup();
     samp_setup();
     asyncrom_setup();
