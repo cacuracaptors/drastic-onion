@@ -303,8 +303,8 @@
 #define HOTKEY_BIND_SELECT              1
 
 #define PEN_ACCEL_MAX                   10          /* stylus: 0 = always at full speed; 1 slow to 10 quick */
-#define PEN_ACCEL_DEF                   7
-#define PEN_SLOW_DEF                    50
+#define PEN_ACCEL_DEF                   5
+#define PEN_SLOW_DEF                    15
 #define PEN_XV_MIN                      5000
 #define PEN_XV_DEC                      1000
 #define PEN_XV_INC                      1000

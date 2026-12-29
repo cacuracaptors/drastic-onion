@@ -2226,7 +2226,7 @@ static int read_config(void)
     json_object_object_get_ex(jfile, JSON_NDS_PEN_SLOW, &jval);
     if (jval) {
         nds.pen.slow = json_object_get_int(jval);
-        if ((nds.pen.slow < 10) || (nds.pen.slow > 90)) {
+        if ((nds.pen.slow < 5) || (nds.pen.slow > 90)) {
             nds.pen.slow = PEN_SLOW_DEF;
         }
     }

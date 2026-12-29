@@ -52,7 +52,7 @@ New functions (1.0), in the System page but for the stylus:
 - **Save by itself** (off unless turned on): every 5, 10, 15 or 30 minutes of play the automatic state is written again. The
   game waits 14-17 ms, and a heavy one may slow down for a moment while the card is written.
 - **Stylus** (Controls page): speed (a top speed, in real time; the original counted the processor time of DraStic, so it changed
-  from game to game) and **acceleration**, 1 to 10 or off. A short press moves one pixel; R is the slow speed, a percentage of the normal one (10 to 90%), always even: no acceleration.
+  from game to game) and **acceleration**, 1 to 10 or off. A short press moves one pixel; R is the slow speed, a percentage of the normal one (5 to 90%), always even: no acceleration.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
 `launch.sh` works both in `Emu/NDS` and, as RedOnion's optional package has it, in `Emu/NDS/dsfast` with its `libs` beside it;

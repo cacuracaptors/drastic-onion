@@ -251,10 +251,12 @@ static void check_mouse_pos(void)
 /* The stylus moved by the D-pad. Each axis goes up to its speed (nds.pen.xv / yv) in the time given by nds.pen.accel. It is real
    time: it was clock(), the processor time of all of DraStic's threads, so the same setting was up to twice as fast in a
    heavy game as in a light one; and the stylus went faster and faster while the D-pad was held, with no limit.
+   The values that come set feel as RC1 did, measured there (pixels, light and heavy game): D-pad held 0.1 s 10-20, 0.2 s 44-50,
+   0.3 s 99-149; with R, 0.1 s 7-8, 0.2 s 22-34, 0.3 s 41-60. Here: 13, 51, 113; 17, 33, 50.
    A press moves one pixel at once, to aim; the parts of a pixel are kept. dx, dy: -1, 0 or 1. */
 static int pen_axis(int k, int dir, float speed, float dt)
 {
-    static const float ramp[PEN_ACCEL_MAX + 1] = { 0.0f, 1.0f, 0.8f, 0.6f, 0.5f, 0.4f, 0.32f, 0.25f, 0.18f, 0.12f, 0.07f };
+    static const float ramp[PEN_ACCEL_MAX + 1] = { 0.0f, 1.2f, 0.95f, 0.75f, 0.58f, 0.44f, 0.34f, 0.26f, 0.18f, 0.12f, 0.07f };
     static float held[2], part[2];
     static int was[2];
     float t0, t1, r = ramp[nds.pen.accel], a;
@@ -292,14 +294,14 @@ static int pen_axis(int k, int dir, float speed, float dt)
     return dir * px;
 }
 
-static float pen_speed(int v)                   /* DS pixels per second: xv 100000 -> 23, 30000 -> 600, 5000 -> 1052 */
+static float pen_speed(int v)                   /* DS pixels per second: xv 100000 -> 25, 30000 -> 1100, 5000 -> 1940 */
 {
     float n = 21.0f - v / 5000.0f;
 
     if (n < 1.0f) {
         n = 1.0f;
     }
-    return 20.0f + 2.58f * n * n;
+    return 20.0f + 4.8f * n * n;
 }
 
 static int pen_move(int dx, int dy)
