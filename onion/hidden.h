@@ -9,8 +9,9 @@
    and wins the ties it won before; that works only if the earlier one has no such pair with one still before it, and then
    nothing passes ahead of it. Polygons with a test of their own (depth "equal", decal, shadow) or drawn by DraStic keep
    their place, and nothing crosses them.
-   Where little is covered (GTA, Mario Kart DS: 5%) this costs more than it saves (1 ms per picture): it stays on only while at
-   least a tenth of the polygons is left out, and looks again for 4 pictures every 132.
+   Where little is covered (GTA, Mario Kart DS: 5%) this costs more than it saves (1 ms per picture). So it is timed: of 8 pictures
+   two are drawn with it, two without, and again (in pairs: with 3D on both screens they take turns); the next 64 are drawn the way
+   that took less.
    TEST: DSFAST_HID=0 off, 2 check, 3 always on; DSFAST_HIDK=n polygons between two updates of the map (0: no map). */
 #include <arm_neon.h>
 #define HID_GAP(w) (((w) >> 9) + 0x200)      /* rounding of the depth along edges and rows; the "equal" test's 0x100 */
@@ -19,8 +20,9 @@
 extern u8 *f3d_le_rt[2] __attribute__((visibility("hidden")));
 static u32 pf_tramp[4];
 static u32 hid_tramp[4] __attribute__((aligned(16)));
-static int hid_on, hid_k = 24, hid_rest;
-static u32 hid_bins, hid_seen, hid_skip, hid_drawn;
+static int hid_on, hid_k = 24, hid_use;
+static u32 hid_bins, hid_us[2], hid_drawn, hid_yes, hid_no;
+static u32 thread_us(void);
 struct hbox { unsigned short x0, x1, y0, y1; u32 w0, w1; };
 struct hid {
     u8 *rt, *op0;
@@ -196,20 +198,25 @@ out:
 static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
 {
     struct hid *s = hid_slot(rt);
-    u32 i, b0 = s->seen, b1 = s->skip;
+    u32 i, t = 0, way = 1;
     if (hid_on == 1) {
-        u32 b = __sync_add_and_fetch(&hid_bins, 1);
-        if (hid_rest) {
-            if (b >= 128 * 12) {
-                hid_seen = hid_skip = hid_bins = 0;
-                hid_rest = 0;
-            }
-            orig(rt);
-            return;
+        u32 b = __sync_fetch_and_add(&hid_bins, 1);
+        if (b < 8 * 12) {
+            way = !(b / 12 & 2);
+            t = thread_us() | 1;
+        } else {
+            if (b == 8 * 12) {
+                hid_use = hid_us[1] < hid_us[0];
+                if (hid_use) hid_yes++; else hid_no++;
+            } else if (b == 72 * 12 - 1)
+                hid_us[0] = hid_us[1] = hid_bins = 0;
+            way = hid_use;
         }
-        if (b == 4 * 12) {
-            hid_rest = hid_skip * 10 < hid_seen;
-            hid_seen = hid_skip = hid_bins = 0;
+        if (!way) {
+            orig(rt);
+            if (t)
+                __sync_fetch_and_add(&hid_us[0], thread_us() - t);
+            return;
         }
         __sync_fetch_and_add(&hid_drawn, 1);
     }
@@ -223,8 +230,8 @@ static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *))
     orig(rt);
     s->off = 1;                              /* (outside of here the polygons are drawn as always) */
     f3d_le_rt[s - hid_st] = 0;
-    __sync_fetch_and_add(&hid_seen, s->seen - b0);
-    __sync_fetch_and_add(&hid_skip, s->skip - b1);
+    if (t)
+        __sync_fetch_and_add(&hid_us[1], thread_us() - t);
 }
 /* DSFAST_HID=2 (check): the bin is drawn as before, then with this, and the two are compared */
 static void hid_check(u8 *rt, u32 bin, void (*orig)(u8 *))
@@ -266,6 +273,6 @@ static void hid_write(void *f)
     const struct hid *a = &hid_st[0], *b = &hid_st[1];
     if (hid_on)
         log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
-                   "used in %u bins; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
-                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, hid_drawn, hid_chk, hid_mism, hid_px);
+                   "used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
+                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
 }
