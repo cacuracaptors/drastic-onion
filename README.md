@@ -60,13 +60,29 @@ an update goes to the folder it was started from.
 
 The menu is in English, Portuguese (Brazil), Spanish, French, Italian and German (System > Menu language).
 
-## Measured (Mario Kart DS, recorded race replayed with DraStic's own input recording)
+## Measured
 
-| | Onion original | with libdsfast |
+The DraStic that comes with RedOnion against 1.0 on a Mini Plus: same scenes, same clock, each with the options it comes with, both
+measured from outside in the same way (DraStic's own frame counter and the changes of picture of the screen, 45 s).
+
+| 1600 MHz | Standard DraStic | 1.0 |
 |---|---|---|
-| Frames drawn | ~70% (auto frameskip) | 100% in normal scenes |
-| Frames on screen per second | ~42 | ~59.6 (the panel's refresh rate) |
-| Screen refreshes showing exactly the next frame | - | 99.8-99.9% (also at 1600 MHz, the Mini/Flip clock) |
+| **Low resolution** | | |
+| Mario Kart DS | 100% speed, 33 pictures/s | **100%, 60** |
+| Zelda: Spirit Tracks (title) | 98%, 23 | **100%, 60** |
+| GTA: Chinatown Wars | 92%, 19 | **100%, 60** |
+| **High resolution** | | |
+| Mario Kart DS | 97%, 20 | **100%, 52** |
+| Zelda: Spirit Tracks (title) | 75%, 15 | **100%, 30** |
+| GTA: Chinatown Wars | 66%, 13 | **100%, 31** |
+
+At 1800 MHz the standard one reaches 100%, 99% and 95% in low resolution (37, 25 and 21 pictures/s) and 99%, 80% and 71% in high resolution (20, 16 and 14); 1.0 stays at 100%, with the same pictures per second as above.
+
+In high resolution GTA and that Zelda scene draw a new 3D picture for the screen in sight 30 times a second. The standard launcher
+runs at 1500 MHz.
+
+With the first versions, in low resolution at 1800 MHz, the recorded Mario Kart DS race had 99.8-99.9% of the refreshes of the
+screen showing exactly the next frame (also at 1600 MHz, the clock of the Mini and the Flip).
 
 Other games measured: Zelda Phantom Hourglass and Spirit Tracks, Super Mario 64 DS, GTA Chinatown Wars, Metroid Prime
 Pinball. Heavy scenes with 3D on both screens (e.g. Spirit Tracks' title screen) are still below full speed; there
