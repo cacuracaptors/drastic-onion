@@ -114,7 +114,7 @@ static void hid_sort(struct hid *s, u8 *rt, u32 bin)
         }
         ord[k] = i;
         s->moved += k != i;
-        for (top = k; top > start; top--) {  /* does it meet one that stays before it? */
+        for (top = k; top > 0; top--) {      /* does it meet one that stays before it? (also those that keep their place) */
             const struct hbox *b = &bx[ord[top - 1]];
             if (b->w0 <= a->w1 + HID_TIE(a->w1) && a->w0 <= b->w1 + HID_TIE(b->w1) &&
                 b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
