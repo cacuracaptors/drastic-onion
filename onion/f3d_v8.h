@@ -97,6 +97,13 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 #ifndef F3D_EXT
     enum { notex = 0 };
 #endif
+#ifdef F3D_WHITE          /* only for opaque polygons with the light at its full (f3d_is_white) */
+    enum { white = 1, gour_ = 0, alpha_ = 0 };
+#define gour gour_
+#define alpha alpha_
+#else
+    enum { white = 0 };
+#endif
     u32 attr = *(u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, pa = (attr >> 16) & 31;
     u32 fog = attr & 0x8000, eq = attr & 0x4000;
     /* the list of the bin was turned round (hidden.h): on a tie the later one wins, which is the earlier one of the game */
@@ -115,8 +122,6 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     u32 emark = alpha ? 0 : *(u32 *)(f3d_v3dx(rt) + 0x40) & 32, blend = *(u32 *)(f3d_v3dx(rt) + 0x40) & 8, dbit = attr & 0x800;
     uint8x8_t any8 = vdup_n_u8(0), v1f = vdup_n_u8(31), v80 = vdup_n_u8(0x80), vpid8 = vdup_n_u8((u8)(pid >> 24)), vz8 = vdup_n_u8(0);
     u8 aref = (u8)*(u32 *)(f3d_v3dx(rt) + 0x44);
-    int white = !alpha && !gour && !notex && pa == 31 && ((attr >> 4) & 3) != 2 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
-                (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8;
     uint32x4_t anyv = vdupq_n_u32(0), pidv = vdupq_n_u32(pid), m24 = vdupq_n_u32(0xffffff), c100 = vdupq_n_u32(0x100),
                e40 = vdupq_n_u32(0x40000000);
     uint8x8_t vcr = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x420) >> 3)), vcg = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x422) >> 3)),
@@ -604,4 +609,5 @@ shaded:
     anyv = vorrq_u32(anyv, vreinterpretq_u32_u8(vcombine_u8(any8, any8)));
     return anyfull || (vgetq_lane_u32(anyv, 0) | vgetq_lane_u32(anyv, 1) | vgetq_lane_u32(anyv, 2) | vgetq_lane_u32(anyv, 3)) != 0;
 }
-
+#undef gour
+#undef alpha

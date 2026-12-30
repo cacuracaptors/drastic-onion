@@ -2396,7 +2396,8 @@ static int f3d_check(u8 *rt, u8 *poly, int ext)
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 extern f3d_fn f3d_pick(int v) __attribute__((visibility("hidden")));
 static int f3d_ver = 9;
-static f3d_fn f3d_draw;
+static f3d_fn f3d_draw, f3d_white[2];
+extern f3d_fn f3d_wpick(int v, int lo) __attribute__((visibility("hidden")));
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
@@ -2452,6 +2453,10 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
     }
     if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, flags & 0x30 ? a8 : 0, 0, flags & 0x30, alpha, lo)) >= 0)
         return k;
+    /* opaque, with the light at its full (82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA) */
+    if (!ext && (flags & 15) == 14 && f3d_white[lo] && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
+        (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8)
+        return f3d_white[lo](rt, edge, poly, height, color, depth, 0, 0, ids);
     return ext ? (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
                : (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
 }
@@ -2733,6 +2738,10 @@ static void f3d_setup(void)
             f3d_ver = *k == '8' ? 8 : 9;
         f3d_xdraw = f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
+        if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */
+            f3d_white[0] = f3d_wpick(f3d_ver, 0);
+            f3d_white[1] = f3d_wpick(f3d_ver, 1);
+        }
         if (!getenv("DSFAST_F3DZ")) {
             int lo;
             for (lo = 0; lo < 2; lo++) {

@@ -17,6 +17,19 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #define F3D_NAME f3d_draw_v9
 #define F3D_PERSP 5
 #include "f3d_v8.h"
+/* only the opaque polygons with the light at its full: a function of its own, as the others would pay for the question */
+#define F3D_WHITE
+#undef F3D_NAME
+#define F3D_NAME f3d_white_v9
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#define F3D_W 256
+#define F3D_NAME f3d_white_lo
+#include "f3d_v8.h"
+#undef F3D_WHITE
+#undef F3D_W
+#define F3D_W 512
 /* the same two with toon, highlight, no texture and one depth for the whole polygon (Spirit Tracks: a third of its
    pixels): functions of their own, so that the usual polygons do not pay for the questions */
 #define F3D_EXT
@@ -101,6 +114,7 @@ HIDDEN f3d_xfn f3d_xpick(int v)
     return v == 8 ? f3d_ext_v8 : f3d_ext_v9;
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
+HIDDEN f3d_fn f3d_wpick(int v, int lo) { return v == 8 ? 0 : lo ? f3d_white_lo : f3d_white_v9; }
 HIDDEN f3d_fn f3d_pick_lo(int v) { return v == 8 ? f3d_draw_lo8 : f3d_draw_lo; }
 HIDDEN f3d_fn f3d_pick(int v)
 {
