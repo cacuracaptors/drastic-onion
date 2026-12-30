@@ -9,6 +9,7 @@ fecha() { if pidof drastic > /dev/null; then kill -TERM $(pidof drastic); i=0; w
 volta() { # devolve os estados do jogo em $B/jogo
     [ -f $B/jogo ] || return; g=$(cat $B/jogo); fecha
     rm -f "$S/${g}_10.dss"; for f in $B/est/*; do [ -f "$f" ] && { cp -p "$f" "$S/"; cmp "$f" "$S/$(basename "$f")" || echo "DIFERENTE: $f" >> $L; }; done
+    for f in "$S/${g}_"*.dss; do [ -f "$f" ] && [ ! -f "$B/est/$(basename "$f")" ] && rm -f "$f"; done   # (os que o teste criou)
     sync; rm -f $B/est/* $B/jogo; }
 devolve() {
     trap - EXIT INT TERM; fecha
@@ -37,6 +38,7 @@ roda() { # alta swap jogo estado etiqueta
     grep -q vol_fixo.sh .comp_launch.sh || { echo "$5: lancador errado, parei" >> $L; exit 1; }
     cp "$4" "$S/$3_10.dss"; sync; rm -f dsfast.log $D/samples.bin
     DSFAST_AUTO=0 sh .comp_launch.sh "$R/$3.nds" > $O/$5_saida.txt 2>&1 &
+    [ -n "$APERTA" ] && ( i=0; while ! pidof drastic > /dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i+1)); done; sleep 9; $D/mt "$APERTA" $O/$5_mt.png 4 > $O/$5_mt.txt 2>&1 ) &
     $D/medei 6 $DUR $O/$5_seg.txt > $O/$5.txt 2>&1
     som=$(awk '/LineOut/ {if (!p) {gsub(",", "", $8); print $8 "dB mudo " $6; p=1}}' /proc/mi_modules/mi_ao/mi_ao0 2> /dev/null)
     dd if=/dev/fb0 of=/tmp/esc.fb bs=1228800 count=2 2> /dev/null
