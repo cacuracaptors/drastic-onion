@@ -57,7 +57,7 @@ for e in $D/jogos/*_10.dss $D/sc_inicio.dss $D/tm/inicio.dss; do
     sync; echo "$g" > $B/jogo; sync
     k=$(printf %02d $n)
     # a tela com o 3D de cada jogo (levantamento de 30/12); 15 e 18 nao tem 3D
-    case $k in 02 | 03 | 09 | 10 | 17) sw=0 ;; *) sw=1 ;; esac
+    case $k in 02 | 03 | 09 | 10 | 15 | 17) sw=0 ;; *) sw=1 ;; esac
     roda ${ALTA:-1} $sw "$g" "$e" $k
     volta
 done
