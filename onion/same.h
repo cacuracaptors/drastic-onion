@@ -14,7 +14,7 @@ static volatile u32 sm_ep = 1;
 static volatile int sm_lock;
 static int sm_mode = 1;
 static u32 sm_keep, sm_copy, sm_draw, sm_bad, sm_words, sm_cost, sm_turn, sm_seen, sm_hit, sm_sleep, sm_long, sm_made;
-static struct { u32 h[4], p, n; } sm_ser[1024] __attribute__((aligned(16)));     /* converted textures: address -> sum (n: made) */
+static struct { u32 h[4], src[4], p, n, ok, x; } sm_ser[1024] __attribute__((aligned(16)));     /* converted textures: address -> sum (n: made) */
 static u32 sm_used;
 static void sm_drop(void) { __sync_fetch_and_add(&sm_ep, 1); }
 static const u32 *sm_tex(u32 p)
@@ -59,11 +59,81 @@ static void dsfast_tex_made(u32 p)            /* the 3D thread, before it hands 
     sm_ser[i].n = 0;
     sm_made++;
 }
+/* A bank of video memory given to the game and back makes every texture in it be converted again, though most were not
+   written to. Here what a texture comes from (its data and its colours in video memory) is summed up first, and it is left as it is
+   when nothing changed. DSFAST_TEXKEEP=0 off, 2 = converted all the same, and compared. */
 static u32 sm_tramp[4] __attribute__((aligned(16)));
+static int tk_mode = 1;
+static u32 tk_kept, tk_conv, tk_new, tk_other, tk_bad, tk_sum_us, tk_conv_us, tk_kb, tk_fmt[8];
+static int tk_source(k2_sum *s, const u8 *cache, u32 params, u32 pal)
+{
+    static const u8 bits[8] = { 0, 1, 3, 2, 1, 3, 1, 0 };
+    static const unsigned short colours[8] = { 0, 32, 4, 16, 256, 0, 8, 0 };
+    u32 f = params >> 26 & 7, at = (params & 0xffff) << 3, slot = at >> 17, n, left;
+    const u8 *v = *(const u8 *const *)cache, *const *tex = (const u8 *const *)(v + 0x1108), *const *co = (const u8 *const *)(v + 0x1118);
+    if (!f || f == 5)
+        return 0;
+    __builtin_memset(s, 0, sizeof *s);
+    n = (128u << (params >> 20 & 7) << (params >> 23 & 7)) >> bits[f];
+    at &= 0x1ffff;
+    left = 0x20000 - at;
+    if (!tex[slot] || (n > left && !tex[(slot + 1) & 3]) || (n > left && n - left > 0x20000))
+        return 0;
+    k2_add(s, tex[slot] + at, n < left ? n : left);
+    if (n > left)
+        k2_add(s, tex[(slot + 1) & 3], n - left);
+    tk_kb += n >> 10;
+    if (colours[f]) {
+        pal <<= f == 2 ? 2 : 3;                              /* in colours */
+        slot = pal >> 13;
+        pal &= 0x1fff;
+        if (slot > 5 || pal + colours[f] > 0x2000 || !co[slot])
+            return 0;
+        k2_add(s, co[slot] + pal * 2, colours[f] * 2);
+    }
+    return 1;
+}
 static void sm_create(u32 el, u32 cache, u32 params, u32 pal)  /* texture_cache_create: a new one, or the same one converted again */
 {
+    u32 t = thread_us(), i = el >> 4 & 1023, h[4], old[4], had = 0;
+    k2_sum s;
+    int again = *(u32 *)(el + 12) != 0, known;
+    tk_fmt[params >> 26 & 7]++;
+    known = tk_mode && tk_source(&s, (const u8 *)cache, params, pal);
+    if (known)
+        vst1q_u32(h, vaddq_u32(vsriq_n_u32(vshlq_n_u32(vld1q_u32(s.w), 11), vld1q_u32(s.w), 21), vld1q_u32(s.w + 4)));
+    while (sm_ser[i].p && sm_ser[i].p != el)
+        i = (i + 1) & 1023;
+    if (known && again && sm_ser[i].p == el && sm_ser[i].ok && *(u32 *)el == (params & 0xfff0ffff) && *(unsigned short *)(el + 42) == pal &&
+        !((sm_ser[i].src[0] ^ h[0]) | (sm_ser[i].src[1] ^ h[1]) | (sm_ser[i].src[2] ^ h[2]) | (sm_ser[i].src[3] ^ h[3]))) {
+        tk_kept++;
+        if (tk_mode == 1) {
+            *(u8 *)(el + 44) = 0;
+            tk_sum_us += thread_us() - t;
+            return;
+        }
+        if (sm_tex(el)) {
+            __builtin_memcpy(old, sm_ser[i].h, 16);
+            had = 1;
+        }
+    } else if (!again)
+        tk_new++;
+    else if (known)
+        tk_conv++;
+    else
+        tk_other++;
+    tk_sum_us += thread_us() - t;
+    t = thread_us();
     ((void (*)(u32, u32, u32, u32))(void *)sm_tramp)(el, cache, params, pal);
+    tk_conv_us += thread_us() - t;
     dsfast_tex_made(el);
+    for (i = el >> 4 & 1023; sm_ser[i].p && sm_ser[i].p != el; i = (i + 1) & 1023)
+        ;
+    sm_ser[i].ok = known;
+    if (known)
+        __builtin_memcpy(sm_ser[i].src, h, 16);
+    if (had && sm_tex(el) && ((old[0] ^ sm_ser[i].h[0]) | (old[1] ^ sm_ser[i].h[1]) | (old[2] ^ sm_ser[i].h[2]) | (old[3] ^ sm_ser[i].h[3])))
+        tk_bad++;
 }
 static void sm_list(k2_sum *s, const u8 *v, const u8 *g, u32 sel, u32 bin, int alpha)
 {
@@ -195,6 +265,8 @@ static void sm_bin(u8 *rt, u32 bin, void (*draw)(u8 *, u32, void (*)(u8 *), int)
 }
 static void sm_write(void *f)
 {
+    log_printf(f, "textures asked to be converted: mode %d, the same as before %u, changed %u, new %u, not looked at %u; looking %u us (%u KB), converting %u us; kinds %u %u %u %u %u %u %u; different %u\n",
+               tk_mode, tk_kept, tk_conv, tk_new, tk_other, tk_sum_us, tk_kb, tk_conv_us, tk_fmt[1], tk_fmt[2], tk_fmt[3], tk_fmt[4], tk_fmt[5], tk_fmt[6], tk_fmt[7], tk_bad);
     if (sm_keep | sm_copy | sm_draw)
         log_printf(f, "3D bins the same as before: mode %d, left as they were %u, copied %u, drawn %u; %u us to look at them; textures made %u; different %u (%u words)\n",
                    sm_mode, sm_keep, sm_copy, sm_draw, sm_cost, sm_made, sm_bad, sm_words);
@@ -204,6 +276,9 @@ static void sm_setup(void)
     const char *e = getenv("DSFAST_SAME");
     if (e)
         sm_mode = e[0] - '0';
+    e = getenv("DSFAST_TEXKEEP");
+    if (e)
+        tk_mode = e[0] - '0';
     if (*(u32 *)0x0808c900u != 0xe16d42f4u || *(u32 *)0x0808c904u != 0xe6ff5072u)
         sm_mode = 0;
     if (sm_mode)
