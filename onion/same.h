@@ -13,8 +13,8 @@ static struct sm_buf sm_b[3];
 static volatile u32 sm_ep = 1;
 static volatile int sm_lock;
 static int sm_mode = 1;
-static u32 sm_keep, sm_copy, sm_draw, sm_bad, sm_words, sm_cost, sm_turn, sm_seen, sm_hit, sm_sleep, sm_long, sm_made;
-static struct { u32 h[4], p, n; } sm_ser[1024] __attribute__((aligned(16)));     /* converted textures: address -> sum (n: made) */
+static u32 sm_keep, sm_copy, sm_draw, sm_bad, sm_words, sm_cost, sm_turn, sm_seen, sm_hit, sm_sleep, sm_long, sm_made, sm_stale, sm_gone;
+static struct { u32 h[4], p, n; } sm_ser[1024] __attribute__((aligned(16)));     /* converted textures: address -> sum (n: 1 made, 2 the texture is gone) */
 static u32 sm_used;
 static void sm_drop(void) { __sync_fetch_and_add(&sm_ep, 1); }
 static const u32 *sm_tex(u32 p)
@@ -26,6 +26,10 @@ static const u32 *sm_tex(u32 p)
         i = (i + 1) & 1023;
     if (!sm_ser[i].p)
         return 0;
+    if (sm_ser[i].n == 2) {                  /* gone: the polygon has no texture now, this is left from an older one */
+        sm_stale++;
+        return 0;
+    }
     if (!sm_ser[i].n) {
         const u8 *tc = (const u8 *)p;
         u32 f = tc[0x2d] & 7;
@@ -65,6 +69,35 @@ static void sm_create(u32 el, u32 cache, u32 params, u32 pal)  /* texture_cache_
     ((void (*)(u32, u32, u32, u32))(void *)sm_tramp)(el, cache, params, pal);
     dsfast_tex_made(el);
 }
+/* DraStic lets go of textures: the ones already old in a bank that changes again (update_texture_cache), or all of them (flush,
+   reset: a state is loaded). Polygons without a texture still have the address of an older one, so it has to be known here:
+   reading it crashed Mario Kart DS at the start of a race. */
+static u32 sm_up_tramp[4] __attribute__((aligned(16))), sm_fl_tramp[4] __attribute__((aligned(16))), sm_re_tramp[4] __attribute__((aligned(16)));
+static void sm_update(u8 *cache)
+{
+    const u32 *t = (const u32 *)(cache + 0x4000);
+    u32 x = (t[4] ^ t[5]) | t[2], y = (t[6] ^ t[7]) | t[3], i;
+    const u32 *el;
+    if (x | y)
+        for (el = (const u32 *)t[1]; el; el = (const u32 *)el[7])
+            if (((el[1] & x) | (el[2] & y)) && ((const u8 *)el)[44]) {
+                for (i = (u32)el >> 4 & 1023; sm_ser[i].p && sm_ser[i].p != (u32)el; i = (i + 1) & 1023)
+                    ;
+                if (sm_ser[i].p) {
+                    sm_ser[i].n = 2;
+                    sm_gone++;
+                }
+            }
+    ((void (*)(u8 *))(void *)sm_up_tramp)(cache);
+}
+static void sm_all_gone(void)
+{
+    __builtin_memset(sm_ser, 0, sizeof sm_ser);
+    sm_used = 0;
+    sm_drop();
+}
+static void sm_flush(u8 *cache) { sm_all_gone(); ((void (*)(u8 *))(void *)sm_fl_tramp)(cache); }
+static void sm_reset(u8 *cache) { sm_all_gone(); ((void (*)(u8 *))(void *)sm_re_tramp)(cache); }
 static void sm_list(k2_sum *s, const u8 *v, const u8 *g, u32 sel, u32 bin, int alpha)
 {
     const unsigned short *l = (const unsigned short *)(v + (alpha ? 0x28fcf0 : 0x283cc0) + bin * 0x1004);
@@ -196,16 +229,22 @@ static void sm_bin(u8 *rt, u32 bin, void (*draw)(u8 *, u32, void (*)(u8 *), int)
 static void sm_write(void *f)
 {
     if (sm_keep | sm_copy | sm_draw)
-        log_printf(f, "3D bins the same as before: mode %d, left as they were %u, copied %u, drawn %u; %u us to look at them; textures made %u; different %u (%u words)\n",
-                   sm_mode, sm_keep, sm_copy, sm_draw, sm_cost, sm_made, sm_bad, sm_words);
+        log_printf(f, "3D bins the same as before: mode %d, left as they were %u, copied %u, drawn %u; %u us to look at them; textures made %u, gone %u, asked for after that %u; different %u (%u words)\n",
+                   sm_mode, sm_keep, sm_copy, sm_draw, sm_cost, sm_made, sm_gone, sm_stale, sm_bad, sm_words);
 }
 static void sm_setup(void)
 {
     const char *e = getenv("DSFAST_SAME");
     if (e)
         sm_mode = e[0] - '0';
-    if (*(u32 *)0x0808c900u != 0xe16d42f4u || *(u32 *)0x0808c904u != 0xe6ff5072u)
+    if (*(u32 *)0x0808c900u != 0xe16d42f4u || *(u32 *)0x0808c904u != 0xe6ff5072u || *(u32 *)0x0808d004u != 0xe16d42f4u ||
+        *(u32 *)0x0808d008u != 0xe1cd60f8u || *(u32 *)0x0808cf38u != 0xe16d41f8u || *(u32 *)0x0808cf3cu != 0xe2805901u ||
+        *(u32 *)0x0808d184u != 0xe16d41f8u || *(u32 *)0x0808d188u != 0xe2805901u)
         sm_mode = 0;
-    if (sm_mode)
+    if (sm_mode) {
         ov_hook(sm_tramp, 0x0808c900u, (void *)sm_create);
+        ov_hook(sm_up_tramp, 0x0808d004u, (void *)sm_update);
+        ov_hook(sm_fl_tramp, 0x0808cf38u, (void *)sm_flush);
+        ov_hook(sm_re_tramp, 0x0808d184u, (void *)sm_reset);
+    }
 }
