@@ -371,13 +371,14 @@ static int is_30fps;               /* the pair pacing is at work */
    second frame left out, evenly, while the load lasts (worse rhythm); DSFAST_LATEHI=ms. */
 static int auto_mode = 1, heavy, steady;
 static s32 late_hi = -180000;      /* 60 ms, measured: 30 and 45 change the rhythm more often, 90 has longer stops */
+static int even;                   /* far over what fits: every second frame, always */
 static u32 load_q5, heavy_n, steady_n;       /* average emulation time of the drawn frames, us * 32 */
 static void load_follow(void *sys, s64 work_us)
 {
     u32 iv = vsync_q8 ? vsync_q8 >> 8 : 16667, w;
     if (work_us <= 0 || work_us >= 150000) {
         load_q5 = 0;
-        heavy = steady = 0;
+        heavy = steady = even = 0;
         return;
     }
     if (F(sys, SKIP_NEXT))                   /* (still about the frame that ends here) */
@@ -386,6 +387,7 @@ static void load_follow(void *sys, s64 work_us)
     w = load_q5 >> 5;
     heavy = w > (heavy ? iv - iv / 16 : iv);
     steady = w > (steady ? iv - iv / 10 : iv + iv / 20);
+    even = w > (even ? iv + iv / 16 : iv + iv / 4);
 }
 static int room_mode = 1;          /* TEST: DSFAST_ROOM=0 as before, see vid_room */
 static void frame_sync(void *sys, s64 work_us)
@@ -531,7 +533,7 @@ frameskip:
             F(sys, COUNT2)++;
         }
         heavy_n += heavy;
-        if (auto_mode == 2 && steady && !is_30fps && skip_value && *(s32 *)((char *)sys + 0x25ce7c4) >= 0 &&
+        if (((auto_mode == 2 && steady && !is_30fps) || (auto_mode == 3 && even && !alt_cur && (pr_hist & 0xff) != 0x55 && (pr_hist & 0xff) != 0xaa)) && skip_value && *(s32 *)((char *)sys + 0x25ce7c4) >= 0 &&
             !CFG(sys, FAST_FORWARD)) {
             u8 s = !F(sys, SKIPPED);
             steady_n++;
