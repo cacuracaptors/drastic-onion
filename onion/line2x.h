@@ -94,11 +94,11 @@ static int l2x_table(u32 *sp, u8 *st, u8 *v, u32 win, u32 tr)
             full[i] = 0x1f000000u;
     for (i = 0; i < 8; i++)
         w[i] = 0;
-    memcpy(st + 4032, st + 3216, 256);           /* the sprites' own; the 3D puts its own over it */
+    __builtin_memcpy(st + 4032, st + 3216, 256);           /* the sprites' own; the 3D puts its own over it */
     L2X_COMP(v, x + 768, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f, sp[92 / 4]);
     for (i = 0; i < 8; i++)
         w[i] = (win & 0xe000) && (sp[140 / 4] & 1) ? ~((u32 *)(st + 3840))[i] : ~0u;
-    memcpy(st + 4032, st + 3216, 256);
+    __builtin_memcpy(st + 4032, st + 3216, 256);
     L2X_COMP(v, out, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f, sp[92 / 4]);
     l2x_bits(x + 1536, st + 5056);               /* first layer: the 3D */
     l2x_bits(sec, st + 5248);                    /* second layer: the 3D */
