@@ -211,6 +211,19 @@ All details, with the measurements behind each one, are in the comments at the t
 38. **Savestates faster and safer** (1.0): written over the older one instead of asking a full card for new space
     (stops of up to 44 s on a 97% full card), with the older one kept until the new one is whole; the automatic state
     is read ahead while DraStic starts. Opening a game up to its state 2.1 -> 1.6 s, closing 1.4 -> 0.7 s.
+39. **Fog and full light** (1.0): fog is put on while each pixel is drawn instead of in a pass of its own, and polygons in
+    full white light skip the colour multiplication, which would change nothing.
+40. **See-through 3D and blending on the high-resolution lines** (1.0): lines with see-through 3D, or with a blending that does
+    change the picture, take the fast way too (item 32). Emulation work per frame at 1600 MHz: Phoenix Wright 7.2 -> 5.7 ms,
+    Splinter Cell 9.0 -> 7.8 ms. `DSFAST_L2T=0` and `DSFAST_L2F=0` turn them off.
+41. **Parts of the 3D that did not change** (1.0): each strip of the high-resolution 3D whose polygons, textures and
+    registers are the same as in an earlier picture is kept or copied instead of drawn. 3 in 1 (cards) 16.0 -> 8 ms per
+    frame, Contra 4 8.5 -> 4.5 ms, Mario & Luigi 12.9 -> 11.4 ms; no difference in games where everything moves. Where nothing
+    repeats it looks less and less often. `DSFAST_SAME=0` turns it off.
+
+39 to 41 give the same picture as before: `DSFAST_L2X=2`, `DSFAST_K2D=2`, `DSFAST_HID=2` and `DSFAST_SAME=2` do both ways and count
+the differences in `dsfast.log` (none in the 19 to 21 games checked, but for the known one-level difference in the captured
+picture of Spirit Tracks' title).
 
 The launcher (`launch.sh`) also:
 - sets the CPU clock by model: 1800 MHz on the Mini Plus, 1600 MHz on the Mini v2/v3/v4 and Flip, and puts it back
