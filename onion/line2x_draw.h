@@ -80,7 +80,7 @@ static inline uint8x16_t l2x_mix2(uint8x16_t a, uint8x16_t b, uint8x16_t ca, uin
 {
     uint16x8_t l = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(ca)), vget_low_u8(b), vget_low_u8(cb));
     uint16x8_t h = vmlal_u8(vmull_u8(vget_high_u8(a), vget_high_u8(ca)), vget_high_u8(b), vget_high_u8(cb));
-    return vqshlq_n_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), 2);
+    return vshlq_n_u8(vminq_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), vdupq_n_u8(63)), 2);
 }
 __attribute__((visibility("hidden"))) int dsfast_l2x_trans(unsigned char *d, const unsigned char *a, const unsigned char *t,
                                                            const unsigned char *m, const unsigned char *t2)
@@ -124,12 +124,14 @@ static inline uint8x16_t l2x_mix3(uint8x16_t a, uint8x16_t b, uint8x16_t ca, uin
 {
     uint16x8_t l = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(ca)), vget_low_u8(b), vget_low_u8(cb));
     uint16x8_t h = vmlal_u8(vmull_u8(vget_high_u8(a), vget_high_u8(ca)), vget_high_u8(b), vget_high_u8(cb));
-    return vqshlq_n_u8(vbslq_u8(v, vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), n), 2);
+    return vshlq_n_u8(vbslq_u8(v, vminq_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), vdupq_n_u8(63)), n), 2);
 }
-__attribute__((visibility("hidden"))) void dsfast_l2x_fx(unsigned char *d, const unsigned char *a, const unsigned char *x)
+/* Returns whether each quarter has translucent 3D anywhere, seen or not (bits 0 and 1): DraStic mixes some sprites otherwise then */
+__attribute__((visibility("hidden"))) int dsfast_l2x_fx(unsigned char *d, const unsigned char *a, const unsigned char *x)
 {
     const unsigned char *b = a + 1024;
-    const uint8x16_t all = vdupq_n_u8(32), one = vdupq_n_u8(1);
+    const uint8x16_t all = vdupq_n_u8(32), one = vdupq_n_u8(1), k = vdupq_n_u8(31);
+    uint8x16_t ta = vdupq_n_u8(0), tb = ta;
     int i;
     for (i = 0; i < 256; i += 16, x += 16, a += 64, b += 64, d += 128) {
         uint8x16x4_t p, q;
@@ -141,6 +143,8 @@ __attribute__((visibility("hidden"))) void dsfast_l2x_fx(unsigned char *d, const
         q = vld4q_u8(b);
         vp = vtstq_u8(p.val[3], p.val[3]);
         vq = vtstq_u8(q.val[3], q.val[3]);
+        ta = vorrq_u8(ta, vandq_u8(vp, veorq_u8(p.val[3], k)));
+        tb = vorrq_u8(tb, vandq_u8(vq, veorq_u8(q.val[3], k)));
         ap = vbslq_u8(t2, vaddq_u8(p.val[3], one), all);
         aq = vbslq_u8(t2, vaddq_u8(q.val[3], one), all);
         bp = vbslq_u8(m, vsubq_u8(all, ap), cx);
@@ -150,6 +154,7 @@ __attribute__((visibility("hidden"))) void dsfast_l2x_fx(unsigned char *d, const
         L2X_PUT(d, l2x_mix3(p.val[0], xr, ap, bp, nr, vp), l2x_mix3(q.val[0], xr, aq, bq, nr, vq), l2x_mix3(p.val[1], xg, ap, bp, ng, vp),
                 l2x_mix3(q.val[1], xg, aq, bq, ng, vq), l2x_mix3(p.val[2], xb, ap, bp, nb, vp), l2x_mix3(q.val[2], xb, aq, bq, nb, vq));
     }
+    return !l2x_zero(ta) | !l2x_zero(tb) << 1;
 }
 /* the same for a line of the 2D kept (keep2d.h): g has a bit for each 16 columns with no 2D over the 3D, which are drawn
    as if the 3D were there and opaque. 0 = in some place it was not: dsfast_l2x_mixed draws the line. */
