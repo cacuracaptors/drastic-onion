@@ -1,4 +1,4 @@
-# DraStic for OnionOS / RedOnion, faster: 1.0
+**The first full release: high-resolution 3D at full speed in most games, no more crackling sound, one menu for everything, and updates over Wi-Fi.**
 
 **About the menu:** DraStic's two menus (MENU+SELECT and MENU+START) are now one, with a new look and six pages (Game, Screen, 3D, Speed, Controls, System). **Nothing was taken away**: every option that was in the two menus is still there, only reorganised, each with a line that explains it. **Both shortcuts open it**, MENU+SELECT and MENU+START, so use the one you are used to.
 
@@ -92,9 +92,14 @@ In low resolution: Spirit Tracks 14.5 -> 12.7 ms, GTA 11.2 -> 9.6 ms, Mario Kart
 - A wrong picture for a frame when a game loads textures while the 3D is drawn (GTA Chinatown Wars; the original DraStic does it too).
 - The general screen layout came back wrong after a power cut during a game (Amiga500).
 
-## Install
-Unzip to the root of the SD card and replace the files. Saves, states and settings are kept. After updating OnionOS or RedOnion, unzip it again.
+## Known issue
+- Very rarely (once in 144 starts here, cause not found yet) a game may open to a black screen and not close. Restart the console and open the game again. If it happens to you, please open an issue with the name of the game and what you did before.
+
+### Install / update
+Extract `DraStic-dsfast-Onion-1.0.zip` to the root of the SD card and replace the files when asked (`Emu/NDS/launch.sh`, `libdsfast.so`, `libSDL2-2.0.so.0`, `libasound.so.2`, `dsfast_update.sh` and `cacert.pem` in `Emu/NDS/libs`, and the menu texts in `Emu/NDS/resources/lang`). Saves, states and settings are kept (checked by updating from RC1). After updating OnionOS or RedOnion, extract it again.
 
 Tested on a Miyoo Mini Plus. **Mini v4 and Flip (752x560): please report how it looks**, I do not have one.
+
+Bug reports are welcome in the Issues tab. Please attach `Emu/NDS/dsfast.log` to performance reports.
 
 Thanks to ksielick, Amiga500, Successful-Engine-11, Outrageous-Chef-8029 and Kmieciu4ever.
