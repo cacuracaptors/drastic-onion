@@ -32,9 +32,9 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     sed -i "s/^hires_3d = .*/hires_3d = $2/; s/^screen_swap = .*/screen_swap = ${SWAP:-1}/" config/drastic.cfg
     if [ $1 = padrao ]; then cp $D/padrao/libs/* libs/; mv libs/libdsfast.so libs/.libdsfast_fora 2> /dev/null; sed "s/cpuclock 1500/cpuclock $CLK/" $D/padrao/launch.sh > .comp_launch.sh
     else rm -f libs/.libdsfast_fora; cp $B/libs/* libs/; cp $D/libdsfast_$X.so libs/libdsfast.so; echo $CLK > config/.dsfast_cpuclock; cp $B/launch.sh .comp_launch.sh; fi
-    PB=; [ $5 = x ] || PB="--input-playback '$5'"
+    PB=; [ "$5" = x ] || PB="--input-playback '$5'"
     sed -i "s#^\. /mnt/SDCARD/.tmp_update/script/stop_audioserver.sh#. $D/vol_fixo.sh#; s#./drastic \"\$1\"#./drastic $PB \"\$1\"#" .comp_launch.sh
-    grep -q vol_fixo.sh .comp_launch.sh && { [ $5 = x ] || grep -q input-playback .comp_launch.sh; } && grep -q "$CLK" .comp_launch.sh config/.dsfast_cpuclock 2> /dev/null || { echo "$6: lancador errado, parei" >> $L; exit 1; }
+    grep -q vol_fixo.sh .comp_launch.sh && { [ "$5" = x ] || grep -q input-playback .comp_launch.sh; } && grep -q "$CLK" .comp_launch.sh config/.dsfast_cpuclock 2> /dev/null || { echo "$6: lancador errado, parei" >> $L; exit 1; }
     cp "$4" "$S/$3_10.dss"; sync; echo 3 > /proc/sys/vm/drop_caches; rm -f dsfast.log
     sh .comp_launch.sh "$R/$3.nds" > $O/$6_saida.txt 2>&1 &
     $D/medei 6 ${DUR:-25} $O/$6_seg.txt > $O/$6.txt 2>&1
@@ -50,13 +50,19 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
 CLK=1600
 info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(grep 'by emulation time' $O/$1_dsfast.txt) | $(grep 'frames not drawn' $O/$1_dsfast.txt) | $(grep '^3D drawing' $O/$1_dsfast.txt) | cpu $(sed -n 's/.*is waiting): \([0-9]*\) us/\1/p' $O/$1_dsfast.txt)" >> $L; }
 CLK=1600; k=${LETRA:-a}
+grv() { [ -n "$COMGRAV" ] && [ -f "$D/grav_$1.ir" ] && echo "$D/grav_$1.ir" || echo x; }
 est() { [ -f "$D/estado_$1.dss" ] && echo "$D/estado_$1.dss" || echo "$D/jogos/$1_10.dss"; }
 um() { case " $SW0 " in *" ${k}$2 "*) SWAP=0 ;; *) SWAP=1 ;; esac
-    [ -n "$SOFOTO" ] && { X=$VELHA; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_foto; $D/fb2png $O/${k}$2_foto.fb $O/${k}$2.png; rm -f $O/*.fb; return; }
+    [ -n "$SOFOTO" ] && { X=$VELHA; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_foto; $D/fb2png $O/${k}$2_foto.fb $O/${k}$2.png; rm -f $O/*.fb; return; }
     X=$NOVA
-    export DSFAST_L2X=2; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_l2x; unset DSFAST_L2X; $D/fb2png $O/${k}$2_l2x.fb $O/${k}$2.png
-    export DSFAST_K2D=2; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_k2d; unset DSFAST_K2D; rm -f $O/*.fb
+    if [ -n "$CONF" ]; then   # so a conferencia pedida: CONF="DSFAST_SAME=2" FILTRO="3D bins the same"
+        export $CONF; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_chk; unset ${CONF%%=*}; $D/fb2png $O/${k}$2_chk.fb $O/${k}$2.png; rm -f $O/*.fb; info ${k}$2_chk
+        echo "$1: $(grep "$FILTRO" $O/${k}$2_chk_dsfast.txt)" >> $L; [ -n "$SOCONF" ] && return
+        for X in $VELHA $NOVA $NOVA $VELHA; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; return
+    fi
+    export DSFAST_L2X=2; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_l2x; unset DSFAST_L2X; $D/fb2png $O/${k}$2_l2x.fb $O/${k}$2.png
+    export DSFAST_K2D=2; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_k2d; unset DSFAST_K2D; rm -f $O/*.fb
     for q in l2x k2d; do echo "$1 $q: $(grep -hE '2D kept while|high-res lines|translucent 3D put' $O/${k}$2_${q}_dsfast.txt | grep -oE 'compared.*|all 3D.*|because.*|here: .*' | tr '\n' ' ')" >> $L; done
-    for X in $VELHA $NOVA $NOVA $VELHA; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" x ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
+    for X in $VELHA $NOVA $NOVA $VELHA; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
 nr=0; um "$MK" 1; [ -n "$SO1" ] && exit 0; um "$ST" 2; um "$GT" 3
 exit 0
