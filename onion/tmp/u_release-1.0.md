@@ -75,6 +75,7 @@ In low resolution: Spirit Tracks 14.5 -> 12.7 ms, GTA 11.2 -> 9.6 ms, Mario Kart
 - **All options as they came** (System page): puts every option and the buttons back, after asking twice. Saves, the menu language and the DS user stay.
 - **Shortcuts** (Game page): a list of everything the buttons do during the game, also with the stylus.
 - New languages: Portuguese (Brazil) and French; Spanish, Italian and German rewritten for the new menu.
+- The "640 x 480" text in the corner when a game opens is gone (asked for by Successful-Engine-11).
 - "Last exit" shows the automatic state, and pictures of the saved states show both screens.
 
 **Saved states**
