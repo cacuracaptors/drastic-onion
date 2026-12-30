@@ -52,9 +52,9 @@ roda() { # quem(padrao|nosso|rastro) alta etiqueta foto
 export DSFAST_ASYNCCPU=0; CLK=1800
 info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(grep 'by emulation time' $O/$1_dsfast.txt) | $(grep 'frames not drawn' $O/$1_dsfast.txt)" >> $L; }
 CLK=1800; export DSFAST_HID=2
-for a in 1 0; do roda v18 $a chk_$a; echo "    $(grep 'polygons behind' $O/chk_${a}_dsfast.txt | grep -o 'rows.*')" >> $L; done; unset DSFAST_HID
+for a in 1 0; do roda v19 $a chk_$a; echo "    $(grep 'polygons behind' $O/chk_${a}_dsfast.txt | grep -o 'rows.*')" >> $L; done; unset DSFAST_HID
 CLK=1600
-for n in 1 2; do for x in v17 v18; do roda $x 1 ${x}_$n; info ${x}_$n; echo "    $(grep '^3D drawing' $O/${x}_${n}_dsfast.txt) $(grep 'polygons behind' $O/${x}_${n}_dsfast.txt | grep -o 'rows.*slower [0-9]*')" >> $L; rm -f $O/*_fim.dss; done; done
-export DSFAST_HID=3; roda v18 1 v18_h3; info v18_h3; export DSFAST_HID=0; roda v18 1 v18_h0; info v18_h0
+for n in 1 2; do for x in v17 v19; do roda $x 1 ${x}_$n; info ${x}_$n; echo "    $(grep '^3D drawing' $O/${x}_${n}_dsfast.txt) $(grep 'polygons behind' $O/${x}_${n}_dsfast.txt | grep -o 'rows.*slower [0-9]*')" >> $L; rm -f $O/*_fim.dss; done; done
+export DSFAST_HID=3; roda v19 1 v19_h3; info v19_h3; export DSFAST_HID=0; roda v19 1 v19_h0; info v19_h0
 rm -f $O/*_fim.dss
 exit 0

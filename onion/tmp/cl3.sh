@@ -52,7 +52,7 @@ info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(gre
 jogos() { export DSFAST_ASYNCCPU=0; roda nosso 1 "$MK" $D/MKDS_10_backup.dss $D/mkds_regis_1911.ir mk_$1; info mk_$1; unset DSFAST_ASYNCCPU
 roda nosso 1 "$ST" $D/auto_st.dss x st_$1; info st_$1
 roda nosso 1 "$GT" $D/GTA_carro.dss $D/gta_carro.ir gta_$1; info gta_$1; }
-X=v18; export DSFAST_HID=2; jogos chk; unset DSFAST_HID
+X=v19; export DSFAST_HID=2; jogos chk; unset DSFAST_HID
 for g in mk st gta; do echo "$g $(grep 'polygons behind' $O/${g}_chk_dsfast.txt | grep -o 'rows.*')" >> $L; done
-for n in 1 2; do for X in v17 v18; do jogos ${X}_$n; done; done
+for n in 1 2; do for X in v17 v19; do jogos ${X}_$n; done; done
 exit 0
