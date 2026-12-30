@@ -221,6 +221,11 @@ All details, with the measurements behind each one, are in the comments at the t
     frame, Contra 4 8.5 -> 4.5 ms, Mario & Luigi 12.9 -> 11.4 ms; no difference in games where everything moves. Where nothing
     repeats it looks less and less often. `DSFAST_SAME=0` turns it off.
 
+42. **Refresh of the panel measured in 30 and 20 fps games too** (1.0): it was only measured between pictures one refresh apart,
+    which a steady 30-fps game or a fixed frameskip never has, so the game went at 60 Hz on a panel of 59.67 and a picture
+    stayed 1 or 3 refreshes now and then. Changes of rhythm in 26 s with frameskip fixed at 1: Castlevania 344 -> 54, Ultimate
+    Spider-Man 150 -> 42, Mario Kart DS 156 -> 43; Spirit Tracks with the automatic one 80 -> 41.
+
 39 to 41 give the same picture as before: `DSFAST_L2X=2`, `DSFAST_K2D=2`, `DSFAST_HID=2` and `DSFAST_SAME=2` do both ways and count
 the differences in `dsfast.log` (none in the 19 to 21 games checked, but for the known one-level difference in the captured
 picture of Spirit Tracks' title).
