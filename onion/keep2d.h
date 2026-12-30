@@ -15,7 +15,7 @@ static u32 k2_tramp[4] __attribute__((aligned(16)));
 typedef struct { u32 w[8]; } k2_sum;
 typedef struct { u8 r[116]; u32 x[4]; } k2_state;           /* +0x24..+0x97, and where BG2 and BG3 are */
 static u8 k2_pl[192][1024] __attribute__((aligned(64)));    /* 2D of the line (l2x_pl) and where the 3D shows (l2x_m) */
-static u8 k2_kind[192];                                     /* 1 the 3D covers it all, 2 mixed */
+static u8 k2_kind[192];                                     /* 1 the 3D covers it all, 2 mixed, 3 with blending */
 static k2_state k2_st[193];
 static k2_sum k2_last, k2_rec, k2_map[4];
 static u32 k2_hi[4], k2_have, k2_bytes, k2_ref[1024] __attribute__((aligned(16)));
@@ -129,6 +129,7 @@ static int k2_key(u8 *v, k2_sum *s)
     }
     return 1;
 }
+static u8 k2_fx[192][2560] __attribute__((aligned(16)));     /* l2x_xt of the line (kind 3) */
 /* the end of dsfast_l2x_line: this line can be kept */
 /* k2_free: the 16-column groups of the line with no 2D over the 3D; k2_gap: frames to wait after one of them had no 3D */
 static unsigned short k2_free[192];
@@ -141,6 +142,11 @@ static void k2_keep(int kind)
 {
     if (k2_y < 0)
         return;
+    if (kind == 3) {
+        __builtin_memcpy(k2_fx[k2_y], l2x_xt, sizeof l2x_xt);
+        k2_kind[k2_y] = 3;
+        return;
+    }
     if (kind == 2) {
         __builtin_memcpy(k2_pl[k2_y], l2x_pl, 768);
         __builtin_memcpy(k2_pl[k2_y] + 768, l2x_m, 256);
@@ -170,6 +176,11 @@ static int k2_line(u8 *v, u8 *d0, u8 *d1, u32 y)
     p3 = ((const u8 *(*)(void *, u32))FN_LINE_3D)(*(void **)v, y);
     if (!p3)
         return 0;
+    if (k2_kind[y] == 3) {
+        dsfast_l2x_fx(d0, p3, k2_fx[y]);
+        dsfast_l2x_fx(d1, p3 + 2048, k2_fx[y]);
+        return 1;
+    }
     if (k2_kind[y] == 1)
         return dsfast_l2x_all(d0, p3) && dsfast_l2x_all(d1, p3 + 2048);
     if (y < 191)

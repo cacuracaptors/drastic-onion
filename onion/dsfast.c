@@ -988,7 +988,7 @@ static u32 k2_nfree, k2_nline, k2_ngap;
 /* 20. (line2x.h) */
 static int l2x_mode = 1;
 static int k2_t2ok;
-extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden")));
+extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void write_log(void)
 {
@@ -1037,7 +1037,7 @@ static void write_log(void)
         log_printf(f, "  lines drawn by groups: %u, groups without 2D %u, lines with a hole in the 3D %u\n", k2_nline, k2_nfree, k2_ngap);
     log_printf(f, "high-res lines put together once: mode %d, all 3D %u, 3D and 2D %u; left to DraStic: translucent 3D %u, other %u; checked %u, different %u; captured too %u, different %u\n",
                    l2x_mode, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad);
-        log_printf(f, "  lines with translucent 3D put together here: %u\n", l2x_ntr_log());
+        log_printf(f, "  lines with translucent 3D put together here: %u, with blending %u\n", l2x_ntr_log(), l2x_nfx_log());
         log_printf(f, "high-res lines left out because of: engine %u, scroll %u, bitmap %u, effects %u, brightness %u, capture %u, state %u\n",
                    l2x_why[1], l2x_why[2], l2x_why[3], l2x_why[4], l2x_why[5], l2x_why[6], l2x_why[7]);
     }

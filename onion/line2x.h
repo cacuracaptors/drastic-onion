@@ -20,13 +20,15 @@ static u32 l2x_ref[1024] __attribute__((aligned(16)));
 static int l2x_ref_on;
 static u8 l2x_t2[256] __attribute__((aligned(16)));    /* where the 2D is of a layer that translucent 3D mixes with */
 static int l2x_trm = 1, l2x_tr;                        /* TEST: DSFAST_L2T=0 off; lines left to try first as translucent */
-static u32 l2x_ntr;
+static u32 l2x_ntr, l2x_nfx;
+u32 l2x_nfx_log(void) { return l2x_nfx; }
 u32 l2x_ntr_log(void) { return l2x_ntr; }
 
 /* the 2 loops: line2x_draw.h, compiled with the drawing (f3d_draw.c) */
 HIDDEN extern int dsfast_l2x_all(u8 *d, const u8 *a);
 HIDDEN extern int dsfast_l2x_mixed(u8 *d, const u8 *a, const u8 *t, const u8 *m);
 HIDDEN extern int dsfast_l2x_trans(u8 *d, const u8 *a, const u8 *t, const u8 *m, const u8 *t2);
+HIDDEN extern void dsfast_l2x_fx(u8 *d, const u8 *a, const u8 *x);
 HIDDEN extern void dsfast_l2x_cap(const u8 *d0, const u8 *d1, unsigned short *lo, unsigned short *hi);
 #define L2X_CAP3D ((void (*)(u8 *, unsigned short *, const u8 *))0x080c0c48u)   /* render_scanline_capture_direct_3d */
 static unsigned short l2x_cref[1024] __attribute__((aligned(16))), *l2x_clo, *l2x_chi;
@@ -65,6 +67,49 @@ static int l2x_effect(u32 f, u32 t, u32 on)
     b = t >> 8 & on;
     return a && b && !(a == b && !(a & (a - 1)));
 }
+/* The line has blending: DraStic itself puts it together twice, as if the 3D were everywhere and opaque, and as if there were none, and
+   what it used (the two layers of each pixel and how much of each) gives the line for any 3D: dsfast_l2x_fx. */
+static u8 l2x_xt[2560] __attribute__((aligned(16)));
+static int l2x_fxm = 1;                          /* TEST: DSFAST_L2F=0 off */
+#define L2X_COMP ((void (*)(u8 *, u8 *, u8 *, void *, const void *, const void *, u32, u32, u32, u32))0x08049080u)    /* render_scanline_2d_composite */
+static void l2x_bits(u8 *d, const u8 *s)
+{
+    static const u8 bit8[16] __attribute__((aligned(16))) = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
+    int i;
+    for (i = 0; i < 32; i += 2)
+        vst1q_u8(d + i * 8, vtstq_u8(vcombine_u8(vdup_n_u8(s[i]), vdup_n_u8(s[i + 1])), vld1q_u8(bit8)));
+}
+static void l2x_table(u32 *sp, u8 *st, u8 *v, u32 win)
+{
+    static u32 full[256] __attribute__((aligned(16)));
+    static u8 out[768] __attribute__((aligned(16))), sec[256] __attribute__((aligned(16)));
+    u32 *w = (u32 *)(st + 3488), f = sp[28 / 4] & ~2u;
+    u8 *x = l2x_xt;
+    int i, j;
+    if (!full[0])
+        for (i = 0; i < 256; i++)
+            full[i] = 0x1f000000u;
+    for (i = 0; i < 8; i++)
+        w[i] = 0;
+    L2X_COMP(v, x + 768, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f, sp[92 / 4]);
+    for (i = 0; i < 8; i++)
+        w[i] = (win & 0xe000) && (sp[140 / 4] & 1) ? ~((u32 *)(st + 3840))[i] : ~0u;
+    __builtin_memset(st + 4032, 31, 256);
+    L2X_COMP(v, out, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f | 2, sp[92 / 4]);
+    l2x_bits(x + 1536, st + 5056);               /* first layer: the 3D */
+    l2x_bits(sec, st + 5248);                    /* second layer: the 3D */
+    if ((sp[44 / 4] >> 6 & 3) > 1)
+        __builtin_memset(x + 1792, 0, 256);
+    else
+        l2x_bits(x + 1792, st + 7008);           /* the second layer is one that BLDCNT mixes */
+    for (i = 0; i < 256; i += 16) {
+        uint8x16_t m = vld1q_u8(x + 1536 + i), s = vld1q_u8(sec + i);
+        vst1q_u8(x + 2048 + i, vandq_u8(s, vld1q_u8(st + 4544 + i)));
+        vst1q_u8(x + 2304 + i, vbslq_u8(s, vld1q_u8(st + 4288 + i), vdupq_n_u8(32)));
+        for (j = 0; j < 768; j += 256)
+            vst1q_u8(x + j + i, vbslq_u8(m, vld1q_u8(st + 6208 + j + i), vbslq_u8(s, vld1q_u8(st + 5440 + j + i), vld1q_u8(out + j + i))));
+    }
+}
 /* sp: render_scanline_2d's frame; st: its aligned storage; v: the 2D engine. 1 = the line is done */
 int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
 {
@@ -84,6 +129,19 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
     i = sp[32 / 4] != 1 ? 1 : sp[68 / 4] ? 2 : sp[48 / 4] || sp[144 / 4] || sp[148 / 4] ? 3 : l2x_effect(sp[28 / 4] & 15, sp[44 / 4], sp[140 / 4]) ? 4 :
         ((win >> 16) & 3) != 1 || (((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) ? 5 :
         cp && (cap[0x2f] || cap[0x2d] > 2 || *(unsigned short *)(cap + 0x28) != 256 || !*(u32 *)(cap + 0x14) || !*(u32 *)(cap + 0x18)) ? 6 : ((int (*)(void))0x080a8a00u)() != 4 ? 7 : 0;
+    if (i == 4 && l2x_fxm && (sp[28 / 4] & 7) && !(sp[28 / 4] & 8) && !(((br >> 14) == 1 || (br >> 14) == 2) && (br & 31)) && ((win >> 16) & 3) == 1 &&
+        !(cp && (cap[0x2f] || cap[0x2d] > 2 || *(unsigned short *)(cap + 0x28) != 256 || !*(u32 *)(cap + 0x14) || !*(u32 *)(cap + 0x18))) && ((int (*)(void))0x080a8a00u)() == 4) {
+        if (l2x_mode == 2) {
+            d0 = l2x_ref;
+            d1 = l2x_ref + 512;
+        }
+        l2x_table(sp, st, v, win);
+        dsfast_l2x_fx((u8 *)d0, (const u8 *)p3, l2x_xt);
+        dsfast_l2x_fx((u8 *)d1, (const u8 *)(p3 + 512), l2x_xt);
+        l2x_nfx++;
+        k2_keep(3);
+        goto done;
+    }
     if (i) {
         l2x_why[i]++;
         l2x_other++;
@@ -232,6 +290,8 @@ static void l2x_init(void)
     const char *e = getenv("DSFAST_L2X");
     if (getenv("DSFAST_L2T"))
         l2x_trm = 0;
+    if (getenv("DSFAST_L2F"))
+        l2x_fxm = 0;
     if (e)
         l2x_mode = e[0] - '0';
     if (!l2x_mode)
