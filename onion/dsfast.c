@@ -619,6 +619,9 @@ static void term_setup(void)
     sigaction(15, &sa, 0);
 }
 
+static u32 thread_us(void);
+static u32 cpu_n, cpu_t0;
+static u64 cpu_us;            /* processor time of the emulation thread, without what it waits */
 static void alt_follow(void *sys);
 void dsfast_system_frame_sync(void *sys)
 {
@@ -637,8 +640,11 @@ void dsfast_system_frame_sync(void *sys)
     if (prev_t && t - prev_t > 200000)   /* a menu or a load, wherever the emulation thread waited for it */
         mhz_menu = cpu_mhz();    /* the menu's CPU value is set in the chip when it closes: one read per menu */
     prev_t = t;
-    if (counted)
+    if (counted) {
         count_work((u32)work_us);
+        cpu_us += thread_us() - cpu_t0;
+        cpu_n++;
+    }
     frame_ready();
     sync_count++;
     speed_follow(t);
@@ -653,6 +659,7 @@ void dsfast_system_frame_sync(void *sys)
     if (prof_on)
         prof_frame((u32)work_us, counted, !F(sys, SKIP_NEXT));
     sync_end_us = mono_us();
+    cpu_t0 = thread_us();
 }
 
 /* ------------------------------------------------------------------ 2. page flip */
@@ -1015,6 +1022,8 @@ static void write_log(void)
         u32 avg100 = work_sum10 / work_n * 10 / 100;   /* in 0.1 ms */
         log_printf(f, "emulation per frame: average %u.%u ms, worst %u.%u ms\n", avg100 / 10, avg100 % 10,
                    work_max / 1000, work_max / 100 % 10);
+        if (cpu_n)
+            log_printf(f, "  of them on the processor (the rest is waiting): %u us\n", (u32)(cpu_us >> 4) / cpu_n * 16);
         log_printf(f, "frames by emulation time: <12 ms %u, 12-16.7 ms %u, 16.7-20 ms %u, 20-33 ms %u, >33 ms %u\n",
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }

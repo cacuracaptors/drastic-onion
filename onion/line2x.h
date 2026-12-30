@@ -33,14 +33,18 @@ static unsigned short l2x_cref[1024] __attribute__((aligned(16))), *l2x_clo, *l2
 #define L2X_ENC ((void (*)(u8 *, u8 *, u8 *))0x080bec3cu)
 #define L2X_SEL ((void (*)(u8 *, u8 *, u8 *, void *, void *, void *, u32))0x080462b0u)
 #define L2X_BLE ((void (*)(u8 *, u8 *, u32, u32))0x080becf8u)       /* render_scanline_select_blend_enable */
-/* l2x_t2, from the layers the 2D of the line is made of (set). 0: BLDCNT is fading, translucent 3D counts as opaque */
+/* l2x_t2, from the layers the 2D of the line is made of (set). With BLDCNT set to fade, translucent 3D counts as opaque */
 static int l2x_second(u8 *set, u32 on, u32 t)
 {
     static const u8 bit8[16] __attribute__((aligned(16))) = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
     static u8 e[32] __attribute__((aligned(16)));
     int i;
-    if (!l2x_trm || (t >> 6 & 3) > 1)
+    if (!l2x_trm)
         return 0;
+    if ((t >> 6 & 3) > 1) {
+        __builtin_memset(l2x_t2, 0, sizeof l2x_t2);
+        return 1;
+    }
     L2X_BLE(e, set, on, t >> 8 & 63);
     for (i = 0; i < 32; i += 2)
         vst1q_u8(l2x_t2 + i * 8, vtstq_u8(vcombine_u8(vdup_n_u8(e[i]), vdup_n_u8(e[i + 1])), vld1q_u8(bit8)));
