@@ -1,4 +1,4 @@
-# DraStic for OnionOS, faster (libdsfast)
+# DSFast - DraStic for OnionOS, faster (libdsfast)
 
 This fork adds **libdsfast**, a small library loaded by the DraStic launcher on OnionOS / RedOnion
 (Miyoo Mini, Mini Plus, Mini v4, Mini Flip). DraStic r2.5.0.4 itself is **not changed**: the library replaces the
