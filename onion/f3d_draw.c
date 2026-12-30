@@ -9,6 +9,8 @@ typedef long long s64;
 typedef unsigned long long u64;
 #define HIDDEN __attribute__((visibility("hidden")))
 HIDDEN u8 *f3d_le_rt[2];
+HIDDEN u8 *f3d_rts[2];
+HIDDEN u32 f3d_hole[2];     /* 0: the polygon just drawn had no hole in its texture (hidden.h) */
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
 #define F3D_W 512                 /* pixels from a row to the next */
 #define F3D_NAME f3d_draw_v8
@@ -103,17 +105,57 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #undef F3D_Z
 #define F3D_STEPS 0x0aee0520      /* DraStic's table of 65536 / n */
 #include "f3d_level.h"
+/* with a look at the holes of the texture, only where polygons are hidden behind others (hidden.h). At the end: the usual ones
+   stay together */
+#undef F3D_Z
+#undef F3D_EXT
+#undef F3D_PERSP
+#define F3D_PERSP 5
+#undef F3D_W
+#define F3D_W 512
+#define F3D_HOLES
+#undef F3D_NAME
+#define F3D_NAME f3d_draw_h
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#define F3D_W 256
+#define F3D_NAME f3d_draw_hlo
+#include "f3d_v8.h"
+#define F3D_WHITE
+#undef F3D_NAME
+#define F3D_NAME f3d_white_hlo
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#define F3D_W 512
+#define F3D_NAME f3d_white_h
+#include "f3d_v8.h"
+#undef F3D_WHITE
+#define F3D_EXT
+#undef F3D_NAME
+#define F3D_NAME f3d_ext_h
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#define F3D_W 256
+#define F3D_NAME f3d_ext_hlo
+#include "f3d_v8.h"
+#undef F3D_EXT
+#undef F3D_HOLES
 typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
 typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
 HIDDEN f3d_zfn f3d_zpick(int v, int lo) { return v == 8 ? lo ? f3d_z8_lo : f3d_z8 : lo ? f3d_z_lo : f3d_z; }
 HIDDEN f3d_zxfn f3d_zxpick(int v, int lo) { return v == 8 ? lo ? f3d_zx8_lo : f3d_zx8 : lo ? f3d_zx_lo : f3d_zx; }
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
+HIDDEN f3d_xfn f3d_xhpick(int lo) { return lo ? f3d_ext_hlo : f3d_ext_h; }
 HIDDEN f3d_xfn f3d_xpick_lo(int v) { return v == 8 ? f3d_ext_lo8 : f3d_ext_lo; }
 HIDDEN f3d_xfn f3d_xpick(int v)
 {
     return v == 8 ? f3d_ext_v8 : f3d_ext_v9;
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
+HIDDEN f3d_fn f3d_hpick(int white, int lo) { return white ? lo ? f3d_white_hlo : f3d_white_h : lo ? f3d_draw_hlo : f3d_draw_h; }
 HIDDEN f3d_fn f3d_wpick(int v, int lo) { return v == 8 ? 0 : lo ? f3d_white_lo : f3d_white_v9; }
 HIDDEN f3d_fn f3d_pick_lo(int v) { return v == 8 ? f3d_draw_lo8 : f3d_draw_lo; }
 HIDDEN f3d_fn f3d_pick(int v)

@@ -21,14 +21,14 @@ extern u8 *f3d_le_rt[2] __attribute__((visibility("hidden")));
 static u32 pf_tramp[4];
 static int f3d_lo_on(void);
 static u32 hid_tramp[4] __attribute__((aligned(16))), hid1_tramp[4] __attribute__((aligned(16))), hid1_bins[4] __attribute__((aligned(16)));
-static int hid_on, hid_k = 24, hid_use;
+static int hid_on, hid_k = 1 << 30, hid_use, hid_edges = 1;
 static u32 hid_bins, hid_us[2], hid_drawn, hid_yes, hid_no;
 static u32 thread_us(void);
 struct hbox { unsigned short x0, x1, y0, y1; u32 w0, w1; };
 struct hid {
     u8 *rt, *op0;
-    int off, lo;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
-    u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells, moved, held, lists;
+    int off, map, lo;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
+    u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells, moved, held, lists, rows, rout;
     u32 far_[16][32];
     struct hbox bx[HID_MAX];
     unsigned short at[2048];                 /* polygon -> its box */
@@ -165,6 +165,93 @@ static void hid_scan(struct hid *s)
     s->n = 0;
     s->scans++;
 }
+/* The map out of the edges of the polygons, without reading the depths again: the rows of a polygon that are behind all they touch
+   lose their pixels before anything is calculated for them; an opaque polygon, once drawn, brings the cells that it covers whole, in
+   both rows, to its farthest depth there. Not if one of its texels was a hole (f3d_hole: a texture of an "opaque" polygon can have
+   them). (0x200: a polygon with the "equal" test can put a pixel up to 0xff farther.) */
+extern u32 f3d_hole[2] __attribute__((visibility("hidden")));
+extern u8 *f3d_rts[2] __attribute__((visibility("hidden")));
+static volatile int hid_maps;        /* bins being drawn with the map of what is covered */
+struct hrow { u32 base, step, one, fixed, sh; };
+static inline void hid_kind(struct hrow *k, u32 flags, const u32 *a8, int lo)
+{
+    k->sh = 4 - lo;
+    k->one = 0;
+    if (flags & 8) {
+        k->base = 0; k->step = 0xb0; k->fixed = flags & 0x30;
+        if (k->fixed)
+            k->one = *a8;
+    } else {
+        k->base = 0x160; k->step = 0x210; k->fixed = flags & 0x10;
+        if (k->fixed)
+            k->one = (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9;
+    }
+}
+static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo)
+{
+    u32 q = hid_st[0].rt != rt, r, out = 0;
+    struct hid *s = &hid_st[q];
+    struct hrow k;
+    if (s->rt != rt || !s->map || (*(const u32 *)(poly + 4) & 0x4000) || scan + height > 32u >> lo)
+        return 0;
+    hid_kind(&k, flags, a8, lo);
+    for (r = 0; r < height; r++) {
+        const u8 *e = edge + r * 4;
+        u32 n = *(const unsigned short *)(e + 1584), x0 = *(const unsigned short *)(e + 1408), w = k.one, c, ce;
+        const u32 *f = s->far_[(scan + r) >> 1];
+        if (!n)
+            continue;
+        if (!k.fixed) {
+            s32 d = *(const s32 *)(e + k.step);
+            w = *(const u32 *)(e + k.base) + (d < 0 ? (u32)d : 0);
+        }
+        if (w <= 0x204)
+            continue;
+        w -= 0x204;
+        for (c = x0 >> k.sh, ce = (x0 + n - 1) >> k.sh; c <= ce && f[c] < w; c++)
+            ;
+        if (c > ce) {
+            *(unsigned short *)(edge + r * 4 + 1584) = 0;
+            out++;
+        }
+    }
+    s->rows += height;
+    s->rout += out;
+    f3d_rts[q] = rt;
+    f3d_hole[q] = 1;                         /* (until the drawing says that there was none) */
+    return !(flags & 1) && (*(const u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 ? s : 0;
+}
+static void hid_cover(struct hid *s, const u8 *edge, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo)
+{
+    struct hrow k;
+    u32 r, mask;
+    if (f3d_hole[s - hid_st])
+        return;
+    hid_kind(&k, flags, a8, lo);
+    mask = (1u << k.sh) - 1;
+    for (r = scan & 1; r + 1 < height; r += 2) {
+        const u8 *e = edge + r * 4;
+        u32 n0 = *(const unsigned short *)(e + 1584), n1 = *(const unsigned short *)(e + 1588), a, b, x, y, w = k.one, c, ce, *f;
+        if (n0 <= mask || n1 <= mask)
+            continue;
+        a = *(const unsigned short *)(e + 1408); b = *(const unsigned short *)(e + 1412);
+        x = a > b ? a : b;
+        y = a + n0 < b + n1 ? a + n0 : b + n1;
+        c = (x + mask) >> k.sh;
+        ce = y >> k.sh;
+        if (c >= ce || x >= y)
+            continue;
+        if (!k.fixed) {
+            s32 d0 = *(const s32 *)(e + k.step), d1 = *(const s32 *)(e + k.step + 4);
+            u32 w0 = *(const u32 *)(e + k.base) + (d0 > 0 ? (u32)d0 : 0), w1 = *(const u32 *)(e + k.base + 4) + (d1 > 0 ? (u32)d1 : 0);
+            w = w0 > w1 ? w0 : w1;
+        }
+        w += 2;
+        for (f = s->far_[(scan + r) >> 1]; c < ce; c++)
+            if (f[c] > w)
+                f[c] = w;
+    }
+}
 typedef void (*rp4_fn)(u8 *, u8 *, u8 *, u32, u32);
 static inline __attribute__((always_inline)) void hid_polygon(u8 *rt, u8 *poly, u8 *verts, u32 min_y, u32 max_y, const int lo)
 {
@@ -248,7 +335,11 @@ static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
         vst1q_u32(&s->far_[0][0] + i, vdupq_n_u32(0xffffffffu));
     hid_sort(s, rt, bin);
     s->off = 0;
+    s->map = hid_edges;
+    __sync_fetch_and_add(&hid_maps, hid_edges);
     orig(rt);
+    __sync_fetch_and_sub(&hid_maps, hid_edges);
+    s->map = 0;
     s->off = 1;                              /* (outside of here the polygons are drawn as always) */
     f3d_le_rt[s - hid_st] = 0;
     if (t)
@@ -319,6 +410,8 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
         ov_hook(hid1_tramp, 0x080718a0u, (void *)hid_render_polygon_1x);
         ov_hook(hid1_bins, 0x08074338u, (void *)hid_render_bins_1x);
     }
+    if (getenv("DSFAST_EDGES"))              /* TEST: DSFAST_EDGES=0 the map out of the depths, as before */
+        hid_edges = 0, hid_k = k ? hid_k : 24;
     hid_on = e && (*e == '2' || *e == '3') ? *e - '0' : 1;
 }
 static void hid_write(void *f)
@@ -326,8 +419,8 @@ static void hid_write(void *f)
     const struct hid *a = &hid_st[0], *b = &hid_st[1];
     if (hid_on)
         log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
-                   "used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
-                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
+                   "rows %u, left out %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
+                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
     for (u32 i = 0; i < 8 && i < hid_mism; i++)
         log_printf(f, "  bin %u, pixel %u: colour %08x now %08x, depth %08x now %08x\n", hid_ex[i][0], hid_ex[i][1], hid_ex[i][2], hid_ex[i][3], hid_ex[i][4], hid_ex[i][5]);
 }
