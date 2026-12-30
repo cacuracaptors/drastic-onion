@@ -29,7 +29,7 @@ sync; touch $B/completo; sync; trap 'devolve; exit' EXIT INT TERM
 echo "clocks $CLKS MHz, volume $v = $AC_VOL dB | $(date)" >> $L
 roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     fecha; rm -rf config; mkdir config; cp $D/padrao/drastic.cfg config/drastic.cfg; cp $D/padrao/settings.json resources/settings.json
-    sed -i "s/^hires_3d = .*/hires_3d = $2/; s/^screen_swap = .*/screen_swap = 0/" config/drastic.cfg
+    sed -i "s/^hires_3d = .*/hires_3d = $2/; s/^screen_swap = .*/screen_swap = ${SWAP:-1}/" config/drastic.cfg
     if [ $1 = padrao ]; then cp $D/padrao/libs/* libs/; mv libs/libdsfast.so libs/.libdsfast_fora 2> /dev/null; sed "s/cpuclock 1500/cpuclock $CLK/" $D/padrao/launch.sh > .comp_launch.sh
     else rm -f libs/.libdsfast_fora; cp $B/libs/* libs/; [ -n "$X" ] && cp $D/libdsfast_$X.so libs/libdsfast.so; echo $CLK > config/.dsfast_cpuclock; cp $B/launch.sh .comp_launch.sh; fi
     PB=; [ $5 = x ] || PB="--input-playback '$5'"
