@@ -80,7 +80,7 @@ static inline uint8x16_t l2x_mix2(uint8x16_t a, uint8x16_t b, uint8x16_t ca, uin
 {
     uint16x8_t l = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(ca)), vget_low_u8(b), vget_low_u8(cb));
     uint16x8_t h = vmlal_u8(vmull_u8(vget_high_u8(a), vget_high_u8(ca)), vget_high_u8(b), vget_high_u8(cb));
-    return vqshlq_n_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), 2);
+    return vshlq_n_u8(vminq_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), vdupq_n_u8(63)), 2);
 }
 __attribute__((visibility("hidden"))) int dsfast_l2x_trans(unsigned char *d, const unsigned char *a, const unsigned char *t,
                                                            const unsigned char *m, const unsigned char *t2)
@@ -124,7 +124,7 @@ static inline uint8x16_t l2x_mix3(uint8x16_t a, uint8x16_t b, uint8x16_t ca, uin
 {
     uint16x8_t l = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(ca)), vget_low_u8(b), vget_low_u8(cb));
     uint16x8_t h = vmlal_u8(vmull_u8(vget_high_u8(a), vget_high_u8(ca)), vget_high_u8(b), vget_high_u8(cb));
-    return vqshlq_n_u8(vbslq_u8(v, vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), n), 2);
+    return vshlq_n_u8(vbslq_u8(v, vminq_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), vdupq_n_u8(63)), n), 2);
 }
 /* Returns whether each quarter has translucent 3D anywhere, seen or not (bits 0 and 1): DraStic mixes some sprites otherwise then */
 __attribute__((visibility("hidden"))) int dsfast_l2x_fx(unsigned char *d, const unsigned char *a, const unsigned char *x)
