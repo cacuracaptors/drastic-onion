@@ -37,7 +37,7 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     grep -q vol_fixo.sh .comp_launch.sh && { [ $5 = x ] || grep -q input-playback .comp_launch.sh; } && grep -q "$CLK" .comp_launch.sh config/.dsfast_cpuclock 2> /dev/null || { echo "$6: lancador errado, parei" >> $L; exit 1; }
     cp "$4" "$S/$3_10.dss"; sync; echo 3 > /proc/sys/vm/drop_caches; rm -f dsfast.log
     sh .comp_launch.sh "$R/$3.nds" > $O/$6_saida.txt 2>&1 &
-    $D/medei 6 25 $O/$6_seg.txt > $O/$6.txt 2>&1
+    $D/medei 6 ${DUR:-25} $O/$6_seg.txt > $O/$6.txt 2>&1
     som=$(awk '/LineOut/ {if (!p) {gsub(",", "", $8); print $8 "dB mudo " $6; p=1}}' /proc/mi_modules/mi_ao/mi_ao0 2> /dev/null)
     dd if=/dev/fb0 of=$O/$6.fb bs=1228800 count=2 2> /dev/null
     pidof drastic > /dev/null && vivo=sim || vivo=NAO; tem=$([ -f dsfast.log ] && echo sim || echo nao); fecha; wait
@@ -50,7 +50,10 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
 CLK=1600
 info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(grep 'by emulation time' $O/$1_dsfast.txt) | $(grep 'frames not drawn' $O/$1_dsfast.txt) | $(grep '^3D drawing' $O/$1_dsfast.txt)" >> $L; }
 CLK=1600; k=${LETRA:-a}
-um() { export DSFAST_HID=2; X=v22; roda nosso 1 "$1" "$D/jogos/$1_10.dss" x ${k}$2_chk; $D/fb2png $O/${k}$2_chk.fb $O/${k}$2.png; info ${k}$2_chk; echo "$1: $(grep 'polygons behind' $O/${k}$2_chk_dsfast.txt | grep -o 'checked.*')" >> $L; unset DSFAST_HID
-    for X in v17 v22 v22 v17; do nr=$((nr+1)); roda nosso 1 "$1" "$D/jogos/$1_10.dss" x ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
-nr=0; um "$MK" 1; um "$ST" 2; um "$GT" 3
+est() { [ -f "$D/estado_$1.dss" ] && echo "$D/estado_$1.dss" || echo "$D/jogos/$1_10.dss"; }
+um() { case " $SW0 " in *" ${k}$2 "*) SWAP=0 ;; *) SWAP=1 ;; esac
+    [ -n "$SOFOTO" ] && { X=v17; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_foto; $D/fb2png $O/${k}$2_foto.fb $O/${k}$2.png; rm -f $O/*.fb; return; }
+    export DSFAST_HID=2; X=v22; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_chk; $D/fb2png $O/${k}$2_chk.fb $O/${k}$2.png; info ${k}$2_chk; echo "$1: $(grep 'polygons behind' $O/${k}$2_chk_dsfast.txt | grep -o 'checked.*')" >> $L; unset DSFAST_HID
+    for X in v17 v22 v22 v17; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" x ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
+nr=0; um "$MK" 1; [ -n "$SO1" ] && exit 0; um "$ST" 2; um "$GT" 3
 exit 0
