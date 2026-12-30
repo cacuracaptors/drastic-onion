@@ -211,8 +211,8 @@ All details, with the measurements behind each one, are in the comments at the t
 38. **Savestates faster and safer** (1.0): written over the older one instead of asking a full card for new space
     (stops of up to 44 s on a 97% full card), with the older one kept until the new one is whole; the automatic state
     is read ahead while DraStic starts. Opening a game up to its state 2.1 -> 1.6 s, closing 1.4 -> 0.7 s.
-39. **Fog and full light** (1.0): fog is put on while each pixel is drawn instead of in a pass of its own, and polygons in
-    full white light skip the colour multiplication, which would change nothing.
+39. **Fog and full light** (1.0): fog is put on in one pass over each line instead of two, and lines without fog are only
+    copied; polygons in full white light skip the colour multiplication, which would change nothing.
 40. **See-through 3D and blending on the high-resolution lines** (1.0): lines with see-through 3D, or with a blending that does
     change the picture, take the fast way too (item 32). Emulation work per frame at 1600 MHz: Phoenix Wright 7.2 -> 5.7 ms,
     Splinter Cell 9.0 -> 7.8 ms. `DSFAST_L2T=0` and `DSFAST_L2F=0` turn them off.
