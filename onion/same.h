@@ -5,14 +5,15 @@
    this buffer already has that picture of the bin nothing is done, if another one has it, it is copied, else it is drawn.
    A texture changes only when DraStic converts it again, new or in its place (texture_cache_create); games load the same ones again and
    again (Contra 4: 30 per frame), so what stands for it is the sum of its converted contents, made once after each conversion. Not used with edge marking (a bin's edges depend on the next one) nor with a
-   picture as the background. Where nothing comes back in 4 pictures the next 28 are drawn without looking.
+   picture as the background. Where nothing comes back in 4 pictures the next 28 are
+   drawn without looking, and then 56, 112, 224: the look costs 0.4 ms per picture.
    DSFAST_SAME=0 off, 2 = everything is drawn, and compared. */
 struct sm_buf { u8 *buf; u32 ep, ok, at; k2_sum h[12]; };
 static struct sm_buf sm_b[3];
 static volatile u32 sm_ep = 1;
 static volatile int sm_lock;
 static int sm_mode = 1;
-static u32 sm_keep, sm_copy, sm_draw, sm_bad, sm_words, sm_cost, sm_turn, sm_seen, sm_hit, sm_sleep, sm_made;
+static u32 sm_keep, sm_copy, sm_draw, sm_bad, sm_words, sm_cost, sm_turn, sm_seen, sm_hit, sm_sleep, sm_long, sm_made;
 static struct { u32 h[4], p, n; } sm_ser[1024] __attribute__((aligned(16)));     /* converted textures: address -> sum (n: made) */
 static u32 sm_used;
 static void sm_drop(void) { __sync_fetch_and_add(&sm_ep, 1); }
@@ -128,8 +129,12 @@ static void sm_bin(u8 *rt, u32 bin, void (*draw)(u8 *, u32, void (*)(u8 *), int)
     if (c)
         sm_sleep--;
     else if (++sm_seen >= 12 * 4) {          /* 4 pictures (the first only fills the sums): worth it? */
-        if (sm_hit < 6)
-            sm_sleep = 12 * 28;
+        if (sm_hit >= 6)
+            sm_long = 0;
+        else {
+            sm_long = !sm_long ? 28 : sm_long < 224 ? sm_long * 2 : 224;
+            sm_sleep = 12 * sm_long;
+        }
         sm_seen = sm_hit = 0;
     }
     __sync_lock_release(&sm_lock);
