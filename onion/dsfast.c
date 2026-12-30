@@ -619,6 +619,7 @@ static void term_setup(void)
     sigaction(15, &sa, 0);
 }
 
+static void sm_drop(void);
 static u32 thread_us(void);
 static u32 cpu_n, cpu_t0;
 static u64 cpu_us;            /* processor time of the emulation thread, without what it waits */
@@ -647,6 +648,8 @@ void dsfast_system_frame_sync(void *sys)
     }
     frame_ready();
     sync_count++;
+    if (!(*(u32 *)((char *)sys + 0x857c4) & 1) || work_us >= 200000)
+        sm_drop();                   /* low resolution uses the same buffers; after a menu or a load */
     speed_follow(t);
     left_hist = left_hist << 1 | (F(sys, SKIP_NEXT) != 0);
     if (rep_set)
@@ -990,6 +993,7 @@ static int l2x_mode = 1;
 static int k2_t2ok;
 extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
+static void sm_write(void *f);
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -1029,6 +1033,7 @@ static void write_log(void)
     }
     ar_write(f);
     hid_write(f);
+    sm_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
                    k2_mode, k2_frames, k2_kept, k2_new, k2_why[1], k2_why[2], k2_why[3], k2_why[4], k2_why[5], k2_why[6], k2_used, k2_left,
@@ -2176,6 +2181,17 @@ static void bins_sort(void)                      /* emulation thread, before a n
 static u32 thread_us(void) { struct timespec ts; clock_gettime(3, &ts); return (u32)ts.tv_sec * 1000000u + (u32)ts.tv_nsec / 1000; }
 
 #include "hidden.h"
+static void sm_draw_bin(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
+{
+    if (hid_on == 2)
+        hid_check(rt, bin, orig, lo);
+    else if (hid_on)
+        hid_draw(rt, bin, orig, lo);
+    else
+        orig(rt);
+}
+static void sm_plain(u8 *rt, u32 bin, void (*orig)(u8 *), int lo) { (void)bin; (void)lo; orig(rt); }     /* one core: as it was, without hidden.h */
+#include "same.h"
 static void dsfast_render_bins_4x(u8 *rt)
 {
     void (*orig)(u8 *) = (void (*)(u8 *))(void *)steal_tramp;
@@ -2183,7 +2199,17 @@ static void dsfast_render_bins_4x(u8 *rt)
     u8 orig_inter = rt[0x240ab];
     s64 t = prof_on ? mono_us() : 0;
     if (orig_inter <= 1) {
-        orig(rt);
+        if (sm_mode) {
+            u32 b;
+            rt[0x240ab] = 12;
+            for (b = 0; b < 12; b++) {
+                rt[0x240aa] = (u8)b;
+                sm_bin(rt, b, sm_plain, orig);
+            }
+            rt[0x240aa] = orig_base;
+            rt[0x240ab] = orig_inter;
+        } else
+            orig(rt);
         if (prof_on)
             __sync_fetch_and_add(&pf_3d, (u32)(mono_us() - t));
         return;
@@ -2207,12 +2233,10 @@ static void dsfast_render_bins_4x(u8 *rt)
         bin = bin_order[bin];
         c = thread_us();
         rt[0x240aa] = (u8)bin;
-        if (hid_on == 2)
-            hid_check(rt, bin, orig, 0);
-        else if (hid_on)
-            hid_draw(rt, bin, orig, 0);
+        if (sm_mode)
+            sm_bin(rt, bin, sm_draw_bin, orig);
         else
-            orig(rt);
+            sm_draw_bin(rt, bin, orig, 0);
         bin_us[bin] = thread_us() - c;
         __atomic_fetch_add(&bins_us, bin_us[bin], __ATOMIC_RELAXED);
         __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);
@@ -3242,6 +3266,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     k2_init();
     small_init();
     steal3d_setup();
+    sm_setup();
     split_setup();
     copy3d_setup();
     neon3d_setup();
