@@ -133,6 +133,7 @@ static int k2_key(u8 *v, k2_sum *s)
 /* k2_free: the 16-column groups of the line with no 2D over the 3D; k2_gap: frames to wait after one of them had no 3D */
 static unsigned short k2_free[192];
 static u8 k2_gap[192];
+static u8 k2_t2[192][256] __attribute__((aligned(16))), k2_tr[192];     /* l2x_t2 of the line; k2_tr: 128 = there is none, else frames to draw it as translucent */
 static int k2_runs = 1;
 static u32 k2_nfree, k2_nline, k2_ngap;
 HIDDEN extern int dsfast_l2x_runs(u8 *d, const u8 *a, const u8 *t, const u8 *m, u32 g);
@@ -152,6 +153,9 @@ static void k2_keep(int kind)
             }
             k2_free[k2_y] = (unsigned short)g;
             k2_gap[k2_y] = 0;
+            k2_tr[k2_y] = k2_t2ok ? 0 : 128;
+            if (k2_t2ok)
+                __builtin_memcpy(k2_t2[k2_y], l2x_t2, 256);
         }
     } else if (!k2_kind[k2_y])
         k2_kind[k2_y] = 1;
@@ -171,6 +175,8 @@ static int k2_line(u8 *v, u8 *d0, u8 *d1, u32 y)
     if (y < 191)
         for (i = 0; i < 1024; i += 64)
             __asm__ volatile("pld [%0]" :: "r"(t + 1024 + i));
+    if (k2_tr[y] && k2_tr[y] < 128)
+        goto trans;
     if (k2_runs && k2_free[y]) {
         u32 g = k2_free[y];
         if (k2_gap[y])
@@ -186,8 +192,16 @@ static int k2_line(u8 *v, u8 *d0, u8 *d1, u32 y)
     }
     if (dsfast_l2x_mixed(d0, p3, t, t + 768) && dsfast_l2x_mixed(d1, p3 + 2048, t, t + 768))
         return 1;
-    l2x_skip = 3;
-    return 0;
+    if (k2_tr[y] == 128) {
+        l2x_skip = 3;
+        return 0;
+    }
+trans:
+    l2x_ntr++;
+    i = (u32)dsfast_l2x_trans(d0, p3, t, t + 768, k2_t2[y]);
+    i |= (u32)dsfast_l2x_trans(d1, p3 + 2048, t, t + 768, k2_t2[y]);
+    k2_tr[y] = i ? 8 : k2_tr[y] ? k2_tr[y] - 1 : 0;
+    return 1;
 }
 /* called by hide_render_scanline (engine A, k2_on): 1 = the line is done */
 static int k2_scanline(u8 *v, u8 *dst, u32 y)

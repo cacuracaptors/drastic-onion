@@ -74,6 +74,49 @@ __attribute__((visibility("hidden"))) int dsfast_l2x_mixed(unsigned char *d, con
     } while (--n);
     return l2x_zero(bad);
 }
+/* the same with translucent 3D: over a 2D pixel of the second layers of BLDCNT (t2) it is mixed as DraStic does, (3D * (a + 1)
+   + 2D * (31 - a) + 16) / 32 with 6 bits per colour, 63 at most; over the others it counts as opaque. Returns whether there was any */
+static inline uint8x16_t l2x_mix2(uint8x16_t a, uint8x16_t b, uint8x16_t ca, uint8x16_t cb)
+{
+    uint16x8_t l = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(ca)), vget_low_u8(b), vget_low_u8(cb));
+    uint16x8_t h = vmlal_u8(vmull_u8(vget_high_u8(a), vget_high_u8(ca)), vget_high_u8(b), vget_high_u8(cb));
+    return vqshlq_n_u8(vcombine_u8(vrshrn_n_u16(l, 5), vrshrn_n_u16(h, 5)), 2);
+}
+__attribute__((visibility("hidden"))) int dsfast_l2x_trans(unsigned char *d, const unsigned char *a, const unsigned char *t,
+                                                           const unsigned char *m, const unsigned char *t2)
+{
+    const unsigned char *b = a + 1024;
+    const uint8x16_t k = vdupq_n_u8(31), all = vdupq_n_u8(32), one = vdupq_n_u8(1);
+    uint8x16_t any = vdupq_n_u8(0);
+    int n = 16;
+    do {
+        uint8x16x4_t p, q;
+        uint8x16_t vp, vq, ap, aq, bp, bq, tr, tg, tb, mm = vld1q_u8(m), tt = vld1q_u8(t2);
+        L2X_PLD(a);
+        L2X_PLD(b);
+        p = vld4q_u8(a);
+        q = vld4q_u8(b);
+        vp = vandq_u8(vtstq_u8(p.val[3], p.val[3]), mm);
+        vq = vandq_u8(vtstq_u8(q.val[3], q.val[3]), mm);
+        any = vorrq_u8(any, vorrq_u8(vandq_u8(vp, veorq_u8(p.val[3], k)), vandq_u8(vq, veorq_u8(q.val[3], k))));
+        ap = vandq_u8(vbslq_u8(tt, vaddq_u8(p.val[3], one), all), vp);
+        aq = vandq_u8(vbslq_u8(tt, vaddq_u8(q.val[3], one), all), vq);
+        bp = vsubq_u8(all, ap);
+        bq = vsubq_u8(all, aq);
+        tr = vshrq_n_u8(vld1q_u8(t), 2);
+        tg = vshrq_n_u8(vld1q_u8(t + 256), 2);
+        tb = vshrq_n_u8(vld1q_u8(t + 512), 2);
+        L2X_PUT(d, l2x_mix2(p.val[0], tr, ap, bp), l2x_mix2(q.val[0], tr, aq, bq), l2x_mix2(p.val[1], tg, ap, bp),
+                l2x_mix2(q.val[1], tg, aq, bq), l2x_mix2(p.val[2], tb, ap, bp), l2x_mix2(q.val[2], tb, aq, bq));
+        a += 64;
+        b += 64;
+        t += 16;
+        m += 16;
+        t2 += 16;
+        d += 128;
+    } while (--n);
+    return !l2x_zero(any);
+}
 /* the same for a line of the 2D kept (keep2d.h): g has a bit for each 16 columns with no 2D over the 3D, which are drawn
    as if the 3D were there and opaque. 0 = in some place it was not: dsfast_l2x_mixed draws the line. */
 __attribute__((visibility("hidden"))) int dsfast_l2x_runs(unsigned char *d, const unsigned char *a,

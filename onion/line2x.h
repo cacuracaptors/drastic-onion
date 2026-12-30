@@ -18,15 +18,34 @@ static u8 l2x_m[256] __attribute__((aligned(16)));
 static u8 l2x_pl[768] __attribute__((aligned(16)));
 static u32 l2x_ref[1024] __attribute__((aligned(16)));
 static int l2x_ref_on;
+static u8 l2x_t2[256] __attribute__((aligned(16)));    /* where the 2D is of a layer that translucent 3D mixes with */
+static int l2x_trm = 1, l2x_tr;                        /* TEST: DSFAST_L2T=0 off; lines left to try first as translucent */
+static u32 l2x_ntr;
+u32 l2x_ntr_log(void) { return l2x_ntr; }
 
 /* the 2 loops: line2x_draw.h, compiled with the drawing (f3d_draw.c) */
 HIDDEN extern int dsfast_l2x_all(u8 *d, const u8 *a);
 HIDDEN extern int dsfast_l2x_mixed(u8 *d, const u8 *a, const u8 *t, const u8 *m);
+HIDDEN extern int dsfast_l2x_trans(u8 *d, const u8 *a, const u8 *t, const u8 *m, const u8 *t2);
 HIDDEN extern void dsfast_l2x_cap(const u8 *d0, const u8 *d1, unsigned short *lo, unsigned short *hi);
 #define L2X_CAP3D ((void (*)(u8 *, unsigned short *, const u8 *))0x080c0c48u)   /* render_scanline_capture_direct_3d */
 static unsigned short l2x_cref[1024] __attribute__((aligned(16))), *l2x_clo, *l2x_chi;
 #define L2X_ENC ((void (*)(u8 *, u8 *, u8 *))0x080bec3cu)
 #define L2X_SEL ((void (*)(u8 *, u8 *, u8 *, void *, void *, void *, u32))0x080462b0u)
+#define L2X_BLE ((void (*)(u8 *, u8 *, u32, u32))0x080becf8u)       /* render_scanline_select_blend_enable */
+/* l2x_t2, from the layers the 2D of the line is made of (set). 0: BLDCNT is fading, translucent 3D counts as opaque */
+static int l2x_second(u8 *set, u32 on, u32 t)
+{
+    static const u8 bit8[16] __attribute__((aligned(16))) = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
+    static u8 e[32] __attribute__((aligned(16)));
+    int i;
+    if (!l2x_trm || (t >> 6 & 3) > 1)
+        return 0;
+    L2X_BLE(e, set, on, t >> 8 & 63);
+    for (i = 0; i < 32; i += 2)
+        vst1q_u8(l2x_t2 + i * 8, vtstq_u8(vcombine_u8(vdup_n_u8(e[i]), vdup_n_u8(e[i + 1])), vld1q_u8(bit8)));
+    return 1;
+}
 /* Does a colour effect change this line? f: 4 = blending (BLDCNT mode 1, with layers on both sides), 8 = fading, 1 = translucent sprites;
    t: BLDCNT, the first layers in bits 0-5 and the second ones in 8-13; on: the layers with something in the line. Many games
    leave the blending on all the time (New Super Mario Bros, Mario & Luigi, Pokemon Black, LEGO Batman), but it needs a pixel
@@ -96,12 +115,23 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
         vst1q_u8(l2x_pl + j, vqshlq_n_u8(vld1q_u8(l2x_pl + j), 2));
         vst1q_u8(l2x_pl + j + 16, vqshlq_n_u8(vld1q_u8(l2x_pl + j + 16), 2));
     }
-    if (!dsfast_l2x_mixed((u8 *)d0, (const u8 *)p3, l2x_pl, l2x_m) ||
+    j = k2_y >= 0 ? l2x_second(set, sp[140 / 4] & ~1u, sp[44 / 4]) : -1;
+    if (l2x_tr || !dsfast_l2x_mixed((u8 *)d0, (const u8 *)p3, l2x_pl, l2x_m) ||
         !dsfast_l2x_mixed((u8 *)d1, (const u8 *)(p3 + 512), l2x_pl, l2x_m)) {
-        l2x_fall++;
-        l2x_skip = 3;
-        return 0;
+        if (j < 0)
+            j = l2x_second(set, sp[140 / 4] & ~1u, sp[44 / 4]);
+        if (!j) {
+            l2x_fall++;
+            l2x_skip = 3;
+            l2x_tr = 0;
+            return 0;
+        }
+        l2x_ntr++;
+        i = dsfast_l2x_trans((u8 *)d0, (const u8 *)p3, l2x_pl, l2x_m, l2x_t2);
+        i |= dsfast_l2x_trans((u8 *)d1, (const u8 *)(p3 + 512), l2x_pl, l2x_m, l2x_t2);
+        l2x_tr = i ? 8 : l2x_tr ? l2x_tr - 1 : 0;
     }
+    k2_t2ok = j > 0;
     l2x_mix++;
     k2_keep(2);
 done:
@@ -196,6 +226,8 @@ __asm__(
 static void l2x_init(void)
 {
     const char *e = getenv("DSFAST_L2X");
+    if (getenv("DSFAST_L2T"))
+        l2x_trm = 0;
     if (e)
         l2x_mode = e[0] - '0';
     if (!l2x_mode)
