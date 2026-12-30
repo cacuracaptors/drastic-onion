@@ -33,7 +33,7 @@ CLK=1600
 roda() { # alta swap jogo estado etiqueta
     fecha; rm -rf config; mkdir config; cp $D/padrao/drastic.cfg config/drastic.cfg; cp $D/padrao/settings.json resources/settings.json
     sed -i "s/^hires_3d = .*/hires_3d = $1/; s/^screen_swap = .*/screen_swap = $2/" config/drastic.cfg
-    [ -n "$APERTA" ] && sed -i 's/"hotkey":0/"hotkey":1/' resources/settings.json   # (mt aperta SELECT como atalho)
+    [ -n "$APERTA" ] && sed -i "s/\"hotkey\":0/\"hotkey\":${HK:-1}/" resources/settings.json   # (mt aperta SELECT como atalho)
     cp $B/libs/* libs/; cp $D/libdsfast_$LIB.so libs/libdsfast.so; echo $CLK > config/.dsfast_cpuclock
     sed "s#^\. /mnt/SDCARD/.tmp_update/script/stop_audioserver.sh#. $D/vol_fixo.sh#" $B/launch.sh > .comp_launch.sh
     grep -q vol_fixo.sh .comp_launch.sh || { echo "$5: lancador errado, parei" >> $L; exit 1; }
