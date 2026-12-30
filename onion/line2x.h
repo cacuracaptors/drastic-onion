@@ -28,7 +28,7 @@ u32 l2x_ntr_log(void) { return l2x_ntr; }
 HIDDEN extern int dsfast_l2x_all(u8 *d, const u8 *a);
 HIDDEN extern int dsfast_l2x_mixed(u8 *d, const u8 *a, const u8 *t, const u8 *m);
 HIDDEN extern int dsfast_l2x_trans(u8 *d, const u8 *a, const u8 *t, const u8 *m, const u8 *t2);
-HIDDEN extern void dsfast_l2x_fx(u8 *d, const u8 *a, const u8 *x);
+HIDDEN extern int dsfast_l2x_fx(u8 *d, const u8 *a, const u8 *x);
 HIDDEN extern void dsfast_l2x_cap(const u8 *d0, const u8 *d1, unsigned short *lo, unsigned short *hi);
 #define L2X_CAP3D ((void (*)(u8 *, unsigned short *, const u8 *))0x080c0c48u)   /* render_scanline_capture_direct_3d */
 static unsigned short l2x_cref[1024] __attribute__((aligned(16))), *l2x_clo, *l2x_chi;
@@ -70,6 +70,7 @@ static int l2x_effect(u32 f, u32 t, u32 on)
 /* The line has blending: DraStic itself puts it together twice, as if the 3D were everywhere and opaque, and as if there were none, and
    what it used (the two layers of each pixel and how much of each) gives the line for any 3D: dsfast_l2x_fx. */
 static u8 l2x_xt[2560] __attribute__((aligned(16)));
+static u32 l2x_xtr, l2x_fxtr;                    /* the 2 of the table; the one the last line needed */
 static int l2x_fxm = 1;                          /* TEST: DSFAST_L2F=0 off */
 #define L2X_COMP ((void (*)(u8 *, u8 *, u8 *, void *, const void *, const void *, u32, u32, u32, u32))0x08049080u)    /* render_scanline_2d_composite */
 static void l2x_bits(u8 *d, const u8 *s)
@@ -79,11 +80,13 @@ static void l2x_bits(u8 *d, const u8 *s)
     for (i = 0; i < 32; i += 2)
         vst1q_u8(d + i * 8, vtstq_u8(vcombine_u8(vdup_n_u8(s[i]), vdup_n_u8(s[i + 1])), vld1q_u8(bit8)));
 }
-static void l2x_table(u32 *sp, u8 *st, u8 *v, u32 win)
+/* tr: with translucent 3D in the line (r7 of the original, 2). 0: the 3D itself is a first layer of the blending, not done here */
+static int l2x_table(u32 *sp, u8 *st, u8 *v, u32 win, u32 tr)
 {
     static u32 full[256] __attribute__((aligned(16)));
     static u8 out[768] __attribute__((aligned(16))), sec[256] __attribute__((aligned(16)));
-    u32 *w = (u32 *)(st + 3488), f = sp[28 / 4] & ~2u;
+    u32 *w = (u32 *)(st + 3488), f = sp[28 / 4] | tr;
+    uint8x16_t odd = vdupq_n_u8(0);
     u8 *x = l2x_xt;
     int i, j;
     if (!full[0])
@@ -91,11 +94,12 @@ static void l2x_table(u32 *sp, u8 *st, u8 *v, u32 win)
             full[i] = 0x1f000000u;
     for (i = 0; i < 8; i++)
         w[i] = 0;
+    memcpy(st + 4032, st + 3216, 256);           /* the sprites' own; the 3D puts its own over it */
     L2X_COMP(v, x + 768, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f, sp[92 / 4]);
     for (i = 0; i < 8; i++)
         w[i] = (win & 0xe000) && (sp[140 / 4] & 1) ? ~((u32 *)(st + 3840))[i] : ~0u;
-    __builtin_memset(st + 4032, 31, 256);
-    L2X_COMP(v, out, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f | 2, sp[92 / 4]);
+    memcpy(st + 4032, st + 3216, 256);
+    L2X_COMP(v, out, st, sp + 152 / 4, full, st + 4032, sp[140 / 4], sp[44 / 4], f, sp[92 / 4]);
     l2x_bits(x + 1536, st + 5056);               /* first layer: the 3D */
     l2x_bits(sec, st + 5248);                    /* second layer: the 3D */
     if ((sp[44 / 4] >> 6 & 3) > 1)
@@ -104,10 +108,16 @@ static void l2x_table(u32 *sp, u8 *st, u8 *v, u32 win)
         l2x_bits(x + 1792, st + 7008);           /* the second layer is one that BLDCNT mixes */
     for (i = 0; i < 256; i += 16) {
         uint8x16_t m = vld1q_u8(x + 1536 + i), s = vld1q_u8(sec + i);
+        odd = vorrq_u8(odd, vandq_u8(m, veorq_u8(vld1q_u8(st + 4288 + i), vdupq_n_u8(32))));
         vst1q_u8(x + 2048 + i, vandq_u8(s, vld1q_u8(st + 4544 + i)));
         vst1q_u8(x + 2304 + i, vbslq_u8(s, vld1q_u8(st + 4288 + i), vdupq_n_u8(32)));
         for (j = 0; j < 768; j += 256)
             vst1q_u8(x + j + i, vbslq_u8(m, vld1q_u8(st + 6208 + j + i), vbslq_u8(s, vld1q_u8(st + 5440 + j + i), vld1q_u8(out + j + i))));
+    }
+    l2x_xtr = tr;
+    {
+        uint8x8_t r = vorr_u8(vget_low_u8(odd), vget_high_u8(odd));
+        return !vget_lane_u32(vreinterpret_u32_u8(vpmax_u8(r, r)), 0);
     }
 }
 /* sp: render_scanline_2d's frame; st: its aligned storage; v: the 2D engine. 1 = the line is done */
@@ -135,9 +145,23 @@ int dsfast_l2x_line(u32 *sp, u8 *st, u8 *v)
             d0 = l2x_ref;
             d1 = l2x_ref + 512;
         }
-        l2x_table(sp, st, v, win);
-        dsfast_l2x_fx((u8 *)d0, (const u8 *)p3, l2x_xt);
-        dsfast_l2x_fx((u8 *)d1, (const u8 *)(p3 + 512), l2x_xt);
+        j = l2x_table(sp, st, v, win, l2x_fxtr) ? dsfast_l2x_fx((u8 *)d0, (const u8 *)p3, l2x_xt) | dsfast_l2x_fx((u8 *)d1, (const u8 *)(p3 + 512), l2x_xt) << 2 : -1;
+        if (j > 0 && j < 15) {
+            j = -1;                              /* only some quarters: DraStic */
+        } else if (j >= 0 && (j ? 2u : 0) != l2x_fxtr) {
+            l2x_fxtr ^= 2;                       /* the other way, once more */
+            if (!l2x_table(sp, st, v, win, l2x_fxtr))
+                j = -1;
+            else {
+                dsfast_l2x_fx((u8 *)d0, (const u8 *)p3, l2x_xt);
+                dsfast_l2x_fx((u8 *)d1, (const u8 *)(p3 + 512), l2x_xt);
+            }
+        }
+        if (j < 0) {
+            l2x_why[4]++;
+            l2x_other++;
+            return 0;
+        }
         l2x_nfx++;
         k2_keep(3);
         goto done;
