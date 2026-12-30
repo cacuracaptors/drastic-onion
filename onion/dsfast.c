@@ -2433,9 +2433,11 @@ typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 extern f3d_fn f3d_pick(int v) __attribute__((visibility("hidden")));
 static int f3d_ver = 9;
 static f3d_fn f3d_draw, f3d_white[2];
+extern f3d_fn f3d_hpick(int white, int lo) __attribute__((visibility("hidden")));
 extern f3d_fn f3d_wpick(int v, int lo) __attribute__((visibility("hidden")));
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
+extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
 static f3d_fn f3d_draw1;         /* low resolution: rows of 256 */
 static f3d_xfn f3d_xdraw1;
@@ -2475,7 +2477,7 @@ static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
 extern int f3d_level(u8 *, u8 *, u8 *, u32, u32 *, u32 *, u8 *, const u32 *, int, int, int, int) __attribute__((visibility("hidden")));
 static int f3d_lev = 1;                      /* upright polygons, f3d_level.h. TEST: DSFAST_F3DL=0 off */
 /* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
-LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo)
+LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
 {
     int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
         (f3d_ver != 8 || (flags & 0x20)), k;   /* (the exact drawing: only the ones that DraStic also draws in equal steps) */
@@ -2492,9 +2494,9 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
     /* opaque, with the light at its full (82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA) */
     if (!ext && (flags & 15) == 14 && f3d_white[lo] && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
         (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8)
-        return f3d_white[lo](rt, edge, poly, height, color, depth, 0, 0, ids);
-    return ext ? (lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
-               : (lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
+        return (holes ? f3d_hpick(1, lo) : f3d_white[lo])(rt, edge, poly, height, color, depth, 0, 0, ids);
+    return ext ? (holes && f3d_ver != 8 ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
+               : (holes && f3d_ver != 8 ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
 }
 /* -1: DraStic draws it, 0: the usual kinds, 1: the extra ones (toon, no texture, one depth) */
 static int f3d_kind(u8 *rt, u8 *poly, u32 flags)
@@ -2514,15 +2516,22 @@ static int f3d_kind(u8 *rt, u8 *poly, u32 flags)
         return -1;
     return kind >= 2 || notex || ((flags & 8) && (flags & 0x30));
 }
+struct hid;
+static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo);
+static void hid_cover(struct hid *s, const u8 *edge, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo);
 /* all the rows of a polygon, if its kind is drawn here (the same questions as f3d_flush, which also has the test modes) */
 LO_INLINE int f3d_whole(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, u32 a8, const int lo)
 {
+    struct hid *s;
     int ext = f3d_xdraw ? f3d_kind(rt, poly, flags) : -1;
     if (ext < 0 || ((*(u32 *)(poly + 4) >> 4) & 3) == 3)
         return 0;
+    s = hid_maps ? hid_rows(rt, edge, poly, scan, height, flags, (const u32 *)a8, lo) : 0;
     if (f3d_go(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), rt + 0x20000 + (scan << (9 - lo)),
-               flags, (const u32 *)a8, ext, lo) && (*(u32 *)(poly + 4) & 0x8000))
+               flags, (const u32 *)a8, ext, lo, s != 0) && (*(u32 *)(poly + 4) & 0x8000))
         *(u32 *)(rt + 0x24000 + 0xc) = 1;
+    if (s)
+        hid_cover(s, edge, scan, height, flags, (const u32 *)a8, lo);
     return 1;
 }
 LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *buf, u32 pixels, u32 flags, u32 a8, u32 a9, const int lo)
@@ -2537,7 +2546,7 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
         u32 *color = (u32 *)(rt + (scan << (11 - lo))), *depth = (u32 *)(rt + 0x10000 + (scan << (11 - lo)));
         if (shadow)
             f3d_marks(rt, edge, poly, scan, height, depth, lo);
-        if (f3d_go(rt, edge, poly, height, color, depth, ids, flags, (const u32 *)a8, ext, lo) && (*(u32 *)(poly + 4) & 0x8000))
+        if (f3d_go(rt, edge, poly, height, color, depth, ids, flags, (const u32 *)a8, ext, lo, 0) && (*(u32 *)(poly + 4) & 0x8000))
             *(u32 *)(rt + 0x24000 + 0xc) = 1;
         return;
     }
@@ -2566,7 +2575,7 @@ LO_INLINE void f3d_flush_(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u8 *
             st1 = *(u32 *)(rt + 0x24008);
             *(u32 *)(rt + 0x24008) = st0;
         }
-        f3d_go(rt, edge, poly, height, c, d, ic, flags, (const u32 *)a8, ext, lo);
+        f3d_go(rt, edge, poly, height, c, d, ic, flags, (const u32 *)a8, ext, lo, 0);
         ((fl4_fn)(void *)(lo ? fl1_tramp : fl4_tramp))(rt, edge, poly, scan, height, buf, pixels, flags, a8, a9);
         for (i = 0; i < (bytes >> 2); i++)
             if (c[i] != rc[i] || d[i] != rd[i]) {
