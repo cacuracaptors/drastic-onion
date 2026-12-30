@@ -12,7 +12,7 @@ devolve() {
     if [ -f $B/completo ]; then
         cp -p $B/launch.sh launch.sh; cp -p $B/libs/* libs/; cp -p $B/settings.json resources/settings.json
         rm -rf config; mkdir config; cp -p $B/config/* $B/config/.d* config/
-        for g in "$MK" "$ST" "$GT"; do rm -f "$S/${g}_10.dss"; cp -p "$B/est/$g"* "$S/" || echo "ERRO ao devolver $g" >> $L; done
+        for g in "$MK" "$ST" "$GT"; do rm -f "$S/${g}_10.dss" "$S/$g.dsv"; cp -p "$B/est/$g"* "$S/" || echo "ERRO ao devolver $g" >> $L; done
         sync; ok=1; for f in $B/est/*; do cmp "$f" "$S/$(basename "$f")" || { ok=0; echo "DIFERENTE: $f" >> $L; }; done
         [ $ok = 1 ] && { rm -rf $D/tr_bak_ok; mv $B $D/tr_bak_ok; echo "devolvido" >> $L; }
     fi
@@ -35,7 +35,7 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     PB=; [ "$5" = x ] || PB="--input-playback '$5'"
     sed -i "s#^\. /mnt/SDCARD/.tmp_update/script/stop_audioserver.sh#. $D/vol_fixo.sh#; s#./drastic \"\$1\"#./drastic $PB \"\$1\"#" .comp_launch.sh
     grep -q vol_fixo.sh .comp_launch.sh && { [ "$5" = x ] || grep -q input-playback .comp_launch.sh; } && grep -q "$CLK" .comp_launch.sh config/.dsfast_cpuclock 2> /dev/null || { echo "$6: lancador errado, parei" >> $L; exit 1; }
-    cp "$4" "$S/$3_10.dss"; sync; echo 3 > /proc/sys/vm/drop_caches; rm -f dsfast.log
+    cp "$4" "$S/$3_10.dss"; [ -n "$COMGRAV" ] && [ -f "$D/dsv_$3.dsv" ] && cp "$D/dsv_$3.dsv" "$S/$3.dsv"; sync; echo 3 > /proc/sys/vm/drop_caches; rm -f dsfast.log
     sh .comp_launch.sh "$R/$3.nds" > $O/$6_saida.txt 2>&1 &
     $D/medei 6 ${DUR:-25} $O/$6_seg.txt > $O/$6.txt 2>&1
     som=$(awk '/LineOut/ {if (!p) {gsub(",", "", $8); print $8 "dB mudo " $6; p=1}}' /proc/mi_modules/mi_ao/mi_ao0 2> /dev/null)
