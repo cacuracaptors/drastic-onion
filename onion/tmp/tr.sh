@@ -37,6 +37,7 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     grep -q vol_fixo.sh .comp_launch.sh && { [ "$5" = x ] || grep -q input-playback .comp_launch.sh; } && grep -q "$CLK" .comp_launch.sh config/.dsfast_cpuclock 2> /dev/null || { echo "$6: lancador errado, parei" >> $L; exit 1; }
     cp "$4" "$S/$3_10.dss"; [ -n "$COMGRAV" ] && [ -f "$D/dsv_$3.dsv" ] && cp "$D/dsv_$3.dsv" "$S/$3.dsv"; sync; echo 3 > /proc/sys/vm/drop_caches; rm -f dsfast.log
     sh .comp_launch.sh "$R/$3.nds" > $O/$6_saida.txt 2>&1 &
+    [ -n "$FOTOS" ] && ( for t in $FOTOS; do sleep ${t%%:*}; dd if=/dev/fb0 of=$O/f_$6_${t##*:}.raw bs=1228800 count=2 2> /dev/null; done ) &
     $D/medei 6 ${DUR:-25} $O/$6_seg.txt > $O/$6.txt 2>&1
     som=$(awk '/LineOut/ {if (!p) {gsub(",", "", $8); print $8 "dB mudo " $6; p=1}}' /proc/mi_modules/mi_ao/mi_ao0 2> /dev/null)
     dd if=/dev/fb0 of=$O/$6.fb bs=1228800 count=2 2> /dev/null
@@ -44,6 +45,7 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     pll=$(grep -o "cpuclock[ =]*[0-9]*" $O/$6_saida.txt | tail -1)
     [ -f dsfast.log ] && cp dsfast.log $O/$6_dsfast.txt
     echo "$6 | som $som | vivo $vivo | $pll | $(cat $O/$6.txt)" >> $L; sync
+    for q in $O/f_$6_*.raw; do [ -f "$q" ] && { $D/fb2png $q ${q%.raw}.png; rm -f $q; }; done
     [ "$som" = "${AC_VOL}dB mudo $AC_MUTE" ] || { echo "PAREI: som errado" >> $L; exit 1; }
     rm -f libs/.libdsfast_fora
 }
@@ -56,8 +58,8 @@ um() { case " $SW0 " in *" ${k}$2 "*) SWAP=0 ;; *) SWAP=1 ;; esac
     [ -n "$SOFOTO" ] && { X=$VELHA; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_foto; $D/fb2png $O/${k}$2_foto.fb $O/${k}$2.png; rm -f $O/*.fb; return; }
     X=$NOVA
     if [ -n "$CONF" ]; then   # so a conferencia pedida: CONF="DSFAST_SAME=2" FILTRO="3D bins the same"
-        export $CONF; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_chk; unset ${CONF%%=*}; $D/fb2png $O/${k}$2_chk.fb $O/${k}$2.png; rm -f $O/*.fb; info ${k}$2_chk
-        echo "$1: $(grep "$FILTRO" $O/${k}$2_chk_dsfast.txt)" >> $L; [ -n "$SOCONF" ] && return
+        [ -n "$SEMCONF" ] || { export $CONF; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_chk; unset ${CONF%%=*}; $D/fb2png $O/${k}$2_chk.fb $O/${k}$2.png; rm -f $O/*.fb; info ${k}$2_chk
+        echo "$1: $(grep "$FILTRO" $O/${k}$2_chk_dsfast.txt)" >> $L; }; [ -n "$SOCONF" ] && return
         for X in $VELHA $NOVA $NOVA $VELHA; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; return
     fi
     export DSFAST_L2X=2; roda nosso 1 "$1" "$(est "$1")" "$(grv "$1")" ${k}$2_l2x; unset DSFAST_L2X; $D/fb2png $O/${k}$2_l2x.fb $O/${k}$2.png
