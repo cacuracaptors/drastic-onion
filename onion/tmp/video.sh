@@ -8,7 +8,7 @@ V=$D/videos; B=$D/video_bak; L=$V/log.txt; mkdir -p $V; cd $N || exit 1
 fecha() { if pidof drastic > /dev/null; then kill -TERM $(pidof drastic); i=0; while pidof drastic > /dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done
     pidof drastic > /dev/null && { echo "TRAVADO ao fechar" >> $L; kill -9 $(pidof drastic); sleep 2; }; fi; }
 devolve() {
-    trap - EXIT INT TERM; fecha
+    trap - EXIT INT TERM; fecha; echo 10 > /sys/class/input/event0/device/poll
     if [ -f $B/completo ]; then
         g=$(cat $B/jogo); for f in "$S/$g"*; do [ -f "$f" ] && [ ! -f "$B/est/$(basename "$f")" ] && rm -f "$f"; done
         ok=1; for f in $B/est/*; do cp -p "$f" "$S/"; cmp "$f" "$S/$(basename "$f")" >> $L 2>&1 || ok=0; done
@@ -20,9 +20,9 @@ devolve() {
 echo "== $* | $(date)" >> $L
 case "$1" in
 grava)
-    e=$(ls -t "$S" | grep '_[0-9]\.dss$' | { [ -n "$2" ] && grep -i -F "$2" || cat; } | head -1)
+    e=$(ls -t "$S" | grep "_${EST:-[0-9]}\.dss$" | { [ -n "$2" ] && grep -i -F "$2" || cat; } | head -1)
     [ -n "$e" ] || { echo "nenhum estado achado" >> $L; exit 1; }
-    G=${e%_[0-9].dss}; n=1; while [ -d $V/$(printf %02d $n) ]; do n=$((n+1)); done; J=$V/$(printf %02d $n) ;;
+    G=${e%_*.dss}; n=1; while [ -d $V/$(printf %02d $n) ]; do n=$((n+1)); done; J=$V/$(printf %02d $n) ;;
 toca)
     J=$V/$2; [ -f $J/regis.ir ] || { echo "sem gravacao $2" >> $L; exit 1; }; G=$(cat $J/jogo.txt) ;;
 *) exit 1 ;;
@@ -39,6 +39,7 @@ if [ $1 = grava ]; then
     mkdir -p $J/config; echo "$G" > $J/jogo.txt; cp "$S/$e" $J/inicio.dss; [ -f "$S/$G.dsv" ] && cp "$S/$G.dsv" $J/inicio.dsv
     cp -p resources/settings.json $J/; cp -p config/* config/.d* $J/config/
     h=$(date +%s); for f in $J/config/*.cfg; do sed -i "s/^use_rtc_custom_time = .*/use_rtc_custom_time = 1/; s/^rtc_custom_time = .*/rtc_custom_time = $h/; s/^rtc_system_time = .*/rtc_system_time = 0/" "$f"; done
+    [ -n "$SWAP" ] && for f in $J/config/*.cfg; do sed -i "s/^screen_swap = .*/screen_swap = $SWAP/" "$f"; done
     echo "gravacao $(basename $J): $e" >> $L; sync
 fi
 quadro() { dd if=/proc/$(pidof drastic)/mem bs=4096 skip=33780 count=1 2> /dev/null | hexdump -n 4 -e '1/4 "%u"'; }
@@ -50,15 +51,17 @@ abre() { # record|playback segundos
     grep -q "input-$1" .video_launch.sh && grep -q vol_fixo .video_launch.sh || { echo "lancador errado" >> $L; exit 1; }
     sh .video_launch.sh "$ROM" > $J/$1_saida.txt 2>&1 &
     i=0; while ! pidof drastic > /dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i+1)); done; }
+menu() { [ -f $J/botoes.bin ] && $D/bt toca $(pidof drastic) $J/botoes.bin >> $J/bt_toca.txt 2>&1 & }
 espera() { i=0; while pidof drastic > /dev/null && [ $i -lt $1 ]; do sleep 1; i=$((i+1)); done; }
 if [ $1 = grava ]; then
-    rm -f $J/regis.ir; abre record; espera 25; foto g1; espera 25; foto g2; espera 14; fecha; wait
+    [ -n "$OLHA" ] && { for w in 0 1; do for f in $J/config/*.cfg; do sed -i "s/^screen_swap = .*/screen_swap = $w/" "$f"; done; abre record; espera 6; foto o$w; fecha; wait; $D/fb2png /tmp/o$w.fb $V/olha_$w.png; rm -f /tmp/o$w.fb; done; rm -rf $J; exit 0; }
+    rm -f $J/regis.ir; abre record; $D/bt grava $(pidof drastic) $J/botoes.bin > $J/bt_grava.txt 2>&1 & espera 25; foto g1; espera 25; foto g2; espera 14; fecha; wait
     cp dsfast.log $J/grava_dsfast.txt; sync; sleep 2
-    abre playback; for k in 1 2; do espera 22; a=$(cat $J/g$k.txt); i=0; while [ $i -lt 100 ]; do q=$(quadro); [ "${q:-0}" -ge "$a" ] 2> /dev/null && break; sleep 0.05; i=$((i+1)); done; foto r$k; done; fecha; wait
+    abre playback; menu; for k in 1 2; do espera 22; a=$(cat $J/g$k.txt); i=0; while [ $i -lt 300 ]; do q=$(quadro); [ "${q:-0}" -ge "$a" ] 2> /dev/null && break; sleep 0.05; i=$((i+1)); done; foto r$k; done; fecha; wait
     for k in g1 g2 r1 r2; do $D/fb2png /tmp/$k.fb $J/$k.png; rm -f /tmp/$k.fb; done
-    echo "botoes: $(wc -c < $J/regis.ir) bytes; quadros das fotos g $(cat $J/g1.txt) $(cat $J/g2.txt), r $(cat $J/r1.txt) $(cat $J/r2.txt)" >> $L
+    echo "botoes: $(wc -c < $J/regis.ir) bytes; quadros das fotos g $(cat $J/g1.txt) $(cat $J/g2.txt), r $(cat $J/r1.txt) $(cat $J/r2.txt)" >> $L; cat $J/bt_grava.txt $J/bt_toca.txt >> $L
 else
-    sleep ${3:-10}; abre playback; espera 64; fecha; wait; cp dsfast.log $J/toca_dsfast.txt
+    sleep ${3:-10}; abre playback; menu; espera 64; fecha; wait; cp dsfast.log $J/toca_dsfast.txt
 fi
 grep -hE '^time:|speed of the game|frames not drawn' dsfast.log >> $L
 exit 0
