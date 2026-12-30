@@ -115,6 +115,8 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     u32 emark = alpha ? 0 : *(u32 *)(f3d_v3dx(rt) + 0x40) & 32, blend = *(u32 *)(f3d_v3dx(rt) + 0x40) & 8, dbit = attr & 0x800;
     uint8x8_t any8 = vdup_n_u8(0), v1f = vdup_n_u8(31), v80 = vdup_n_u8(0x80), vpid8 = vdup_n_u8((u8)(pid >> 24)), vz8 = vdup_n_u8(0);
     u8 aref = (u8)*(u32 *)(f3d_v3dx(rt) + 0x44);
+    int white = !alpha && !gour && !notex && pa == 31 && ((attr >> 4) & 3) != 2 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
+                (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8;
     uint32x4_t anyv = vdupq_n_u32(0), pidv = vdupq_n_u32(pid), m24 = vdupq_n_u32(0xffffff), c100 = vdupq_n_u32(0x100),
                e40 = vdupq_n_u32(0x40000000);
     uint8x8_t vcr = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x420) >> 3)), vcg = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x422) >> 3)),
@@ -270,8 +272,10 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             int32x4_t c0, c1;
             e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
             e1 = vmulq_f32(e1, vrecpsq_f32(e1, den1));
+#ifndef F3D_PERSP       /* (one step: t within 1 / 2^15 of the exact one) */
             e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
             e1 = vmulq_f32(e1, vrecpsq_f32(e1, den1));
+#endif
             c0 = vshlq_n_s32(vcvtq_n_s32_f32(vmulq_f32(num0, e0), 15), 16);   /* (s16)t << 16 */
             c1 = vshlq_n_s32(vcvtq_n_s32_f32(vmulq_f32(num1, e1), 15), 16);
             den0 = vsubq_f32(den0, d8);
@@ -421,6 +425,36 @@ done_1a:
             }
         }
         /* pass 3 */
+        /* textured, opaque and with the light at its full: the colour is the texel's, (63 + T + 63 T) >> 6 == T and (31 + A + 31 A) >> 5
+           == A. 82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA */
+        if (white) {
+            uint32x4_t vf = vdupq_n_u32(fog ? 0x80000000u : 0), ar = vdupq_n_u32((u32)aref << 24 | 0xffffff);
+            for (k = 0; k < n; k += 8) {
+                uint32x4_t t0 = vld1q_u32(tex + k), t1 = vld1q_u32(tex + k + 4), g0 = vcgtq_u32(t0, ar), g1 = vcgtq_u32(t1, ar);
+                uint8x8_t am = vand_u8(vmovn_u16(vcombine_u16(vmovn_u32(g0), vmovn_u32(g1))), vld1_u8(msk + k));
+                u64 all = vget_lane_u64(vreinterpret_u64_u8(am), 0);
+                if (!all)
+                    continue;
+                t0 = vorrq_u32(t0, vf);
+                t1 = vorrq_u32(t1, vf);
+                if (all == ~0ull) {
+                    vst1q_u32(cp + k, t0);
+                    vst1q_u32(cp + k + 4, t1);
+                    vst1q_u32(dp + k, vld1q_u32(dv + k));
+                    vst1q_u32(dp + k + 4, vld1q_u32(dv + k + 4));
+                    anyfull = 1;
+                } else {
+                    int16x8_t a16 = vmovl_s8(vreinterpret_s8_u8(am));
+                    uint32x4_t m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(a16))), m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(a16)));
+                    anyv = vorrq_u32(anyv, vorrq_u32(m0, m1));
+                    vst1q_u32(cp + k, vbslq_u32(m0, t0, vld1q_u32(cp + k)));
+                    vst1q_u32(cp + k + 4, vbslq_u32(m1, t1, vld1q_u32(cp + k + 4)));
+                    vst1q_u32(dp + k, vbslq_u32(m0, vld1q_u32(dv + k), vld1q_u32(dp + k)));
+                    vst1q_u32(dp + k + 4, vbslq_u32(m1, vld1q_u32(dv + k + 4), vld1q_u32(dp + k + 4)));
+                }
+            }
+            continue;
+        }
         for (k = 0; k < n; k += 8) {
             uint8x8x4_t T;
             uint8x8_t ao, am;

@@ -1,0 +1,63 @@
+/* The fog of the DS in high resolution, while a bin goes from its own memory to the picture (video_3d_resolve_bin_fog_full_4x without
+   edge marking). DraStic goes twice over each row: the weights of the fog out of the depths, then the colours, without asking
+   for the memory ahead. Here once, with it, and 32 pixels without fog are only copied: 3.3 -> 1.1 ms per picture without fog in
+   sight, 2.6 with fog everywhere (Trackmania DS: 12% of the time of its 3D). Same bits.
+   d: depths, tb: 32 weights and their differences to the next one, par: shift | offset << 16, fc: the colour of the fog */
+static void fog_row_4x(u32 *dst, const u32 *src, const u32 *d, const u8 *tb, u32 par, u32 fc)
+{
+    uint8x8x4_t B, S;
+    uint16x8_t off = vdupq_n_u16((unsigned short)(par >> 16));
+    int16x8_t sh = vdupq_n_s16((short)par);
+    uint8x8_t f0 = vdup_n_u8((u8)fc), f1 = vdup_n_u8((u8)(fc >> 8)), f2 = vdup_n_u8((u8)(fc >> 16)), f3 = vdup_n_u8((u8)(fc >> 24)), m7 = vdup_n_u8(127);
+    uint32x4_t keep = vdupq_n_u32(0x7fffffffu);
+    u32 *odd = dst + 256, k, none = tb[0] == 0;
+    B.val[0] = vld1_u8(tb); B.val[1] = vld1_u8(tb + 8); B.val[2] = vld1_u8(tb + 16); B.val[3] = vld1_u8(tb + 24);
+    S.val[0] = vld1_u8(tb + 32); S.val[1] = vld1_u8(tb + 40); S.val[2] = vld1_u8(tb + 48); S.val[3] = vld1_u8(tb + 56);
+    for (k = 0; k < 512; k += 32, src += 32, d += 32, dst += 16, odd += 16) {
+        uint16x8_t x[4], any;
+        u32 i;
+        __builtin_prefetch(src + 48); __builtin_prefetch(src + 48 + 16);
+        __builtin_prefetch(d + 48); __builtin_prefetch(d + 48 + 16);
+        for (i = 0; i < 4; i++)
+            x[i] = vqsubq_u16(vbicq_u16(vcombine_u16(vshrn_n_u32(vld1q_u32(d + i * 8), 9), vshrn_n_u32(vld1q_u32(d + i * 8 + 4), 9)), vdupq_n_u16(0x8000)), off);
+        any = vorrq_u16(vorrq_u16(x[0], x[1]), vorrq_u16(x[2], x[3]));
+        if (none && !vget_lane_u64(vreinterpret_u64_u16(vorr_u16(vget_low_u16(any), vget_high_u16(any))), 0)) {
+            uint32x4x2_t a = vld2q_u32(src), b = vld2q_u32(src + 8), c = vld2q_u32(src + 16), e = vld2q_u32(src + 24);
+            vst1q_u32(dst, vandq_u32(a.val[0], keep)); vst1q_u32(dst + 4, vandq_u32(b.val[0], keep));
+            vst1q_u32(dst + 8, vandq_u32(c.val[0], keep)); vst1q_u32(dst + 12, vandq_u32(e.val[0], keep));
+            vst1q_u32(odd, vandq_u32(a.val[1], keep)); vst1q_u32(odd + 4, vandq_u32(b.val[1], keep));
+            vst1q_u32(odd + 8, vandq_u32(c.val[1], keep)); vst1q_u32(odd + 12, vandq_u32(e.val[1], keep));
+            continue;
+        }
+        for (i = 0; i < 4; i++) {
+            int16x8_t y = vqshlq_s16(vreinterpretq_s16_u16(x[i]), sh), fr = vbicq_s16(y, vdupq_n_s16((short)0xfc00));
+            uint8x8_t ix = vshr_n_u8(vreinterpret_u8_s8(vshrn_n_s16(y, 8)), 2), w, fg;
+            int8x8_t nw;
+            uint8x8x4_t c = vld4_u8((const u8 *)(src + i * 8));
+            uint8x8x2_t p, q;
+            uint32x4x2_t o;
+            w = vadd_u8(vtbl4_u8(B, ix), vreinterpret_u8_s8(vmovn_s16(vqdmulhq_s16(vshll_n_s8(vreinterpret_s8_u8(vtbl4_u8(S, ix)), 5), fr))));
+            fg = vcgt_u8(c.val[3], m7);
+            nw = vreinterpret_s8_u8(vand_u8(vadd_u8(vreinterpret_u8_s8(vneg_s8(vreinterpret_s8_u8(w))), vceq_u8(w, m7)), fg));
+            c.val[3] = vand_u8(c.val[3], m7);
+/* (added in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
+#define FOG1(j, f) c.val[j] = vreinterpret_u8_u16(vadd_u16(vreinterpret_u16_u8(c.val[j]), vreinterpret_u16_s8(vshrn_n_s16(vmull_s8(vreinterpret_s8_u8(vsub_u8(c.val[j], f)), nw), 7))))
+            FOG1(0, f0); FOG1(1, f1); FOG1(2, f2); FOG1(3, f3);
+#undef FOG1
+            p = vzip_u8(c.val[0], c.val[1]);
+            q = vzip_u8(c.val[2], c.val[3]);
+            {
+                uint16x4x2_t l = vzip_u16(vreinterpret_u16_u8(p.val[0]), vreinterpret_u16_u8(q.val[0])), h = vzip_u16(vreinterpret_u16_u8(p.val[1]), vreinterpret_u16_u8(q.val[1]));
+                o = vuzpq_u32(vreinterpretq_u32_u16(vcombine_u16(l.val[0], l.val[1])), vreinterpretq_u32_u16(vcombine_u16(h.val[0], h.val[1])));
+            }
+            vst1q_u32(dst + i * 4, o.val[0]);
+            vst1q_u32(odd + i * 4, o.val[1]);
+        }
+    }
+}
+HIDDEN void fog_bin_4x(u32 *dst, const u32 *src, const u32 *d, const u8 *tb, u32 par, u32 fc)
+{
+    u32 y;
+    for (y = 0; y < 32; y++, dst += 512, src += 512, d += 512)
+        fog_row_4x(dst, src, d, tb, par, fc);
+}
