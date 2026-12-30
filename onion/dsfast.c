@@ -701,7 +701,13 @@ static void measure_vsync(void)
             flip_chg += k != before;
             before = k;
         }
-    if (d < 14000 || d > 19500)          /* not one refresh apart */
+    /* a game at 30 or 20 frames a second (or a fixed frameskip) never has two flips one refresh apart: without these
+       the refresh was not known, and the game went at 60 Hz on a panel of 59.67, a refresh lost or gained every 3 s */
+    if (d > 31000 && d < 36500)
+        d /= 2;
+    else if (d > 47500 && d < 53500)
+        d /= 3;
+    if (d < 14000 || d > 19500)          /* one refresh */
         return;
     vsync_n++;
     if (n < 120) {                       /* first estimate: plain average */
