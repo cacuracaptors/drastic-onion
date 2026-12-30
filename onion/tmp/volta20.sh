@@ -39,7 +39,7 @@ roda() { # alta swap jogo estado etiqueta
     grep -q vol_fixo.sh .comp_launch.sh || { echo "$5: lancador errado, parei" >> $L; exit 1; }
     cp "$4" "$S/$3_10.dss"; sync; rm -f dsfast.log $D/samples.bin
     DSFAST_AUTO=0 sh .comp_launch.sh "$R/$3.nds" > $O/$5_saida.txt 2>&1 &
-    [ -n "$APERTA" ] && ( i=0; while ! pidof drastic > /dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i+1)); done; sleep 9; $D/mt "$APERTA" $O/$5_mt.png 4 > $O/$5_mt.txt 2>&1 ) &
+    [ -n "$APERTA" ] && ( i=0; while ! pidof drastic > /dev/null && [ $i -lt 60 ]; do sleep 0.5; i=$((i+1)); done; sleep 9; $D/${MT:-mt} "$APERTA" $O/$5_mt.png 4 > $O/$5_mt.txt 2>&1 ) &
     $D/medei 6 $DUR $O/$5_seg.txt > $O/$5.txt 2>&1
     som=$(awk '/LineOut/ {if (!p) {gsub(",", "", $8); print $8 "dB mudo " $6; p=1}}' /proc/mi_modules/mi_ao/mi_ao0 2> /dev/null)
     dd if=/dev/fb0 of=/tmp/esc.fb bs=1228800 count=2 2> /dev/null
