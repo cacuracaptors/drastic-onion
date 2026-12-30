@@ -51,6 +51,6 @@ CLK=1600
 info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(grep 'by emulation time' $O/$1_dsfast.txt) | $(grep 'frames not drawn' $O/$1_dsfast.txt) | $(grep '^3D drawing' $O/$1_dsfast.txt)" >> $L; }
 CLK=1600; k=${LETRA:-a}
 um() { export DSFAST_HID=2; X=v22; roda nosso 1 "$1" "$D/jogos/$1_10.dss" x ${k}$2_chk; info ${k}$2_chk; echo "$1: $(grep 'polygons behind' $O/${k}$2_chk_dsfast.txt | grep -o 'checked.*')" >> $L; unset DSFAST_HID
-    for X in v17 v22 v22 v17; do i=$((i+1)); roda nosso 1 "$1" "$D/jogos/$1_10.dss" x ${k}$2_${X}_$i; info ${k}$2_${X}_$i; rm -f $O/*.fb; done; }
-i=0; um "$MK" 1; um "$ST" 2; um "$GT" 3
+    for X in v17 v22 v22 v17; do nr=$((nr+1)); roda nosso 1 "$1" "$D/jogos/$1_10.dss" x ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
+nr=0; um "$MK" 1; um "$ST" 2; um "$GT" 3
 exit 0
