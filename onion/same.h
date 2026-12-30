@@ -3,8 +3,8 @@
    and DraStic draws them all again. Here, for each bin (32 lines), everything its picture comes from is summed up: its
    polygons in their order, their vertices, their textures and the 3D registers. DraStic's pictures take turns in 2 or 3 buffers: if
    this buffer already has that picture of the bin nothing is done, if another one has it, it is copied, else it is drawn.
-   A texture changes only when DraStic converts it again, new or in its place (texture_cache_create): its address and the number of
-   that conversion (sm_ser) stand for it. Not used with edge marking (a bin's edges depend on the next one) nor with a
+   A texture changes only when DraStic converts it again, new or in its place (texture_cache_create); games load the same ones again and
+   again (Contra 4: 30 per frame), so what stands for it is the sum of its converted contents, made once after each conversion. Not used with edge marking (a bin's edges depend on the next one) nor with a
    picture as the background. Where nothing comes back for 8 pictures it is tried again only every now and then.
    DSFAST_SAME=0 off, 2 = everything is drawn, and compared. */
 struct sm_buf { u8 *buf; u32 ep, ok, at; k2_sum h[12]; };
@@ -13,15 +13,31 @@ static volatile u32 sm_ep = 1;
 static volatile int sm_lock;
 static int sm_mode = 1;
 static u32 sm_keep, sm_copy, sm_draw, sm_bad, sm_words, sm_cost, sm_turn, sm_seen, sm_hit, sm_sleep, sm_made;
-static struct { u32 p, n; } sm_ser[1024];                    /* converted textures: address -> number */
+static struct { u32 h[4], p, n; } sm_ser[1024] __attribute__((aligned(16)));     /* converted textures: address -> sum (n: made) */
 static u32 sm_used;
 static void sm_drop(void) { __sync_fetch_and_add(&sm_ep, 1); }
-static u32 sm_tex(u32 p)
+static const u32 *sm_tex(u32 p)
 {
+    static const u8 texel[8] = { 0, 1, 1, 1, 1, 4, 1, 4 };
+    static const unsigned short colours[8] = { 0, 1024, 16, 64, 1024, 0, 1024, 0 };      /* bytes of the converted palette */
     u32 i = p >> 4 & 1023;
     while (sm_ser[i].p && sm_ser[i].p != p)
         i = (i + 1) & 1023;
-    return sm_ser[i].p ? sm_ser[i].n : 0;
+    if (!sm_ser[i].p)
+        return 0;
+    if (!sm_ser[i].n) {
+        const u8 *tc = (const u8 *)p;
+        u32 f = tc[0x2d] & 7;
+        k2_sum t;
+        __builtin_memset(&t, 0, sizeof t);
+        k2_add(&t, *(void *const *)(tc + 0xc), (u32)*(const unsigned short *)(tc + 0x24) * *(const unsigned short *)(tc + 0x26) * texel[f]);
+        if (tc[0x2e] && *(void *const *)(tc + 0x10))
+            k2_add(&t, *(void *const *)(tc + 0x10), colours[f]);
+        vst1q_u32(sm_ser[i].h, vaddq_u32(vsriq_n_u32(vshlq_n_u32(vld1q_u32(t.w), 11), vld1q_u32(t.w), 21), vld1q_u32(t.w + 4)));
+        __sync_synchronize();
+        sm_ser[i].n = 1;
+    }
+    return sm_ser[i].h;
 }
 static void dsfast_tex_made(u32 p)            /* the 3D thread, before it hands out the bins */
 {
@@ -39,7 +55,8 @@ static void dsfast_tex_made(u32 p)            /* the 3D thread, before it hands 
         sm_ser[i].p = p;
         sm_used++;
     }
-    sm_ser[i].n = ++sm_made;
+    sm_ser[i].n = 0;
+    sm_made++;
 }
 static u32 sm_tramp[4] __attribute__((aligned(16)));
 static void sm_create(u32 el, u32 cache, u32 params, u32 pal)  /* texture_cache_create: a new one, or the same one converted again */
@@ -57,9 +74,13 @@ static void sm_list(k2_sum *s, const u8 *v, const u8 *g, u32 sel, u32 bin, int a
     for (i = 0; i < n && i < 2048; i++) {
         const u8 *p = base + (u32)l[i] * 20, *q = verts + (u32)*(const unsigned short *)(p + 18) * 16;
         u32 k = *(const u32 *)(p + 8) & 15, t = *(const u32 *)(p + 12);
-        a = vaddq_u32(a, vld1q_u32((const u32 *)p));
+        a = vaddq_u32(a, vsetq_lane_u32(0, vld1q_u32((const u32 *)p), 3));
         b = vaddq_u32(vsriq_n_u32(vshlq_n_u32(b, 5), b, 27), a);
-        a = vaddq_u32(a, vdupq_n_u32((t ? sm_tex(t) : 0) << 12 ^ *(const unsigned short *)(p + 16)));
+        a = vaddq_u32(a, vdupq_n_u32(*(const unsigned short *)(p + 16)));
+        if (t) {
+            const u32 *x = sm_tex(t);                        /* (none: from before this was at work) */
+            a = vaddq_u32(a, x ? vld1q_u32(x) : vdupq_n_u32(t));
+        }
         b = vaddq_u32(vsriq_n_u32(vshlq_n_u32(b, 5), b, 27), a);
         for (; k; k--, q += 16) {
             a = vaddq_u32(a, vld1q_u32((const u32 *)q));
