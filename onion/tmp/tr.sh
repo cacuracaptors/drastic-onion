@@ -48,15 +48,15 @@ roda() { # quem(padrao|nosso) alta jogo estado gravacao etiqueta
     rm -f libs/.libdsfast_fora
 }
 CLK=1600
-info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(grep 'by emulation time' $O/$1_dsfast.txt) | $(grep 'frames not drawn' $O/$1_dsfast.txt) | $(grep '^3D drawing' $O/$1_dsfast.txt)" >> $L; }
+info() { echo "    $(grep -o 'emulation per frame: .*' $O/$1_dsfast.txt) | $(grep 'by emulation time' $O/$1_dsfast.txt) | $(grep 'frames not drawn' $O/$1_dsfast.txt) | $(grep '^3D drawing' $O/$1_dsfast.txt) | cpu $(sed -n 's/.*is waiting): \([0-9]*\) us/\1/p' $O/$1_dsfast.txt)" >> $L; }
 CLK=1600; k=${LETRA:-a}
 est() { [ -f "$D/estado_$1.dss" ] && echo "$D/estado_$1.dss" || echo "$D/jogos/$1_10.dss"; }
 um() { case " $SW0 " in *" ${k}$2 "*) SWAP=0 ;; *) SWAP=1 ;; esac
-    [ -n "$SOFOTO" ] && { X=v17; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_foto; $D/fb2png $O/${k}$2_foto.fb $O/${k}$2.png; rm -f $O/*.fb; return; }
+    [ -n "$SOFOTO" ] && { X=$VELHA; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_foto; $D/fb2png $O/${k}$2_foto.fb $O/${k}$2.png; rm -f $O/*.fb; return; }
     X=$NOVA
     export DSFAST_L2X=2; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_l2x; unset DSFAST_L2X; $D/fb2png $O/${k}$2_l2x.fb $O/${k}$2.png
     export DSFAST_K2D=2; roda nosso 1 "$1" "$(est "$1")" x ${k}$2_k2d; unset DSFAST_K2D; rm -f $O/*.fb
     for q in l2x k2d; do echo "$1 $q: $(grep -hE '2D kept while|high-res lines|translucent 3D put' $O/${k}$2_${q}_dsfast.txt | grep -oE 'compared.*|all 3D.*|because.*|here: .*' | tr '\n' ' ')" >> $L; done
-    for X in v17 $NOVA $NOVA v17; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" x ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
+    for X in $VELHA $NOVA $NOVA $VELHA; do nr=$((nr+1)); roda nosso 1 "$1" "$(est "$1")" x ${k}$2_${X}_$nr; info ${k}$2_${X}_$nr; rm -f $O/*.fb; done; }
 nr=0; um "$MK" 1; [ -n "$SO1" ] && exit 0; um "$ST" 2; um "$GT" 3
 exit 0
