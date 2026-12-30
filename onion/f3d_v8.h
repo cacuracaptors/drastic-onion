@@ -169,6 +169,9 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
+#ifdef F3D_HOLES
+    uint8x8_t hole = vdup_n_u8(0);     /* opaque polygons: a pixel in sight without a texel to draw (hidden.h) */
+#endif
     /* The last 8 pixels of a row that ends at the right edge reach into the row below, whose first pixels are read and
        stored back: harmless inside the rows of this call, but the row below the last one can belong to the bin that the
        other core is drawing. That row is drawn in a copy. */
@@ -438,6 +441,10 @@ done_1a:
                 uint32x4_t t0 = vld1q_u32(tex + k), t1 = vld1q_u32(tex + k + 4), g0 = vcgtq_u32(t0, ar), g1 = vcgtq_u32(t1, ar);
                 uint8x8_t am = vand_u8(vmovn_u16(vcombine_u16(vmovn_u32(g0), vmovn_u32(g1))), vld1_u8(msk + k));
                 u64 all = vget_lane_u64(vreinterpret_u64_u8(am), 0);
+#ifdef F3D_HOLES
+                if (all != ~0ull)
+                    hole = vorr_u8(hole, vbic_u8(vld1_u8(msk + k), am));
+#endif
                 if (!all)
                     continue;
                 t0 = vorrq_u32(t0, vf);
@@ -562,6 +569,10 @@ shaded:
                 continue;
             }
             u64 all = vget_lane_u64(vreinterpret_u64_u8(am), 0);
+#ifdef F3D_HOLES
+            if (all != ~0ull)
+                hole = vorr_u8(hole, vbic_u8(vld1_u8(msk + k), am));
+#endif
             if (!all)
                 continue;
             T.val[3] = vorr_u8(ao, vfog);
@@ -606,6 +617,10 @@ shaded:
             for (k = 0; k < en; k++)
                 eip[k] = ei[k];
     }
+#ifdef F3D_HOLES
+    if (!vget_lane_u64(vreinterpret_u64_u8(hole), 0))
+        f3d_hole[rt == f3d_rts[1]] = 0;
+#endif
     anyv = vorrq_u32(anyv, vreinterpretq_u32_u8(vcombine_u8(any8, any8)));
     return anyfull || (vgetq_lane_u32(anyv, 0) | vgetq_lane_u32(anyv, 1) | vgetq_lane_u32(anyv, 2) | vgetq_lane_u32(anyv, 3)) != 0;
 }
