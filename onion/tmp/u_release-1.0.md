@@ -58,6 +58,7 @@ In low resolution: Spirit Tracks 14.5 -> 12.7 ms, GTA 11.2 -> 9.6 ms, Mario Kart
 
 **Smoothness**
 - Frames are no longer thrown away on their way to the screen; games that run at 30 fps keep each picture for two refreshes.
+- Games at 30 fps, and any game with the frameskip fixed at 1, follow the exact refresh of the screen: about 3 times fewer changes of rhythm (Castlevania 6 times).
 - Automatic frameskip leaves a frame out only when the game would really fall behind. The speed of the game stays even.
 
 **Sound**
