@@ -30,6 +30,21 @@ static int grava(char**v){int p=0,i,m,fb=open("/dev/fb0",O_RDWR);char f[64];unsi
    if(h!=lh){lh=h;nf++;__sync_synchronize();in++;}}
   usleep(1500);}
  fim=1;pthread_join(th,0);fclose(O);printf("%u imagens, %u perdidas\n",nf,perdi);return 0;}
+/* tira janela WAIT SECS OUT q0 q1 : entre os quadros q0 e q1 do jogo, sem descanso, TODAS as mudancas das 3 paginas (q = quadro | pagina<<40 | a da tela<<44) */
+static int janela(char**v){int p=0,i,m,fb=open("/dev/fb0",O_RDWR);char f[64];unsigned long long n=0,q0=atoll(v[5]),q1=atoll(v[6]);double t0,s=atof(v[3]),us=0;struct fb_var_screeninfo S;struct fb_fix_screeninfo X;unsigned y=0,h,lh[3]={0},nf=0,nl=0;pthread_t th;
+ for(i=0;i<600&&!(p=pid());i++)usleep(100000);if(!p)return 1;snprintf(f,64,"/proc/%d/mem",p);m=open(f,O_RDONLY);if(m<0)return 2;
+ for(i=0;i<600;i++){n=0;if(pread(m,&n,8,0x083f4000)==8&&n>30)break;usleep(100000);}usleep((unsigned)(atof(v[2])*1e6));
+ ioctl(fb,FBIOGET_FSCREENINFO,&X);unsigned char*M=mmap(0,X.smem_len,PROT_READ,MAP_SHARED,fb,0);if(M==MAP_FAILED)return 3;
+ O=fopen(v[4],"w");R=malloc(sizeof(img)*NR*2);if(!O||!R)return 4;setvbuf(O,0,_IOFBF,1<<18);pthread_create(&th,0,esc,0);t0=now();
+ while(now()<t0+s){if(pread(m,&n,8,0x083f4000)!=8||n>q1)break;if(n<q0){usleep(5000);continue;}
+  for(i=0;i<3;i++){int a,b;img*I;double x=now();if(ioctl(fb,FBIOGET_VSCREENINFO,&S)==0)y=S.yoffset/H;if((unsigned)(i*H+H)*X.line_length>X.smem_len)continue;if(in-out>=NR){perdi++;usleep(1000);continue;}I=R+in%NR;I->q=n|(unsigned long long)i<<40|(unsigned long long)y<<44;I->t=x-t0;
+   for(h=0,a=0;a<H;a++){const unsigned*q=(const unsigned*)(M+(i*H+H-1-a)*X.line_length);for(b=0;b<W;b++){unsigned c=q[639-3-b*8];unsigned short z=(c>>8&0xf800)|(c>>5&0x7e0)|(c>>3&31);I->p[a][b]=z;h=h*31+z;}}
+   us+=now()-x;nl++;if(h!=lh[i]){lh[i]=h;nf++;__sync_synchronize();in++;}}}
+ fim=1;pthread_join(th,0);fclose(O);printf("%u imagens, %u perdidas, %u leituras de %.1f ms, ate o quadro %llu\n",nf,perdi,nl,us/(nl?nl:1)*1e3,n);return 0;}
+/* tira tempos IN a b : numero, quadro, pagina/pagina na tela, tempo, linhas com chuvisco (pontos vizinhos muito diferentes, de cima a baixo e de lado) */
+static int dif(unsigned a,unsigned b);
+static int tempos(char**v){FILE*f=fopen(v[2],"r");static img I;int n=0,a,b,de=atoi(v[3]),ate=atoi(v[4]);if(!f)return 1;fseeko(f,(off_t)de*sizeof I,0);for(n=de;n<=ate&&fread(&I,sizeof I,1,f)==1;n++){int r=0,r0=-1,r1=0;for(a=1;a<H-1;a++){int c=0;for(b=1;b<W-1;b++)if(dif(I.p[a][b],I.p[a][b-1])>12&&dif(I.p[a][b],I.p[a][b+1])>12&&dif(I.p[a][b],I.p[a-1][b])>12)c++;if(c>12){r++;if(r0<0)r0=a;r1=a;}}
+  printf("%d:%llu p%d/%d %.3f",n,I.q&0xffffffffffull,(int)(I.q>>40&15),(int)(I.q>>44&15),I.t);if(r)printf(" CHUVISCO %d linhas %d-%d",r,r0,r1);printf("\n");}return 0;}
 static int dif(unsigned a,unsigned b){int r=(int)(a>>11)-(int)(b>>11),g=(int)(a>>6&31)-(int)(b>>6&31),l=(int)(a&31)-(int)(b&31);return abs(r)+abs(g)+abs(l);}
 static int acha(int c,char**v){FILE*f=fopen(v[2],"r");static img I[6];int n=0,i,a,b,k,max=c>3?atoi(v[3]):60,sai=0;if(!f)return 1;
  while(fread(I+n%6,sizeof(img),1,f)==1){n++;if(n<3)continue;
@@ -61,4 +76,4 @@ static int folha(int c,char**v){int st=c>6?atoi(v[6]):1;FILE*f=fopen(v[2],"r"),*
  z=malloc(n+n/65535*5+20);m=0;z[m++]=0x78;z[m++]=1;for(i=0;i<n;){size_t l=n-i>65535?65535:n-i;z[m++]=i+l==n;z[m++]=l;z[m++]=l>>8;z[m++]=~l;z[m++]=~l>>8;memcpy(z+m,r+i,l);m+=l;i+=l;}
  for(i=0;i<n;i++){A=(A+r[i])%65521;B=(B+A)%65521;}be(z+m,B<<16|A);m+=4;
  fwrite("\x89PNG\r\n\x1a\n",1,8,o);be(h,w);be(h+4,H);h[8]=8;h[9]=2;peca(o,"IHDR",h,13);peca(o,"IDAT",z,m);peca(o,"IEND",h,0);fclose(o);return 0;}
-int main(int c,char**v){if(c>2&&!strcmp(v[1],"luz"))return luz(c,v);if(c>5&&!strcmp(v[1],"folha"))return folha(c,v);if(c>4&&!strcmp(v[1],"grava"))return grava(v);if(c>2&&!strcmp(v[1],"acha"))return acha(c,v);if(c>3&&!strcmp(v[1],"par"))return par(c,v);if(c>4&&!strcmp(v[1],"ppm"))return ppm(v);return 9;}
+int main(int c,char**v){if(c>6&&!strcmp(v[1],"janela"))return janela(v);if(c>4&&!strcmp(v[1],"tempos"))return tempos(v);if(c>2&&!strcmp(v[1],"luz"))return luz(c,v);if(c>5&&!strcmp(v[1],"folha"))return folha(c,v);if(c>4&&!strcmp(v[1],"grava"))return grava(v);if(c>2&&!strcmp(v[1],"acha"))return acha(c,v);if(c>3&&!strcmp(v[1],"par"))return par(c,v);if(c>4&&!strcmp(v[1],"ppm"))return ppm(v);return 9;}
