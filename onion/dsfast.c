@@ -1045,7 +1045,7 @@ static int k2_t2ok;
 extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
-static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px, f3d_tr_n, tr_chk, tr_bad, tr_px;
+static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px;
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -1110,7 +1110,6 @@ static void write_log(void)
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
     log_printf(f, "polygons with a light, opaque: %u in their own functions, %u others by the usual ones; checked %u, different %u (%u pixels)\n", f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px);
-    log_printf(f, "polygons translucent, with a texture: %u in their own functions; checked %u, different %u (%u pixels)\n", f3d_tr_n, tr_chk, tr_bad, tr_px);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
     log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
@@ -2508,9 +2507,6 @@ static u32 f3d_lit_n, f3d_usual_n;
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
-extern f3d_xfn f3d_trpick(u8 *rt, u8 *poly, int gour, int lo) __attribute__((visibility("hidden")));
-static int f3d_tr = 1;           /* TEST: DSFAST_TR=0 off, 2 check */
-static u32 f3d_tr_n;
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
 static f3d_fn f3d_draw1;         /* low resolution: rows of 256 */
 static f3d_xfn f3d_xdraw1;
@@ -2577,29 +2573,6 @@ __attribute__((noinline)) static void lit_check(u8 *rt, u8 *edge, u8 *poly, u32 
         __sync_fetch_and_add(&lit_bad, 1);
     free(m);
 }
-/* the same for the translucent ones (DSFAST_TR=2) */
-static u32 tr_chk, tr_bad, tr_px;
-__attribute__((noinline)) static void tr_check(u8 *rt, u8 *edge, u8 *poly, u32 height, const u32 *color, const u32 *depth, const u8 *ids, int gour, const u32 *wc, const int lo, f3d_xfn t)
-{
-    u32 w = lo ? 256 : 512, n = w * height, i, j, b = 0, st = n + 64, r[2], core = rt == f3d_rts[1], was = f3d_hole[core];
-    u32 *m = (u32 *)malloc(st * 18);
-    if (!m)
-        return;
-    for (i = 0; i < 2; i++) {
-        memcpy(m + st * i * 2, color, n * 4);
-        memcpy(m + st * (i * 2 + 1), depth, n * 4);
-        memcpy((u8 *)(m + st * 4) + st * i, ids, n);
-        r[i] = (u32)(i ? t : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, m + st * i * 2, m + st * (i * 2 + 1), gour, 1, (u8 *)(m + st * 4) + st * i, 0, wc);
-    }
-    f3d_hole[core] = was;
-    for (j = 0; j < n; j++)
-        b += m[j] != m[st * 2 + j] || m[st + j] != m[st * 3 + j] || ((u8 *)(m + st * 4))[j] != ((u8 *)(m + st * 4))[st + j];
-    __sync_fetch_and_add(&tr_chk, 1);
-    __sync_fetch_and_add(&tr_px, b);
-    if (b || !r[0] != !r[1])
-        __sync_fetch_and_add(&tr_bad, 1);
-    free(m);
-}
 LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
 {
     int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
@@ -2625,15 +2598,6 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
             return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
         }
         return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
-    }
-    if (f3d_tr && alpha && !notex && f3d_ver != 8) {
-        f3d_xfn t = f3d_trpick(rt, poly, gour, lo);
-        if (t) {
-            f3d_tr_n++;
-            if (f3d_tr == 2)
-                tr_check(rt, edge, poly, height, color, depth, ids, gour, flags & 0x30 ? a8 : 0, lo, t);
-            return t(rt, edge, poly, height, color, depth, gour, 1, ids, 0, flags & 0x30 ? a8 : 0);
-        }
     }
     f3d_usual_n++;
     return ext ? (holes && f3d_ver != 8 ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
@@ -2930,9 +2894,6 @@ static void f3d_setup(void)
         k = getenv("DSFAST_TICK");
         if (k)
             tick_mode = k[0] != '0';
-        k = getenv("DSFAST_TR");
-        if (k)
-            f3d_tr = k[0] - '0';
         k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */
         f3d_lit = f3d_ver != 9 ? 0 : k ? *k - '0' : 1;
         if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */

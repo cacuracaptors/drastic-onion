@@ -210,86 +210,11 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #include "f3d_v8.h"
 #undef F3D_HOLES
 #undef F3D_LIT
-/* the translucent ones with a texture (sparkles, smoke, glass): up to a third of the drawing in the heaviest pictures of TrackMania,
-   GTA Chinatown Wars and Spirit Tracks */
-#undef F3D_HOLES
-#undef F3D_Z
-#undef F3D_W
-#undef F3D_NAME
-#undef F3D_PERSP
-#define F3D_PERSP 5
-#define F3D_EXT
-#define F3D_TR 0
-#define F3D_W 512
-#define F3D_NAME f3d_tr00
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 1
-#define F3D_W 512
-#define F3D_NAME f3d_tr10
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 2
-#define F3D_W 512
-#define F3D_NAME f3d_tr20
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 3
-#define F3D_W 512
-#define F3D_NAME f3d_tr30
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 0
-#define F3D_W 256
-#define F3D_NAME f3d_tr01
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 1
-#define F3D_W 256
-#define F3D_NAME f3d_tr11
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 2
-#define F3D_W 256
-#define F3D_NAME f3d_tr21
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#define F3D_TR 3
-#define F3D_W 256
-#define F3D_NAME f3d_tr31
-#include "f3d_v8.h"
-#undef F3D_NAME
-#undef F3D_W
-#undef F3D_TR
-#undef F3D_EXT
 typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
 typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
 HIDDEN f3d_zfn f3d_zpick(int v, int lo) { return v == 8 ? lo ? f3d_z8_lo : f3d_z8 : lo ? f3d_z_lo : f3d_z; }
 HIDDEN f3d_zxfn f3d_zxpick(int v, int lo) { return v == 8 ? lo ? f3d_zx8_lo : f3d_zx8 : lo ? f3d_zx_lo : f3d_zx; }
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
-/* 0: not one of these */
-HIDDEN f3d_xfn f3d_trpick(u8 *rt, u8 *poly, int gour, int lo)
-{
-    static const f3d_xfn f[2][4] = { { f3d_tr00, f3d_tr10, f3d_tr20, f3d_tr30 }, { f3d_tr01, f3d_tr11, f3d_tr21, f3d_tr31 } };
-    u32 attr = *(u32 *)(poly + 4);
-    if ((attr & 0x830) || !(*(u32 *)(f3d_v3dx(rt) + 0x40) & 8))
-        return 0;
-    return f[lo][(gour != 0) | (((attr >> 16) & 31) == 31) << 1];
-}
 HIDDEN f3d_xfn f3d_xhpick(int lo) { return lo ? f3d_ext_hlo : f3d_ext_h; }
 HIDDEN f3d_xfn f3d_xpick_lo(int v) { return v == 8 ? f3d_ext_lo8 : f3d_ext_lo; }
 HIDDEN f3d_xfn f3d_xpick(int v)
