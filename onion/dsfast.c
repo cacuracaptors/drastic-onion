@@ -2508,6 +2508,8 @@ typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int,
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_shpick(u8 *poly, int lo) __attribute__((visibility("hidden")));
+extern int f3d_tiny(u8 *, const u8 *, const u8 *, u32, u32 *, u32 *, int, int) __attribute__((visibility("hidden")));
+static int f3d_tn = 1;           /* small polygons in functions of their own. TEST: DSFAST_TINY=0 */
 static int f3d_sh = 1;           /* the shadows in functions of their own. TEST: DSFAST_SHD=0 */
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
 static f3d_fn f3d_draw1;         /* low resolution: rows of 256 */
@@ -2590,6 +2592,12 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
     }
     if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, flags & 0x30 ? a8 : 0, 0, flags & 0x30, alpha, lo)) >= 0)
         return k;
+    /* opaque, with a texture, and no row longer than 8 pixels: f3d_tiny.h */
+    if (!ext && f3d_tn && (flags & 11) == 10 && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && f3d_ver != 8) {
+        int white = !gour && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 && (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8;
+        if ((k = f3d_tiny(rt, edge, poly, height, color, depth, gour ? 2 : !white, lo)) >= 0)
+            return k;
+    }
     /* opaque, with the light at its full (82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA) */
     if (!ext && (flags & 15) == 14 && f3d_white[lo] && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
         (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8)
@@ -2913,6 +2921,8 @@ static void f3d_setup(void)
         k = getenv("DSFAST_TICK");
         if (k)
             tick_mode = k[0] != '0';
+        if (getenv("DSFAST_TINY"))
+            f3d_tn = 0;
         if (getenv("DSFAST_SHD"))
             f3d_sh = 0;
         k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */

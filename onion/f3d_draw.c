@@ -282,5 +282,6 @@ HIDDEN f3d_fn f3d_pick(int v)
     f3d_v8_init();
     return v == 8 ? f3d_draw_v8 : f3d_draw_v9;
 }
+#include "f3d_tiny.h"
 #include "line2x_draw.h"
 #include "fog.h"
