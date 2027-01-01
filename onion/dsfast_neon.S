@@ -453,6 +453,9 @@ dsfast_edge_mark_4x:
     pld     [r1, #192]
     pld     [r1, #256]
     pld     [r2, #64]
+    ldrb    r3, [r2]
+    cmp     r3, #0xfe
+    beq     .Lem_none
     vld4.8  {d16, d18, d20, d22}, [r1 :128]!
     vld4.8  {d17, d19, d21, d23}, [r1 :128]!
     vld4.8  {d24, d26, d28, d30}, [r1 :128]!
@@ -492,6 +495,35 @@ dsfast_edge_mark_4x:
     bne     .Lem_loop
     vpop    {d8-d11}
     pop     {pc}
+    .p2align 4
+.Lem_none:
+    /* no outline in these 32 pixels (see dsfast_edge_identify_4x): they only lose the 3 top bits of their alpha */
+    add     r2, r2, #32
+    vld2.32 {d16-d19}, [r1 :128]!
+    vld2.32 {d20-d23}, [r1 :128]!
+    vmvn.i32 q0, #0xe0000000
+    vld2.32 {d24-d27}, [r1 :128]!
+    vld2.32 {d28-d31}, [r1 :128]!
+    vand    q8, q8, q0
+    vand    q10, q10, q0
+    vand    q12, q12, q0
+    vand    q14, q14, q0
+    vand    q9, q9, q0
+    vand    q11, q11, q0
+    vand    q13, q13, q0
+    vand    q15, q15, q0
+    vst1.32 {d16-d17}, [r0 :128]!
+    vst1.32 {d20-d21}, [r0 :128]!
+    vst1.32 {d24-d25}, [r0 :128]!
+    vst1.32 {d28-d29}, [r0 :128]!
+    vst1.32 {d18-d19}, [lr :128]!
+    vst1.32 {d22-d23}, [lr :128]!
+    vst1.32 {d26-d27}, [lr :128]!
+    vst1.32 {d30-d31}, [lr :128]!
+    subs    ip, ip, #32
+    bne     .Lem_loop
+    vpop    {d8-d11}
+    pop     {pc}
     .size dsfast_edge_mark_4x, .-dsfast_edge_mark_4x
 
 
@@ -502,7 +534,7 @@ dsfast_edge_mark_4x:
     .type dsfast_edge_identify_4x, %function
     .p2align 4
 dsfast_edge_identify_4x:
-    push    {r4, r5, lr}
+    push    {r4, r5, r6, r7, lr}
     vpush   {d8-d15}
     pld     [r2, #0]
     pld     [r2, #64]
@@ -512,14 +544,29 @@ dsfast_edge_identify_4x:
     pld     [r3, #64]
     add     ip, r2, #60
     add     lr, r2, #4
-    add     r5, sp, #76             /* &clear_depth_id on caller stack */
+    mov     r4, #480
+    vldm    r2, {d16-d31}
+    vorr    q8, q8, q9
+    vorr    q10, q10, q11
+    vorr    q12, q12, q13
+    vorr    q14, q14, q15
+    vorr    q8, q8, q10
+    vorr    q12, q12, q14
+    vorr    d16, d16, d17
+    vorr    d17, d24, d25
+    vtrn.32 d16, d17
+    vorr    d16, d16, d17
+    vmov    r5, r6, d16
+    orr     r7, r5, r6
+    tst     r7, #0x40000000
+    beq     .Lei_first_none
+    add     r7, sp, #84             /* &clear_depth_id on caller stack */
     vmov.i8 q5, #127
     vmov.i8 q4, #63
     vmov.i8 q6, #64
-    mov     r4, #480
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
-    vld4.8  {d17[], d19[], d21[], d23[]}, [r5 :32]
+    vld4.8  {d17[], d19[], d21[], d23[]}, [r7 :32]
     vext.8  q8, q8, q0, #15
     vext.8  q9, q9, q1, #15
     vext.8  q10, q10, q2, #15
@@ -595,15 +642,31 @@ dsfast_edge_identify_4x:
     pld     [r2, #192]
     pld     [r1, #192]
     pld     [r3, #192]
+    /* Only pixels flagged by the edge marking (0x40) can become edges, and most have none. 32 pixels are asked about at
+     * once (taking an answer out of NEON is the slow part): r5 and r6 are the two halves. */
+    tst     r4, #16
+    moveq   r5, r6
+    beq     .Lei_half
+    vldm    r2, {d16-d31}
+    vorr    q8, q8, q9
+    vorr    q10, q10, q11
+    vorr    q12, q12, q13
+    vorr    q14, q14, q15
+    vorr    q8, q8, q10
+    vorr    q12, q12, q14
+    vorr    d16, d16, d17
+    vorr    d17, d24, d25
+    vtrn.32 d16, d17
+    vorr    d16, d16, d17
+    vmov    r5, r6, d16
+    orr     r7, r5, r6
+    tst     r7, #0x40000000
+    beq     .Lei_none32
+.Lei_half:
+    tst     r5, #0x40000000
+    beq     .Lei_none
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
-    /* only pixels flagged by the edge marking (0x40) can become edges: most groups of 16 have none */
-    vand    q12, q3, q6
-    vorr    d24, d24, d25
-    vpmax.u8 d24, d24, d24
-    vmov.32 r5, d24[0]
-    cmp     r5, #0
-    beq     .Lei_none
     vld4.8  {d16, d18, d20, d22}, [ip]!
     vld4.8  {d17, d19, d21, d23}, [ip]!
     vand    q3, q3, q5
@@ -676,7 +739,7 @@ dsfast_edge_identify_4x:
     subs    r4, r4, #16
     bne     .Lei_loop
 .Lei_last:
-    add     r5, sp, #76
+    add     r5, sp, #84
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
     vld4.8  {d16, d18, d20, d22}, [ip]!
@@ -752,9 +815,32 @@ dsfast_edge_identify_4x:
     vorr    q3, q3, q7
     vst1.32 {d6-d7}, [r0 :128]!
     vpop    {d8-d15}
-    pop     {r4, r5, pc}
+    pop     {r4, r5, r6, r7, pc}
+.Lei_first_none:
+    add     lr, lr, #64
+    vmov.i8 q5, #127
+    vmov.i8 q4, #63
+    vmov.i8 q6, #64
+    add     r4, r4, #16
+.Lei_none32:
+    /* 0xfe in the first one tells dsfast_edge_mark_4x that none of the 32 is an outline */
+    mov     r5, #0xfe
+    strb    r5, [r0], #32
+    add     r2, r2, #128
+    add     r1, r1, #128
+    add     r3, r3, #128
+    cmp     r4, #496
+    addeq   ip, ip, #64
+    addeq   lr, lr, #64
+    addne   ip, ip, #128
+    addne   lr, lr, #128
+    subs    r4, r4, #32
+    bpl     .Lei_loop
+    vpop    {d8-d15}
+    pop     {r4, r5, r6, r7, pc}
 .Lei_none:
     vmov.i8 q7, #255
+    add     r2, r2, #64
     add     ip, ip, #64
     add     lr, lr, #64
     add     r1, r1, #64
