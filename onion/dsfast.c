@@ -2887,6 +2887,29 @@ __attribute__((naked)) static void pf_render_polygon_4x(void)
 }
 
 static int f3d_lo_on(void) { return f3d_draw1 != 0; }
+/* the edges of the polygons (dsfast_neon.S, f3d_edges.h): in one pass what DraStic does in nine. Bit by bit the same.
+   TEST: DSFAST_EDGES=0 */
+extern void dsfast_edge_left(void) __attribute__((visibility("hidden")));
+extern void dsfast_edge_right(void) __attribute__((visibility("hidden")));
+extern void dsfast_spans_stub(void) __attribute__((visibility("hidden")));
+extern void f3d_edge_marks(u8 *, int, u32) __attribute__((visibility("hidden")));
+static void f3d_edges_init(void)
+{
+    const char *e = getenv("DSFAST_EDGES");
+    if (e && e[0] == '0')
+        return;
+    if (*(u32 *)0x08075320u != 0xebffecd1u || *(u32 *)0x08075348u != 0xebffed90u || *(u32 *)0x080754c0u != 0xeb013eb0u ||
+        *(u32 *)0x080754d4u != 0xebffeffdu || *(u32 *)0x0807534cu != 0xe28a3d16u || *(u32 *)0x08075410u != 0xe28a3d16u ||
+        *(u32 *)0x08075440u != 0xe1a01007u || *(u32 *)0x080714d0u != 0xe16d42f4u || *(u32 *)0x08070694u != 0xe59d70d8u)
+        return;
+    patch(0x0807066cu, (void *)dsfast_edge_left);
+    patch(0x08070990u, (void *)dsfast_edge_right);
+    patch(0x080714d0u, (void *)f3d_edge_marks);
+    patch(0x0807534cu, (void *)dsfast_spans_stub);       /* the loop of the outlines and the order of the two edges together */
+    *(u32 *)0x08075410u = 0xea00000au;                    /* without outlines: a loop that the next function repeats (to 0x08075440) */
+    flush_icache((u32 *)0x08075410u, (u32 *)0x08075414u);
+}
+
 static void f3d_setup(void)
 {
     char *e = getenv("DSFAST_FAST3D");
@@ -2955,6 +2978,7 @@ static void f3d_setup(void)
         flush_icache(su4_tramp, su4_tramp + 4);
         patch(FN_SETUP_4X, (void *)f3d_rows);
     }
+    f3d_edges_init();
     if (*(u32 *)FN_RENDER_POLYGON_4X == 0xe16d42f4u && *(u32 *)(FN_RENDER_POLYGON_4X + 4) == 0xe591c008u &&
         *(u32 *)0x08077e14 == 0xebfff4a7u && *(u32 *)0x08077ec8 == 0xebfff47au &&
         !(getenv("DSFAST_PFP") && getenv("DSFAST_PFP")[0] == '0')) {
