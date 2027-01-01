@@ -187,9 +187,16 @@ static inline void hid_kind(struct hrow *k, u32 flags, const u32 *a8, int lo)
             k->one = (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9;
     }
 }
+/* Of the rows with something to see, the part that is surely hidden at the beginning and at the end is not calculated either (in groups of
+   8 pixels from the start of the row; the steps along the row stay the ones of the whole row). In Ultimate Spider-Man that is 27% of
+   the pixels of those rows, in TrackMania 10%. TEST: DSFAST_CUT=0. */
+extern const unsigned short *f3d_cutp[2] __attribute__((visibility("hidden")));
+static unsigned short hid_cut[2][64];
+static u32 hid_cut_n[2];
+static int hid_cuts = 1;
 static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo)
 {
-    u32 q = hid_st[0].rt != rt, r, out = 0;
+    u32 q = hid_st[0].rt != rt, r, out = 0, cuts = 0;
     struct hid *s = &hid_st[q];
     struct hrow k;
     if (s->rt != rt || !s->map || (*(const u32 *)(poly + 4) & 0x4000) || scan + height > 32u >> lo)
@@ -199,6 +206,8 @@ static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u3
         const u8 *e = edge + r * 4;
         u32 n = *(const unsigned short *)(e + 1584), x0 = *(const unsigned short *)(e + 1408), w = k.one, c, ce;
         const u32 *f = s->far_[(scan + r) >> 1];
+        hid_cut[q][r] = 0;
+        hid_cut[q][r + 32] = 0xffff;
         if (!n)
             continue;
         if (!k.fixed) {
@@ -213,11 +222,24 @@ static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u3
         if (c > ce) {
             *(unsigned short *)(edge + r * 4 + 1584) = 0;
             out++;
+        } else if (n > 8) {
+            u32 a = c << k.sh > x0 ? ((c << k.sh) - x0) & ~7u : 0, z;
+            while (f[ce] < w)
+                ce--;
+            z = (((ce + 1) << k.sh) - x0 + 7) & ~7u;
+            if (a || z < n) {
+                hid_cut[q][r] = a;
+                if (z < n)
+                    hid_cut[q][r + 32] = z;
+                cuts++;
+            }
         }
     }
+    hid_cut_n[q] += cuts;
     s->rows += height;
     s->rout += out;
     f3d_rts[q] = rt;
+    f3d_cutp[q] = cuts && hid_cuts ? hid_cut[q] : 0;
     f3d_hole[q] = 1;                         /* (until the drawing says that there was none) */
     return !(flags & 1) && (*(const u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 ? s : 0;
 }
@@ -398,6 +420,8 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     if (k)
         for (hid_k = 0; *k >= '0' && *k <= '9'; k++)
             hid_k = hid_k * 10 + *k - '0';
+    if (getenv("DSFAST_CUT"))
+        hid_cuts = 0;
     hid_st[0].off = hid_st[1].off = 1;
     memcpy(hid_tramp, pf_tramp, 16);
     mprotect((void *)((u32)hid_tramp & ~4095u), 8192, 7);
@@ -419,8 +443,8 @@ static void hid_write(void *f)
     const struct hid *a = &hid_st[0], *b = &hid_st[1];
     if (hid_on)
         log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
-                   "rows %u, left out %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
-                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
+                   "rows %u, left out %u, cut %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
+                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_cut_n[0] + hid_cut_n[1], hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
     for (u32 i = 0; i < 8 && i < hid_mism; i++)
         log_printf(f, "  bin %u, pixel %u: colour %08x now %08x, depth %08x now %08x\n", hid_ex[i][0], hid_ex[i][1], hid_ex[i][2], hid_ex[i][3], hid_ex[i][4], hid_ex[i][5]);
 }

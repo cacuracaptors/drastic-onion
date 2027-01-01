@@ -27,6 +27,7 @@ static void f3d_v8_init(void)
    Sorrow...), in equal steps, as render_polygon_interpolate_z does: (z << 30) + k * (dz * (2^30 / n) + (dz < 0 ? 2^30 - 1 : 0)) */
 #undef F3D_DEPTH8
 #undef F3D_DEPTH4
+#undef F3D_ZSKIP
 #ifdef F3D_Z
 #define F3D_DEPTH8 \
             if (zflat) \
@@ -36,9 +37,11 @@ static void f3d_v8_init(void)
                 w_1 = vcombine_s32(vshrn_n_s64(Z2, 30), vshrn_n_s64(Z3, 30)); \
                 Z0 = vaddq_s64(Z0, Z8); Z1 = vaddq_s64(Z1, Z8); Z2 = vaddq_s64(Z2, Z8); Z3 = vaddq_s64(Z3, Z8); \
             }
+#define F3D_ZSKIP { u32 i; if (!zflat) for (i = 0; i < kfrom; i += 8) { Z0 = vaddq_s64(Z0, Z8); Z1 = vaddq_s64(Z1, Z8); Z2 = vaddq_s64(Z2, Z8); Z3 = vaddq_s64(Z3, Z8); } }
 #define F3D_DEPTH4 \
             w_0 = zflat ? vw0 : vcombine_s32(vshrn_n_s64(Z0, 30), vshrn_n_s64(Z1, 30));
 #else
+#define F3D_ZSKIP
 #define F3D_DEPTH8 \
             w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0); \
             w_1 = vaddq_s32(vqdmulhq_s32(vdw4, c1), vw0);
@@ -80,7 +83,7 @@ static void f3d_v8_init(void)
 #define F3D_DPLDX
 #endif
 #define F3D_1A_FAST(CMP) \
-            for (k = 0; k + 4 < n; k += 8) { \
+            for (k = kfrom; k + 4 < ne; k += 8) { \
                 F3D_DPLDX \
                 int16x4_t t0 = vshrn_n_s32(T0, 15), t1 = vshrn_n_s32(T1, 15); \
                 int32x4_t c0 = vshll_n_s16(t0, 16), c1 = vshll_n_s16(t1, 16), w_0, w_1; \
@@ -199,6 +202,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
+    const unsigned short *cut = f3d_cut(rt);     /* hidden.h: of each row, where what can be seen begins and ends (in groups of 8) */
 #ifdef F3D_HOLES
     uint8x8_t hole = vdup_n_u8(0);     /* opaque polygons: a pixel in sight without a texel to draw (hidden.h) */
 #endif
@@ -243,6 +247,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         u8 *ip = ids + x0;
         if (!n)
             continue;
+        u32 kfrom = 0, ne = n;
+        if (cut) {
+            kfrom = cut[r];
+            if (cut[r + 32] < n)
+                ne = cut[r + 32];
+        }
         if (r == height - 1 && x0 + ((n + 7) & ~7u) > F3D_W) {
             en = n;
             ecp = cp; edp = dp; eip = ip;
@@ -265,13 +275,18 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             s32 st = ((const s32 *)0x0aee0520)[n];
             int32x4_t T0 = vmulq_n_s32(vld1q_s32(kk), st), T1 = vaddq_s32(T0, vdupq_n_s32(4 * st)), D = vdupq_n_s32(8 * st),
                       hi16 = vdupq_n_s32((s32)0xffff0000);
-            for (k = 0; k + 4 < n; k += 8) {
+            if (kfrom) {
+                T0 = vmlaq_n_s32(T0, D, (s32)(kfrom >> 3));
+                T1 = vmlaq_n_s32(T1, D, (s32)(kfrom >> 3));
+                F3D_ZSKIP
+            }
+            for (k = kfrom; k + 4 < ne; k += 8) {
                 int32x4_t c0 = vandq_s32(T0, hi16), c1 = vandq_s32(T1, hi16);
                 T0 = vaddq_s32(T0, D);
                 T1 = vaddq_s32(T1, D);
                 F3D_1A_BODY
             }
-            if (k < n) {
+            if (k < ne) {
                 int32x4_t c0 = vandq_s32(T0, hi16);
                 F3D_1A_TAIL
             }
@@ -294,6 +309,14 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             int32x4_t D0 = vaddq_s32(vaddq_s32(vshlq_n_s32(s4, 1), vshlq_n_s32(vdupq_lane_s32(AB, 1), 5)), vshlq_n_s32(e4, 1)),
                       D1 = vaddq_s32(D0, vshrq_n_s32(DD, 1));   /* t(k + 8) - t(k) = 8A + 64B + 16Bk */
             int32x4_t hi16 = vdupq_n_s32((s32)0xffff0000);
+            if (kfrom) {                      /* m groups further on, the same as adding m times */
+                s32 m = (s32)(kfrom >> 3), mm = m * (m - 1) / 2;
+                T0 = vmlaq_n_s32(vmlaq_n_s32(T0, D0, m), DD, mm);
+                T1 = vmlaq_n_s32(vmlaq_n_s32(T1, D1, m), DD, mm);
+                D0 = vmlaq_n_s32(D0, DD, m);
+                D1 = vmlaq_n_s32(D1, DD, m);
+                F3D_ZSKIP
+            }
 #ifndef F3D_NOFAST
             if (!eq && !le) {
                 F3D_1A_FAST(vcgtq_u32)
@@ -301,13 +324,13 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
                 F3D_1A_FAST(vcgeq_u32)
             } else
 #endif
-            for (k = 0; k + 4 < n; k += 8) {
+            for (k = kfrom; k + 4 < ne; k += 8) {
                 int32x4_t c0 = vandq_s32(vshlq_n_s32(T0, 1), hi16), c1 = vandq_s32(vshlq_n_s32(T1, 1), hi16);
                 T0 = vaddq_s32(T0, D0); T1 = vaddq_s32(T1, D1);
                 D0 = vaddq_s32(D0, DD); D1 = vaddq_s32(D1, DD);
                 F3D_1A_BODY
             }
-            if (k < n) {
+            if (k < ne) {
                 int32x4_t c0 = vandq_s32(vshlq_n_s32(T0, 1), hi16);
                 F3D_1A_TAIL
             }
@@ -319,8 +342,17 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         den1 = vmlsq_f32(vdupq_n_f32(nw), kb, vdupq_n_f32(dwf));
         num0 = vmulq_f32(ka, vdupq_n_f32(w0f));
         num1 = vmulq_f32(kb, vdupq_n_f32(w0f));
+        for (k = 0; k < kfrom; k += 8) {      /* (added one by one: the rounding is then the same) */
+            den0 = vsubq_f32(den0, d8);
+            den1 = vsubq_f32(den1, d8);
+            num0 = vaddq_f32(num0, n8);
+            num1 = vaddq_f32(num1, n8);
+        }
+        if (kfrom) {
+            F3D_ZSKIP
+        }
         /* pass 1a: perspective step t, w, depth test, depth value to write */
-        for (k = 0; k + 4 < n; k += 8) {
+        for (k = kfrom; k + 4 < ne; k += 8) {
             float32x4_t e0 = vrecpeq_f32(den0), e1 = vrecpeq_f32(den1);
             int32x4_t c0, c1;
             e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
@@ -337,7 +369,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             num1 = vaddq_f32(num1, n8);
             F3D_1A_BODY
         }
-        if (k < n) {   /* 1 to 4 pixels left: half a group */
+        if (k < ne) {   /* 1 to 4 pixels left: half a group */
             float32x4_t e0 = vrecpeq_f32(den0);
             int32x4_t c0;
             e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
@@ -349,7 +381,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 done_1a:
 #endif
         /* pixels past the end of the row: never drawn */
-        vst1_u8(msk + n, vdup_n_u8(0));
+        vst1_u8(msk + ne, vdup_n_u8(0));
 #ifdef F3D_EXT
         /* shadows (polygon mode 3): polygons with id 0 only mark, in bit 31 of the depth, the pixels where they fail the
            depth test; the ones with another id are drawn where that mark is, except on their own id
@@ -416,7 +448,7 @@ done_1a:
             vdB = vdupq_n_s16((short)dbb);
         }
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
-        if (!notex || gour) for (k = 0; k < n; k += 8) {
+        if (!notex || gour) for (k = kfrom; k < ne; k += 8) {
 #ifdef F3D_CPLD
             if (alpha) {      /* the blend reads what is there: the largest single wait in TrackMania's wire track. Asked for now, it is here by pass 3 */
                 __builtin_prefetch(cp + k);
@@ -474,14 +506,14 @@ done_1a:
         /* pass 2 */
         if (notex) ;
         else if (paletted) {
-            for (k = 0; k < n; k += 4) {
+            for (k = kfrom; k < ne; k += 4) {
                 u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
                 u32 i0 = data[a0], i1 = data[a1], i2 = data[a2], i3 = data[a3];
                 tex[k] = pal[i0]; tex[k + 1] = pal[i1]; tex[k + 2] = pal[i2]; tex[k + 3] = pal[i3];
             }
         } else {
             u32 *d32 = (u32 *)data;
-            for (k = 0; k < n; k += 4) {
+            for (k = kfrom; k < ne; k += 4) {
                 u32 a0 = adr[k], a1 = adr[k + 1], a2 = adr[k + 2], a3 = adr[k + 3];
                 tex[k] = d32[a0]; tex[k + 1] = d32[a1]; tex[k + 2] = d32[a2]; tex[k + 3] = d32[a3];
             }
@@ -491,7 +523,7 @@ done_1a:
            == A. 82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA */
         if (white) {
             uint32x4_t vf = vdupq_n_u32(fog ? 0x80000000u : 0), ar = vdupq_n_u32((u32)aref << 24 | 0xffffff);
-            for (k = 0; k < n; k += 8) {
+            for (k = kfrom; k < ne; k += 8) {
                 uint32x4_t t0 = vld1q_u32(tex + k), t1 = vld1q_u32(tex + k + 4), g0 = vcgtq_u32(t0, ar), g1 = vcgtq_u32(t1, ar);
                 uint8x8_t am = vand_u8(vmovn_u16(vcombine_u16(vmovn_u32(g0), vmovn_u32(g1))), vld1_u8(msk + k));
                 u64 all = vget_lane_u64(vreinterpret_u64_u8(am), 0);
@@ -527,7 +559,7 @@ done_1a:
 #if F3D_LIT
             int16x4_t dc = vset_lane_s16(vget_lane_s16(vget_low_s16(vdB), 0), vset_lane_s16(vget_lane_s16(vget_low_s16(vdG), 0), vget_low_s16(vdR), 1), 2);
 #endif
-            for (k = 0; k < n; k += 8) {
+            for (k = kfrom; k < ne; k += 8) {
                 uint8x8_t mb = vld1_u8(msk + k), am, r8, g8, b8;
                 uint8x8x4_t T = vld4_u8((u8 *)(tex + k));
                 u64 all;
@@ -577,7 +609,7 @@ done_1a:
             continue;
         }
 #endif
-        for (k = 0; k < n; k += 8) {
+        for (k = kfrom; k < ne; k += 8) {
             uint8x8x4_t T;
             uint8x8_t ao, am;
             uint16x8_t am16;

@@ -11,6 +11,8 @@ typedef unsigned long long u64;
 HIDDEN u8 *f3d_le_rt[2];
 HIDDEN u8 *f3d_rts[2];
 HIDDEN u32 f3d_hole[2];     /* 0: the polygon just drawn had no hole in its texture (hidden.h) */
+HIDDEN const unsigned short *f3d_cutp[2];     /* hidden.h, by 3D thread; 0: whole rows */
+static inline const unsigned short *f3d_cut(u8 *rt) { return rt == f3d_rts[0] ? f3d_cutp[0] : rt == f3d_rts[1] ? f3d_cutp[1] : 0; }
 static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }   /* video_3d + 0x100000 + 0x24c000 + 0x1000 */
 #define F3D_W 512                 /* pixels from a row to the next */
 #define F3D_NAME f3d_draw_v8

@@ -2635,6 +2635,8 @@ LO_INLINE int f3d_whole(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 fl
     if (f3d_go(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), rt + 0x20000 + (scan << (9 - lo)),
                flags, (const u32 *)a8, ext, lo, s != 0) && (*(u32 *)(poly + 4) & 0x8000))
         *(u32 *)(rt + 0x24000 + 0xc) = 1;
+    if (hid_maps)
+        f3d_cutp[hid_st[0].rt != rt] = 0;
     if (s)
         hid_cover(s, edge, scan, height, flags, (const u32 *)a8, lo);
     return 1;
