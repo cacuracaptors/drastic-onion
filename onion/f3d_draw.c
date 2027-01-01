@@ -143,6 +143,73 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #include "f3d_v8.h"
 #undef F3D_EXT
 #undef F3D_HOLES
+/* opaque, textured, with a light that is not at its full (98% of the pixels of GTA): one colour, several colours; in functions of
+   their own, so that the options are not asked for again in every group of 8 pixels. At the end: the usual ones stay together */
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 0
+#define F3D_W 512
+#define F3D_NAME f3d_lit000
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 0
+#define F3D_W 256
+#define F3D_NAME f3d_lit001
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 0
+#define F3D_W 512
+#define F3D_HOLES
+#define F3D_NAME f3d_lit010
+#include "f3d_v8.h"
+#undef F3D_HOLES
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 0
+#define F3D_W 256
+#define F3D_HOLES
+#define F3D_NAME f3d_lit011
+#include "f3d_v8.h"
+#undef F3D_HOLES
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 1
+#define F3D_W 512
+#define F3D_NAME f3d_lit100
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 1
+#define F3D_W 256
+#define F3D_NAME f3d_lit101
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 1
+#define F3D_W 512
+#define F3D_HOLES
+#define F3D_NAME f3d_lit110
+#include "f3d_v8.h"
+#undef F3D_HOLES
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_LIT
+#define F3D_LIT 1
+#define F3D_W 256
+#define F3D_HOLES
+#define F3D_NAME f3d_lit111
+#include "f3d_v8.h"
+#undef F3D_HOLES
+#undef F3D_LIT
 typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
 typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
 HIDDEN f3d_zfn f3d_zpick(int v, int lo) { return v == 8 ? lo ? f3d_z8_lo : f3d_z8 : lo ? f3d_z_lo : f3d_z; }
@@ -156,6 +223,11 @@ HIDDEN f3d_xfn f3d_xpick(int v)
 }
 typedef int (*f3d_fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
 HIDDEN f3d_fn f3d_hpick(int white, int lo) { return white ? lo ? f3d_white_hlo : f3d_white_h : lo ? f3d_draw_hlo : f3d_draw_h; }
+HIDDEN f3d_fn f3d_litpick(int several, int holes, int lo)
+{
+    static const f3d_fn t[8] = { f3d_lit000, f3d_lit001, f3d_lit010, f3d_lit011, f3d_lit100, f3d_lit101, f3d_lit110, f3d_lit111 };
+    return t[several * 4 + holes * 2 + lo];
+}
 HIDDEN f3d_fn f3d_wpick(int v, int lo) { return v == 8 ? 0 : lo ? f3d_white_lo : f3d_white_v9; }
 HIDDEN f3d_fn f3d_pick_lo(int v) { return v == 8 ? f3d_draw_lo8 : f3d_draw_lo; }
 HIDDEN f3d_fn f3d_pick(int v)

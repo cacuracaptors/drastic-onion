@@ -1000,6 +1000,7 @@ static int k2_t2ok;
 extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
+static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px;
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -1062,6 +1063,7 @@ static void write_log(void)
     log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
+    log_printf(f, "polygons with a light, opaque: %u in their own functions, %u others by the usual ones; checked %u, different %u (%u pixels)\n", f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
     log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
@@ -2441,6 +2443,9 @@ static int f3d_ver = 9;
 static f3d_fn f3d_draw, f3d_white[2];
 extern f3d_fn f3d_hpick(int white, int lo) __attribute__((visibility("hidden")));
 extern f3d_fn f3d_wpick(int v, int lo) __attribute__((visibility("hidden")));
+extern f3d_fn f3d_litpick(int several, int holes, int lo) __attribute__((visibility("hidden")));
+static int f3d_lit;              /* the opaque polygons with a light in functions of their own */
+static u32 f3d_lit_n, f3d_usual_n;
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
@@ -2483,6 +2488,33 @@ static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
 extern int f3d_level(u8 *, u8 *, u8 *, u32, u32 *, u32 *, u8 *, const u32 *, int, int, int, int) __attribute__((visibility("hidden")));
 static int f3d_lev = 1;                      /* upright polygons, f3d_level.h. TEST: DSFAST_F3DL=0 off */
 /* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
+/* TEST, DSFAST_LIT=2: every such polygon is also drawn twice in copies, in its own function and in the usual one, and compared */
+static u32 lit_chk, lit_bad, lit_px;
+__attribute__((noinline)) static void lit_check(u8 *rt, u8 *edge, u8 *poly, u32 height, const u32 *color, const u32 *depth, u8 *ids, int gour, int holes, const int lo)
+{
+    u32 w = lo ? 256 : 512, n = w * height, i, b = 0, r0, r1, core = rt == f3d_rts[1], was = f3d_hole[core], h0, h1;
+    u32 *m = (u32 *)malloc((n + 64) * 16);
+    if (!m)
+        return;
+    for (i = 0; i < 2; i++) {
+        memcpy(m + (n + 64) * i * 2, color, n * 4);
+        memcpy(m + (n + 64) * (i * 2 + 1), depth, n * 4);
+    }
+    f3d_hole[core] = 1;
+    r0 = (holes ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, m, m + n + 64, gour, 0, ids);
+    h0 = f3d_hole[core];
+    f3d_hole[core] = 1;
+    r1 = f3d_litpick(gour, holes, lo)(rt, edge, poly, height, m + (n + 64) * 2, m + (n + 64) * 3, gour, 0, ids);
+    h1 = f3d_hole[core];
+    f3d_hole[core] = was;
+    for (i = 0; i < n; i++)
+        b += m[i] != m[(n + 64) * 2 + i] || m[n + 64 + i] != m[(n + 64) * 3 + i];
+    __sync_fetch_and_add(&lit_chk, 1);
+    __sync_fetch_and_add(&lit_px, b);
+    if (b || !r0 != !r1 || h0 != h1)
+        __sync_fetch_and_add(&lit_bad, 1);
+    free(m);
+}
 LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
 {
     int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
@@ -2501,6 +2533,15 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
     if (!ext && (flags & 15) == 14 && f3d_white[lo] && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
         (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8)
         return (holes ? f3d_hpick(1, lo) : f3d_white[lo])(rt, edge, poly, height, color, depth, 0, 0, ids);
+    if (!ext && (flags & 11) == 10 && f3d_lit && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000) {
+        f3d_lit_n++;
+        if (f3d_lit == 2) {
+            lit_check(rt, edge, poly, height, color, depth, ids, gour, holes, lo);
+            return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
+        }
+        return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
+    }
+    f3d_usual_n++;
     return ext ? (holes && f3d_ver != 8 ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
                : (holes && f3d_ver != 8 ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
 }
@@ -2789,6 +2830,8 @@ static void f3d_setup(void)
             f3d_ver = *k == '8' ? 8 : 9;
         f3d_xdraw = f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
+        k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */
+        f3d_lit = f3d_ver != 9 ? 0 : k ? *k - '0' : 1;
         if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */
             f3d_white[0] = f3d_wpick(f3d_ver, 0);
             f3d_white[1] = f3d_wpick(f3d_ver, 1);

@@ -101,6 +101,10 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     enum { white = 1, gour_ = 0, alpha_ = 0 };
 #define gour gour_
 #define alpha alpha_
+#elif defined(F3D_LIT)    /* only for opaque polygons (alpha 31) with a texture and a light: one colour (0) or several (1) */
+    enum { white = 0, gour_ = F3D_LIT, alpha_ = 0 };
+#define gour gour_
+#define alpha alpha_
 #else
     enum { white = 0 };
 #endif
@@ -373,6 +377,7 @@ done_1a:
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
         if (!notex || gour) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
+#ifndef F3D_LIT             /* (there the colour is worked out where it is used) */
             if (gour) {
                 vst1_u8(crb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_s16(vdR, t))), 3));
                 vst1_u8(cgb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vG0, vqdmulhq_s16(vdG, t))), 3));
@@ -391,6 +396,7 @@ done_1a:
                 }
 #endif
             }
+#endif
             if (notex)
                 continue;
             uint8x8_t mb = vld1_u8(msk + k);
@@ -467,6 +473,62 @@ done_1a:
             }
             continue;
         }
+#ifdef F3D_LIT
+        {
+            uint8x8_t f8 = vfog, rf = varef;
+#if F3D_LIT
+            int16x4_t dc = vset_lane_s16(vget_lane_s16(vget_low_s16(vdB), 0), vset_lane_s16(vget_lane_s16(vget_low_s16(vdG), 0), vget_low_s16(vdR), 1), 2);
+#endif
+            for (k = 0; k < n; k += 8) {
+                uint8x8_t mb = vld1_u8(msk + k), am, r8, g8, b8;
+                uint8x8x4_t T = vld4_u8((u8 *)(tex + k));
+                u64 all;
+#if F3D_LIT
+                int16x8_t t = vld1q_s16(ts + k);
+                r8 = vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_lane_s16(t, dc, 0))), 3);
+                g8 = vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vG0, vqdmulhq_lane_s16(t, dc, 1))), 3);
+                b8 = vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vB0, vqdmulhq_lane_s16(t, dc, 2))), 3);
+#else
+                r8 = vcr; g8 = vcg; b8 = vcb;
+#endif
+                am = vand_u8(vcgt_u8(T.val[3], rf), mb);     /* the light's alpha is 31: the texel's stays */
+                all = vget_lane_u64(vreinterpret_u64_u8(am), 0);
+#ifdef F3D_HOLES
+                if (all != ~0ull)
+                    hole = vorr_u8(hole, vbic_u8(mb, am));
+#endif
+                if (!all)
+                    continue;
+                T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(r8, T.val[0]), r8, T.val[0]), 6);
+                T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(g8, T.val[1]), g8, T.val[1]), 6);
+                T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(b8, T.val[2]), b8, T.val[2]), 6);
+                T.val[3] = vorr_u8(T.val[3], f8);
+                {
+                    uint8x8x2_t rg = vzip_u8(T.val[0], T.val[1]), ba = vzip_u8(T.val[2], T.val[3]);
+                    uint16x4x2_t lo = vzip_u16(vreinterpret_u16_u8(rg.val[0]), vreinterpret_u16_u8(ba.val[0])),
+                                 hi = vzip_u16(vreinterpret_u16_u8(rg.val[1]), vreinterpret_u16_u8(ba.val[1]));
+                    uint32x4_t o0 = vreinterpretq_u32_u16(vcombine_u16(lo.val[0], lo.val[1])),
+                               o1 = vreinterpretq_u32_u16(vcombine_u16(hi.val[0], hi.val[1]));
+                    if (all == ~0ull) {
+                        vst1q_u32(cp + k, o0);
+                        vst1q_u32(cp + k + 4, o1);
+                        vst1q_u32(dp + k, vld1q_u32(dv + k));
+                        vst1q_u32(dp + k + 4, vld1q_u32(dv + k + 4));
+                        anyfull = 1;
+                    } else {
+                        int16x8_t a16 = vmovl_s8(vreinterpret_s8_u8(am));
+                        uint32x4_t m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(a16))), m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(a16)));
+                        anyv = vorrq_u32(anyv, vorrq_u32(m0, m1));
+                        vst1q_u32(cp + k, vbslq_u32(m0, o0, vld1q_u32(cp + k)));
+                        vst1q_u32(cp + k + 4, vbslq_u32(m1, o1, vld1q_u32(cp + k + 4)));
+                        vst1q_u32(dp + k, vbslq_u32(m0, vld1q_u32(dv + k), vld1q_u32(dp + k)));
+                        vst1q_u32(dp + k + 4, vbslq_u32(m1, vld1q_u32(dv + k + 4), vld1q_u32(dp + k + 4)));
+                    }
+                }
+            }
+            continue;
+        }
+#endif
         for (k = 0; k < n; k += 8) {
             uint8x8x4_t T;
             uint8x8_t ao, am;
