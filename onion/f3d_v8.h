@@ -417,6 +417,13 @@ done_1a:
         }
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
         if (!notex || gour) for (k = 0; k < n; k += 8) {
+#ifdef F3D_CPLD
+            if (alpha) {      /* the blend reads what is there: the largest single wait in TrackMania's wire track. Asked for now, it is here by pass 3 */
+                __builtin_prefetch(cp + k);
+                if (!(k & 24))
+                    __builtin_prefetch(ip + k);
+            }
+#endif
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
 #ifndef F3D_LIT             /* (there the colour is worked out where it is used) */
             if (gour) {
