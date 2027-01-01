@@ -7,6 +7,7 @@
 #ifndef F3D_DPLD
 #define F3D_DPLD 32          /* the usual polygons: the same */
 #endif
+#define F3D_OPLD             /* opaque ones: the colour that is there, asked for while the texture is looked up */
 #include <arm_neon.h>
 typedef unsigned char u8;
 typedef unsigned int u32;
