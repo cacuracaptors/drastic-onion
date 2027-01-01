@@ -379,6 +379,7 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         }
         /* pass 1a: perspective step t, w, depth test, depth value to write */
         for (k = kfrom; k + 4 < ne; k += 8) {
+            F3D_DPLDX
             float32x4_t e0 = vrecpeq_f32(den0), e1 = vrecpeq_f32(den1);
             int32x4_t c0, c1;
             e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));
