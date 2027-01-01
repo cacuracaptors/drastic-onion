@@ -70,6 +70,25 @@ static void f3d_v8_init(void)
             vst1_u8(msk + k, vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m1)))); \
             vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv)); \
             vst1q_u32(dv + k + 4, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv));
+/* the same where t comes from the parabola (almost every pixel), with the test chosen outside the loop: CMP is vcgtq_u32 or vcgeq_u32.
+   ((T << 1) & 0xffff0000 == (T >> 15) << 16) */
+#undef F3D_1A_FAST
+#define F3D_1A_FAST(CMP) \
+            for (k = 0; k + 4 < n; k += 8) { \
+                int16x4_t t0 = vshrn_n_s32(T0, 15), t1 = vshrn_n_s32(T1, 15); \
+                int32x4_t c0 = vshll_n_s16(t0, 16), c1 = vshll_n_s16(t1, 16), w_0, w_1; \
+                uint32x4_t z0 = vld1q_u32(dp + k), z1 = vld1q_u32(dp + k + 4), m0, m1; \
+                vst1q_s16(ts + k, vcombine_s16(t0, t1)); \
+                T0 = vaddq_s32(T0, D0); T1 = vaddq_s32(T1, D1); \
+                D0 = vaddq_s32(D0, DD); D1 = vaddq_s32(D1, DD); \
+                F3D_DEPTH8 \
+                m0 = CMP(vandq_u32(z0, m24), vreinterpretq_u32_s32(w_0)); \
+                m1 = CMP(vandq_u32(z1, m24), vreinterpretq_u32_s32(w_1)); \
+                rowany = vorrq_u32(rowany, vorrq_u32(m0, m1)); \
+                vst1_u8(msk + k, vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m1)))); \
+                vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv)); \
+                vst1q_u32(dv + k + 4, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv)); \
+            }
 #undef F3D_1A_TAIL
 #define F3D_1A_TAIL \
             int32x4_t w_0; \
@@ -184,6 +203,14 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     for (r = 0; r < height; r++, color += F3D_W, depth += F3D_W, ids += F3D_W) {
         u32 x0 = *(unsigned short *)(edge + 1408 + r * 4), n = *(unsigned short *)(edge + 1584 + r * 4);
         s32 w0 = *(s32 *)(edge + r * 4), dw = *(s32 *)(edge + 0xb0 + r * 4);
+#ifdef F3D_AHEAD      /* the depth and the colour of a row further down, asked for now: each row begins in another line of the cache */
+        if (r + F3D_AHEAD < height) {
+            u32 xa = *(unsigned short *)(edge + 1408 + (r + F3D_AHEAD) * 4);
+            __builtin_prefetch(depth + F3D_AHEAD * F3D_W + xa);
+            __builtin_prefetch(depth + F3D_AHEAD * F3D_W + xa + 16);
+            __builtin_prefetch(color + F3D_AHEAD * F3D_W + xa, 1);
+        }
+#endif
 #if defined(F3D_EXT) && !defined(F3D_Z)
         if (wc) {
             w0 = (s32)*wc;
@@ -260,6 +287,13 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             int32x4_t D0 = vaddq_s32(vaddq_s32(vshlq_n_s32(s4, 1), vshlq_n_s32(vdupq_lane_s32(AB, 1), 5)), vshlq_n_s32(e4, 1)),
                       D1 = vaddq_s32(D0, vshrq_n_s32(DD, 1));   /* t(k + 8) - t(k) = 8A + 64B + 16Bk */
             int32x4_t hi16 = vdupq_n_s32((s32)0xffff0000);
+#ifndef F3D_NOFAST
+            if (!eq && !le) {
+                F3D_1A_FAST(vcgtq_u32)
+            } else if (!eq) {
+                F3D_1A_FAST(vcgeq_u32)
+            } else
+#endif
             for (k = 0; k + 4 < n; k += 8) {
                 int32x4_t c0 = vandq_s32(vshlq_n_s32(T0, 1), hi16), c1 = vandq_s32(vshlq_n_s32(T1, 1), hi16);
                 T0 = vaddq_s32(T0, D0); T1 = vaddq_s32(T1, D1);
