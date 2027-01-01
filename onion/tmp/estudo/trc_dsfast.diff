@@ -1,0 +1,80 @@
+--- /home/claude/rec/onion/dsfast.c	2027-01-01 13:21:47.602130027 -0400
++++ /tmp/tc/dsfast.c	2027-01-01 13:27:19.067162901 -0400
+@@ -315,6 +315,7 @@
+ #define TICK_US 10000
+ static int tick_mode = 1, tick_ok;
+ static s64 tick_at;                /* a moment when a tick came */
++static void tc_log(void *f);
+ static u32 alt_breaks, alt_again;
+ static u32 tick_n, tick_bad, tick_slept10, tick_spun10;
+ static void tick_sleep(s64 *t)
+@@ -1116,6 +1117,7 @@
+     if (vs_mode)
+         log_printf(f, "vsync wake: waits %u, woken at the target by a flip %u, slept and spun %u\n",
+                    vs_waits, vs_woke, vs_spun);
++    tc_log(f);
+     log_printf(f, "3D on both screens: turns missed %u times, frames put right at the start of a row %u\n", alt_breaks, alt_again);
+     log_printf(f, "wait for the next frame: slept %u ms (%u times until a tick, late %u), looking at the clock %u ms\n",
+                tick_slept10 / 100, tick_n, tick_bad, tick_spun10 / 100);
+@@ -2571,7 +2573,7 @@
+         __sync_fetch_and_add(&lit_bad, 1);
+     free(m);
+ }
+-LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
++LO_INLINE int f3d_go0(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
+ {
+     int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
+         (f3d_ver != 8 || (flags & 0x20)), k;   /* (the exact drawing: only the ones that DraStic also draws in equal steps) */
+@@ -2601,6 +2603,18 @@
+     return ext ? (holes && f3d_ver != 8 ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
+                : (holes && f3d_ver != 8 ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
+ }
++extern u32 f3d_trc[2][8] __attribute__((visibility("hidden")));
++#define TCN 6000
++static u32 tc_us[4][TCN], tc_pn[4][TCN];
++LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
++{
++    u32 f = frames_n % TCN, at = *(u32 *)(poly + 4), c = !(flags & 1) ? 0 : ((at >> 4) & 3) == 3 ? 3 : ((at >> 16) & 31) == 31 ? 1 : 2;
++    s64 t = mono_us();
++    int r = f3d_go0(rt, edge, poly, height, color, depth, ids, flags, a8, ext, lo, holes);
++    __sync_fetch_and_add(&tc_us[c][f], (u32)(mono_us() - t));
++    __sync_fetch_and_add(&tc_pn[c][f], 1);
++    return r;
++}
+ /* -1: DraStic draws it, 0: the usual kinds, 1: the extra ones (toon, no texture, one depth) */
+ static int f3d_kind(u8 *rt, u8 *poly, u32 flags)
+ {
+@@ -3399,3 +3413,33 @@
+     blur_setup();
+     mhz_start = cpu_mhz();
+ }
++
++static void tc_log(void *f)
++{
++    u32 *o = (u32 *)malloc(TCN * 4), n = 0, i, k, gap;
++    for (i = 0; i < TCN; i++)
++        if (tc_us[0][i] + tc_us[1][i] + tc_us[2][i] + tc_us[3][i])
++            o[n++] = i;
++#define TT(x) (tc_us[0][x] + tc_us[1][x] + tc_us[2][x] + tc_us[3][x])
++    for (gap = n / 2; gap; gap /= 2)
++        for (i = gap; i < n; i++) {
++            u32 v = o[i];
++            for (k = i; k >= gap && TT(o[k - gap]) < TT(v); k -= gap)
++                o[k] = o[k - gap];
++            o[k] = v;
++        }
++    static const u32 cut[5] = { 20, 100, 200, 500, 1000 };
++    for (i = 0; i < 5; i++) {
++        u32 m = n * cut[i] / 1000, c, us[4] = { 0, 0, 0, 0 }, pn[4] = { 0, 0, 0, 0 };
++        if (!m)
++            m = 1;
++        for (k = 0; k < m; k++)
++            for (c = 0; c < 4; c++)
++                us[c] += tc_us[c][o[k]], pn[c] += tc_pn[c][o[k]];
++        log_printf(f, "TRC heaviest %u per mille (%u): us opaque %u, tr31 %u, tr<31 %u, shadow %u; polys %u %u %u %u\n", cut[i], m,
++                   us[0] / m, us[1] / m, us[2] / m, us[3] / m, pn[0] / m, pn[1] / m, pn[2] / m, pn[3] / m);
++    }
++    for (i = 0; i < 2; i++)
++        log_printf(f, "TRC %s: groups %u, pixels %u, alpha 0 %u, same id %u, opaque %u, groups of nothing %u, groups lost to the id %u\n", i ? "pa 31" : "pa < 31",
++                   f3d_trc[i][0], f3d_trc[i][1], f3d_trc[i][2], f3d_trc[i][3], f3d_trc[i][4], f3d_trc[i][5], f3d_trc[i][6]);
++}
