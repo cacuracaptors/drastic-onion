@@ -1139,6 +1139,15 @@ void MMIYOO_PumpEvents(_THIS)
 
                 for (cc=0; cc<=MYKEY_LAST_BITS; cc++) {
                     bit = 1 << cc;
+#ifdef MMIYOO
+                    /* the menu opens with the stylus in use too; what it was touching is let go of */
+                    if ((cc == MYKEY_MENU_ONION) || ((cc == MYKEY_MENU) && (nds.hotkey != HOTKEY_BIND_MENU))) {
+                        if (changed & bit) {
+                            SDL_SendMouseButton(vid.window, 0, SDL_RELEASED, SDL_BUTTON_LEFT);
+                            SDL_SendKeyboardKey((evt.keypad.bitmaps & bit) ? SDL_PRESSED : SDL_RELEASED, SDL_GetScancodeFromKey(code[cc]));
+                        }
+                    }
+#endif
                     if ((cc == MYKEY_FF) || (cc == MYKEY_QSAVE) || (cc == MYKEY_QLOAD) || (cc == MYKEY_EXIT) || ((int)cc == swap)) {
                         if (changed & bit) {
                             SDL_SendKeyboardKey((evt.keypad.bitmaps & bit) ? SDL_PRESSED : SDL_RELEASED, SDL_GetScancodeFromKey(code[cc]));
@@ -1188,6 +1197,11 @@ void MMIYOO_PumpEvents(_THIS)
             if (pre_keypad_bitmaps & (1 << MYKEY_FF)) {
                 set_key(MYKEY_FF, 0);
             }
+#ifdef MMIYOO
+            if (pre_keypad_bitmaps & (1 << MYKEY_MENU_ONION)) {
+                set_key(MYKEY_MENU_ONION, 0);
+            }
+#endif
             if (pre_keypad_bitmaps & (1 << MYKEY_EXIT)) {
                 release_all_keys();
             }
