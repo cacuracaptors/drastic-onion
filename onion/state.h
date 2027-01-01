@@ -98,3 +98,50 @@ __attribute__((visibility("default"))) int rename(const char *a, const char *b)
     real(old, a);
     return 0;
 }
+
+/* A state saved in the middle of a frame (RC1 closed with SIGTERM: see term_handler) cannot be used. DraStic saves and
+   loads where neither the next scanline (event 1) nor the horizontal blank (event 0) is in the list of events, and then
+   adds event 0, which adds event 1: with one there already, it points to itself and the emulation goes round the list for
+   ever. The screen is black at every start of that game, until the state is removed. Taking the event out is not enough
+   (tried): the picture is there, but the game stands still, and is saved like that when it is closed.
+   Here such a state is not loaded: at the start, the game begins from the beginning, with its own saves.
+   The list is the last part of a state: how many, 16 ids, 16 times, then 18 bytes. Something that is not a list is left
+   to DraStic, as before. */
+#define FN_SYSTEM_LOAD_SAVESTATE 0x08007aa0u
+#define ST_VERSION 13u
+#define ST_EVENTS 5362195u                   /* from the first byte after the two small pictures */
+static u32 st_t_load[4] __attribute__((aligned(16)));
+static u32 st_n_bad;
+
+static int st_mid_frame(const u8 *list)
+{
+    u32 i, seen = 0;
+    if (list[0] > 16)
+        return 0;
+    for (i = 1; i <= list[0]; i++) {
+        if (list[i] > 15 || (seen >> list[i] & 1))
+            return 0;
+        seen |= 1u << list[i];
+    }
+    return (seen & 3) != 0;
+}
+static void dsfast_system_load_savestate(void *sys, u8 **state, u32 version)
+{
+    if (version == ST_VERSION && st_mid_frame(state[4] + ST_EVENTS)) {
+        st_n_bad++;
+        return;
+    }
+    ((void (*)(void *, void *, u32))(void *)st_t_load)(sys, state, version);
+}
+static void state_setup(void)
+{
+    /* the first two instructions (none uses the pc) */
+    if (*(u32 *)FN_SYSTEM_LOAD_SAVESTATE != 0xe16d42f4u || *(u32 *)(FN_SYSTEM_LOAD_SAVESTATE + 4) != 0xe1a05001u)
+        return;
+    ar_hook(FN_SYSTEM_LOAD_SAVESTATE, st_t_load, (void *)dsfast_system_load_savestate);
+}
+static void st_write(void *f)
+{
+    if (st_n_bad)
+        log_printf(f, "savestates not loaded: %u (saved in the middle of a frame, the game would not go on)\n", st_n_bad);
+}
