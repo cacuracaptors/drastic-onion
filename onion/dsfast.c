@@ -150,6 +150,7 @@ static void frame_ready(void)
     __sync_fetch_and_add(&frame_seq, 1);
     futex(&frame_seq, 1 | 128, 0x7fffffff, 0);   /* FUTEX_WAKE_PRIVATE */
 }
+static int copy_mode;
 /* the video thread has a frame in hand (from the hand-off until it asks for the next one); see vid_room */
 static volatile int vid_busy, vid_loops, vid_waiter;
 static u32 vid_waits, vid_wait_us;
@@ -173,9 +174,11 @@ int usleep(unsigned int us)
             raised = 1;
             sys3(97, 0, 0, -10);   /* setpriority(PRIO_PROCESS, this thread, -10) */
         }
-        if ((mono_us() - last_frame_us > 100000)) {
+        if (copy_mode != 3 && mono_us() - last_frame_us > 100000) {
             /* no emulated frame for 100 ms: a menu is open and draws without system_frame_sync, so nobody
-               would wake us; yield instead of sleeping (a sleep here lasts up to the next 10 ms tick) */
+               would wake us; yield instead of sleeping (a sleep here lasts up to the next 10 ms tick). With the
+               rebuilt SDL the hand-off wakes this thread in the menus too (dsfast_update_screen_wake): yielding there
+               only kept a whole core busy for as long as a menu was open */
             sys3(158, 0, 0, 0);   /* sched_yield */
             seen = frame_seq;
             return 0;
@@ -304,20 +307,61 @@ static int vs_wait(s64 end)
     }
 }
 
+/* This kernel wakes nobody between two ticks (10 ms): every sleep, however short, ends at the next one. The wait for the next
+   frame was spent looking at the clock unless more than 11 ms were left: 20 to 45% of the time of the emulation thread in
+   light games (Pokemon Black, LEGO Batman 2, Super Mario 64). The ticks always come at the same place of the clock, so it is
+   known when the next one is: if that is before the end, sleep until it, and only look at the clock for the rest. The end is
+   as exact as before. TEST: DSFAST_TICK=0. */
+#define TICK_US 10000
+static int tick_mode = 1, tick_ok;
+static s64 tick_at;                /* a moment when a tick came */
+static u32 alt_breaks, alt_again;
+static u32 tick_n, tick_bad, tick_slept10, tick_spun10;
+static void tick_sleep(s64 *t)
+{
+    s64 a = *t, b;
+    s32 d;
+    usleep(1);
+    b = mono_us();
+    *t = b;
+    tick_n++;
+    tick_slept10 += (u32)(b - a) / 10;
+    if (b - a > TICK_US + 500)
+        tick_bad++;                /* somebody else had the processor */
+    d = (s32)((u32)(b - tick_at) % TICK_US);
+    if (d > TICK_US / 2)
+        d -= TICK_US;
+    /* the earliest one is the right one: a thread can wake up late, never early; 1 us of slack for each, to follow */
+    if (!tick_ok || b - tick_at > 2000000000)
+        tick_at = b;
+    else
+        tick_at = d <= 0 ? b : b - d + 1;
+    tick_ok = 1;
+}
 static void wait_us(u32 us)
 {
-    s64 end, t;
+    s64 end, t, a;
     if (!us)
         return;
     end = mono_us() + us;
     if (vs_mode && vs_wait(end))
         return;
     t = mono_us();
-    if (end - t > 11000)
+    if (tick_mode) {
+        while (!tick_ok || end - t > TICK_US + 1000)     /* (the first time only to learn when they come) */
+            tick_sleep(&t);
+        if (tick_ok && end - t > 1500) {
+            u32 left = TICK_US - (u32)(t - tick_at) % TICK_US;       /* until the next tick */
+            if (left > 1000 && t + left + 300 < end)                 /* (right before or after one it is not certain which) */
+                tick_sleep(&t);
+        }
+    } else if (end - t > 11000)
         delay_us((u32)(end - t) - 11000);
+    a = t;
     do
         t = mono_us();
     while (t < end);
+    tick_spun10 += (u32)(t - a) / 10;
 }
 
 static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropped (dsfast.log) */
@@ -1072,6 +1116,9 @@ static void write_log(void)
     if (vs_mode)
         log_printf(f, "vsync wake: waits %u, woken at the target by a flip %u, slept and spun %u\n",
                    vs_waits, vs_woke, vs_spun);
+    log_printf(f, "3D on both screens: turns missed %u times, frames put right at the start of a row %u\n", alt_breaks, alt_again);
+    log_printf(f, "wait for the next frame: slept %u ms (%u times until a tick, late %u), looking at the clock %u ms\n",
+               tick_slept10 / 100, tick_n, tick_bad, tick_spun10 / 100);
     if (work_n) {
         /* percentiles from the 1 ms histogram: the frame time that p% of the frames stay under */
         static const u32 pc[4] = { 500, 900, 990, 999 };   /* per mille */
@@ -1497,6 +1544,9 @@ static int alt_mode = 1;
 /* 3: both screens in sight (or the first frames of such a scene): DraStic showed on each screen the 3D of the other one,
    a frame late. Its 3D is waited for before the lines that use it (early3d), as DraStic does without its 3D thread. */
 static int alt_cur, alt_pend, ov_mode = 1, ov_ok, ov_now;
+/* From the first frame in turns on: it used to be from the 4th one, and whenever a game missed a turn (Spirit Tracks' opening)
+   the 3D of the other screen could be seen for a frame. TEST: DSFAST_ALTN=4. */
+static u32 alt_min = 1;
 static u32 alt_run, alt_last_late;
 static u32 alt_pow;                /* the screen of engine A in the frame that begins (POWCNT1, bit 15) */
 static void alt_follow(void *sys)
@@ -1505,12 +1555,18 @@ static void alt_follow(void *sys)
     int last;
     u32 pow = *(unsigned short *)(io + 0x1b344) >> 15, cap = *(u32 *)(io + 0x1b0a4) >> 31, a;
     int h;
-    alt_run = pow != alt_pow && cap ? alt_run + 1 : 0;
+    if (pow != alt_pow && cap)
+        alt_run++;
+    else {
+        alt_breaks += alt_run >= 16;
+        alt_run = 0;
+    }
     alt_pow = pow;
     last = alt_cur;
     alt_cur = 0;
-    if (!alt_mode || alt_run < 4 || CFG(sys, FAST_FORWARD))
+    if (!alt_mode || alt_run < alt_min || CFG(sys, FAST_FORWARD))
         return;
+    alt_again += alt_run < 4;
     h = alt_mode == 2 ? -1 : hidden_screen();          /* TEST: 2, as with both screens in sight */
     if (h < 0 || alt_run < 16) {
         alt_cur = 3;
@@ -2830,6 +2886,12 @@ static void f3d_setup(void)
             f3d_ver = *k == '8' ? 8 : 9;
         f3d_xdraw = f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
+        k = getenv("DSFAST_ALTN");
+        if (k)
+            alt_min = (u32)(k[0] - '0');
+        k = getenv("DSFAST_TICK");
+        if (k)
+            tick_mode = k[0] != '0';
         k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */
         f3d_lit = f3d_ver != 9 ? 0 : k ? *k - '0' : 1;
         if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */
