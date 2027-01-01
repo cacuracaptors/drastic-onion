@@ -1056,7 +1056,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast 1.0\n");
+    log_printf(f, "libdsfast 1.1\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);

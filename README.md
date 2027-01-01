@@ -7,9 +7,9 @@ Since Beta 5.1 the zip also ships an updated build of steward-fu's SDL2 layer (b
 
 Result: full speed with **every frame drawn** in normal scenes and smooth frame pacing.
 
-## Status: 1.0
+## Status: 1.1
 
-This is the first full release. It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
+It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
 (Outrageous-Chef-8029, who also helped find the RC1 fix); the **Mini v2/v3 and Mini Flip are untested**.
 
 Please open an issue with your device, OnionOS/RedOnion version, the games you played and for how long, and
@@ -65,6 +65,8 @@ New functions (1.0), in the System page but for the stylus:
   02097454 00000064
   ```
 - **Second screen in high resolution** (3D page, off unless you turn it on): the other screen in a corner, see-through, over the high-resolution one. It takes 1 to 4 ms per frame: for the lighter games. **Small screen size** (Screen page): 170x128 to 256x192, also for the "Small on big" layout.
+- **Buttons** (Controls page, 1.1): every button but MENU can be changed, L2 and R2 included, and the stylus and the swap of the
+  screens can go on any button, or on none. The menu also opens with the stylus in use.
 - **Overlay**: drawn once per frame instead of twice, less than half the cost in low resolution.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
@@ -225,6 +227,18 @@ All details, with the measurements behind each one, are in the comments at the t
     which a steady 30-fps game or a fixed frameskip never has, so the game went at 60 Hz on a panel of 59.67 and a picture
     stayed 1 or 3 refreshes now and then. Changes of rhythm in 26 s with frameskip fixed at 1: Castlevania 344 -> 54, Ultimate
     Spider-Man 150 -> 42, Mario Kart DS 156 -> 43; Spirit Tracks with the automatic one 80 -> 41.
+
+43. **Shadows in functions of their own** (1.1): they are many and tiny, and the general drawing spent more time getting ready
+    for textures and lights they do not have than on their pixels. Same picture (`DSFAST_SHD=0` turns it off).
+44. **Covered ends of the rows left out** (1.1): 28 already left out whole polygons and rows; now each row that is left is drawn only
+    from where it can be seen to where it can (`DSFAST_CUT=0`).
+45. **Outlines** (edge marking, 1.1): 32 pixels without one are answered with a single question, and painted without looking for it again.
+46. **Upright polygons** (1.1): the depth is asked for 32 pixels ahead, and in full light the colour of the texture goes as it is
+    (`DSFAST_WHITE=0`).
+47. **Waits that sleep** (1.1): with the menu open DraStic kept a whole core busy, now it sleeps; and the wait for the next frame sleeps
+    until the last tick before it instead of looking at the clock (`DSFAST_TICK=0`).
+
+43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
 
 39 to 41 give the same picture as before: `DSFAST_L2X=2`, `DSFAST_K2D=2`, `DSFAST_HID=2` and `DSFAST_SAME=2` do both ways and count
 the differences in `dsfast.log` (none in the 19 to 21 games checked, but for the known one-level difference in the captured

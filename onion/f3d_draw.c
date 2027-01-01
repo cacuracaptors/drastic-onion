@@ -1,6 +1,9 @@
 /* The drawing of the 3D polygons (f3d_v8.h) in a file of its own, so that it can be compiled with GCC -O3 (the Miyoo Mini
    toolchain's GCC 8.3: faster code than clang's here, measured on polygons recorded in GTA Chinatown Wars) while the rest of
    libdsfast stays with clang. Any of the two compilers can build it. */
+#ifndef F3D_LPLD
+#define F3D_LPLD 32          /* upright polygons (f3d_level.h): the depth is asked for this many pixels ahead */
+#endif
 #include <arm_neon.h>
 typedef unsigned char u8;
 typedef unsigned int u32;

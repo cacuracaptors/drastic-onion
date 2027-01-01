@@ -43,7 +43,7 @@ extern uint32_t mmiyoo_keys(void);
 extern uint32_t mmiyoo_press(void);
 extern int dtr_fastforward(uint8_t v);
 
-#define DSM_VERSION "1.0"
+#define DSM_VERSION "1.1"
 
 /* ---- new versions over Wi-Fi: libs/dsfast_update.sh does it and answers in a file (see there) */
 #define UPD_W "/tmp/dsfast_upd"
