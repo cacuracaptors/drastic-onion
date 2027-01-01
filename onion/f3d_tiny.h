@@ -18,9 +18,10 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
                vf = vdupq_n_u32(attr & 0x8000 ? 0x80000000u : 0), any = vdupq_n_u32(0), vmark = vdupq_n_u32(0x40000000);
     int16x4_t wm1 = vdup_n_s16((short)(tw - 1)), hm1 = vdup_n_s16((short)(th - 1)), wb = vdup_n_s16((short)tw), hb = vdup_n_s16((short)th), z4 = vdup_n_s16(0);
     uint8x8_t L0 = vdup_n_u8(63), L1 = L0;
+    u32 l_r = *(const unsigned short *)(edge + 0x420) >> 3 & 255, l_g = *(const unsigned short *)(edge + 0x422) >> 3 & 255, l_b = *(const unsigned short *)(edge + 0x582) >> 3 & 255,
+        arw = (u32)*(const u8 *)(x3 + 0x44) << 24 | 0xffffff, fogw = attr & 0x8000 ? 0x80000000u : 0, done = 0;
     if (kind == 1)
-        L0 = L1 = vreinterpret_u8_u32(vdup_n_u32((*(const unsigned short *)(edge + 0x420) >> 3 & 255) | (*(const unsigned short *)(edge + 0x422) >> 3 & 255) << 8 |
-                                                 (*(const unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24));
+        L0 = L1 = vreinterpret_u8_u32(vdup_n_u32(l_r | l_g << 8 | l_b << 16 | 63u << 24));
     for (r = 0; r < height; r++, color += pitch, depth += pitch, edge += 4) {
         u32 n = *(const unsigned short *)(edge + 1584), x0, k;
         s32 w0, dw;
@@ -35,9 +36,37 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
         dw = *(const s32 *)(edge + 0xb0);
         cp = color + x0;
         dp = depth + x0;
+        if (n == 1) {        /* a third of the rows: the step along the row is 0, nothing for NEON to do */
+            u32 z = *dp & 0xffffff, tx, dv, uv0, duv;
+            s32 u, v, s, tt;
+            if (le ? z < (u32)w0 : z <= (u32)w0)
+                continue;
+            uv0 = *(const u32 *)(edge + 704);
+            duv = *(const u32 *)(edge + 880);
+            u = (((s32)(short)uv0 << 15) + ((short)duv > 0 ? 0x400 : 0)) >> 19;
+            v = (((s32)(short)(uv0 >> 16) << 15) + ((short)(duv >> 16) > 0 ? 0x400 : 0)) >> 19;
+            s = sm == 0 ? (u < 0 ? 0 : u > (s32)tw - 1 ? (s32)tw - 1 : u) : (sm == 2 && (u & tw) ? ~u : u) & (s32)(tw - 1);
+            tt = tm == 0 ? (v < 0 ? 0 : v > (s32)th - 1 ? (s32)th - 1 : v) : (tm == 2 && (v & th) ? ~v : v) & (s32)(th - 1);
+            s += tt * (s32)tw;
+            tx = paletted ? pal[data[s]] : ((const u32 *)data)[s];
+            if (tx <= arw)
+                continue;
+            if (kind) {
+                u32 cr = kind == 1 ? l_r : *(const unsigned short *)(edge + 1056) >> 3 & 255, cg = kind == 1 ? l_g : *(const unsigned short *)(edge + 1058) >> 3 & 255,
+                    cb = kind == 1 ? l_b : *(const unsigned short *)(edge + 1410) >> 3 & 255, a = tx & 255, b = tx >> 8 & 255, c = tx >> 16 & 255;
+                tx = (tx & 0xff000000) | ((cr + a + cr * a) >> 6 & 255) | ((cg + b + cg * b) >> 6 & 255) << 8 | ((cb + c + cb * c) >> 6 & 255) << 16;
+            }
+            dv = (u32)w0 | pid;
+            if (emark && (*(const unsigned short *)(edge + 1760) || *(const unsigned short *)(edge + 1762) == 1))
+                dv = (dv & 0xffffff) | 0x40000000 | pid;
+            *cp = tx | fogw;
+            *dp = dv;
+            done = 1;
+            continue;
+        }
         vw0 = vdupq_n_s32(w0);
         vdw = vdupq_n_s32(dw);
-        if (n > 1) {
+        {
             float w0f = (float)w0, dwf = (float)dw;
             u32 wl = (u32)(dw < 0 ? w0 + dw : w0), ad = (u32)(dw < 0 ? -dw : dw);
             if (n >= 5 && (u64)ad * n <= wl) {
@@ -66,9 +95,7 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
             int16x4_t t, u, v, s, tt;
             uint32x2_t q;
             u32 a[4] __attribute__((aligned(16)));
-            if (n == 1)
-                c = vdupq_n_s32(0);
-            else if (para)
+            if (para)
                 c = vshll_n_s16(vshrn_n_s32(k ? T1 : T, 15), 16);
             else {
                 float32x4_t de = k ? den1 : den, e = vrecpeq_f32(de);
@@ -126,7 +153,7 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
             vst1q_u32(dp + k, vbslq_u32(m, dv, D));
         }
     }
-    return (vgetq_lane_u32(any, 0) | vgetq_lane_u32(any, 1) | vgetq_lane_u32(any, 2) | vgetq_lane_u32(any, 3)) != 0;
+    return done || (vgetq_lane_u32(any, 0) | vgetq_lane_u32(any, 1) | vgetq_lane_u32(any, 2) | vgetq_lane_u32(any, 3)) != 0;
 }
 #define F3D_TINY(name, kind, pitch) \
 static __attribute__((noinline)) int name(u8 *rt, const u8 *edge, const u8 *poly, u32 height, u32 *color, u32 *depth) { return f3d_tiny_(rt, edge, poly, height, color, depth, kind, pitch); }
