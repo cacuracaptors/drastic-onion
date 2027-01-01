@@ -27,7 +27,7 @@ static u32 thread_us(void);
 struct hbox { unsigned short x0, x1, y0, y1; u32 w0, w1; };
 struct hid {
     u8 *rt, *op0;
-    int off, map, lo;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
+    int off, map, lo, any;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
     u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells, moved, held, lists, rows, rout;
     u32 far_[16][32];
     struct hbox bx[HID_MAX];
@@ -159,6 +159,7 @@ static void hid_scan(struct hid *s)
             vst1_lane_u32(&s->far_[y][x], vpmax_u32(p, p), 0);
         }
     }
+    s->any = 1;
     s->cells += (s->dirty_y1 - s->dirty_y0 + 1) * (s->dirty_x1 - s->dirty_x0 + 1);
     s->dirty_y0 = s->dirty_x0 = 99;
     s->dirty_y1 = s->dirty_x1 = 0;
@@ -201,6 +202,13 @@ static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u3
     struct hrow k;
     if (s->rt != rt || !s->map || (*(const u32 *)(poly + 4) & 0x4000) || scan + height > 32u >> lo)
         return 0;
+    if (!s->any) {                           /* nothing covers anything yet (Castlevania: never) */
+        s->rows += height;
+        f3d_rts[q] = rt;
+        f3d_cutp[q] = 0;
+        f3d_hole[q] = 1;
+        return !(flags & 1) && (*(const u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 ? s : 0;
+    }
     hid_kind(&k, flags, a8, lo);
     for (r = 0; r < height; r++) {
         const u8 *e = edge + r * 4;
@@ -270,8 +278,10 @@ static void hid_cover(struct hid *s, const u8 *edge, u32 scan, u32 height, u32 f
         }
         w += 2;
         for (f = s->far_[(scan + r) >> 1]; c < ce; c++)
-            if (f[c] > w)
+            if (f[c] > w) {
                 f[c] = w;
+                s->any = 1;
+            }
     }
 }
 typedef void (*rp4_fn)(u8 *, u8 *, u8 *, u32, u32);
@@ -355,6 +365,7 @@ static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
     s->dirty_y1 = s->dirty_x1 = 0;
     for (i = 0; i < 512; i += 4)
         vst1q_u32(&s->far_[0][0] + i, vdupq_n_u32(0xffffffffu));
+    s->any = 0;
     hid_sort(s, rt, bin);
     s->off = 0;
     s->map = hid_edges;
