@@ -212,11 +212,53 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #include "f3d_v8.h"
 #undef F3D_HOLES
 #undef F3D_LIT
+/* shadows: many and tiny (TrackMania: 450 in a picture, 7 us each), so what the usual function gets ready for each polygon is most of it */
+#undef F3D_HOLES
+#undef F3D_Z
+#undef F3D_W
+#undef F3D_NAME
+#undef F3D_PERSP
+#define F3D_PERSP 5
+#define F3D_EXT
+#define F3D_SHADOW 0
+#define F3D_W 512
+#define F3D_NAME f3d_shadow00
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_SHADOW
+#define F3D_SHADOW 1
+#define F3D_W 512
+#define F3D_NAME f3d_shadow10
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_SHADOW
+#define F3D_SHADOW 0
+#define F3D_W 256
+#define F3D_NAME f3d_shadow01
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_SHADOW
+#define F3D_SHADOW 1
+#define F3D_W 256
+#define F3D_NAME f3d_shadow11
+#include "f3d_v8.h"
+#undef F3D_NAME
+#undef F3D_W
+#undef F3D_SHADOW
+#undef F3D_EXT
 typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
 typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
 HIDDEN f3d_zfn f3d_zpick(int v, int lo) { return v == 8 ? lo ? f3d_z8_lo : f3d_z8 : lo ? f3d_z_lo : f3d_z; }
 HIDDEN f3d_zxfn f3d_zxpick(int v, int lo) { return v == 8 ? lo ? f3d_zx8_lo : f3d_zx8 : lo ? f3d_zx_lo : f3d_zx; }
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
+HIDDEN f3d_xfn f3d_shpick(u8 *poly, int lo)
+{
+    static const f3d_xfn f[2][2] = { { f3d_shadow00, f3d_shadow10 }, { f3d_shadow01, f3d_shadow11 } };
+    return f[lo][(*(u32 *)(poly + 4) & 0x3f000000) != 0];
+}
 HIDDEN f3d_xfn f3d_xhpick(int lo) { return lo ? f3d_ext_hlo : f3d_ext_h; }
 HIDDEN f3d_xfn f3d_xpick_lo(int v) { return v == 8 ? f3d_ext_lo8 : f3d_ext_lo; }
 HIDDEN f3d_xfn f3d_xpick(int v)

@@ -2507,6 +2507,8 @@ static u32 f3d_lit_n, f3d_usual_n;
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
+extern f3d_xfn f3d_shpick(u8 *poly, int lo) __attribute__((visibility("hidden")));
+static int f3d_sh = 1;           /* the shadows in functions of their own. TEST: DSFAST_SHD=0 */
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
 static f3d_fn f3d_draw1;         /* low resolution: rows of 256 */
 static f3d_xfn f3d_xdraw1;
@@ -2599,6 +2601,8 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
         }
         return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
     }
+    if (f3d_sh && (flags & 7) == 5 && ((*(u32 *)(poly + 4) >> 4) & 3) == 3 && f3d_ver != 8)
+        return f3d_shpick(poly, lo)(rt, edge, poly, height, color, depth, 0, 1, ids, 1, flags & 0x30 ? a8 : 0);
     f3d_usual_n++;
     return ext ? (holes && f3d_ver != 8 ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
                : (holes && f3d_ver != 8 ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
@@ -2896,6 +2900,8 @@ static void f3d_setup(void)
         k = getenv("DSFAST_TICK");
         if (k)
             tick_mode = k[0] != '0';
+        if (getenv("DSFAST_SHD"))
+            f3d_sh = 0;
         k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */
         f3d_lit = f3d_ver != 9 ? 0 : k ? *k - '0' : 1;
         if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */

@@ -49,13 +49,25 @@ static void f3d_v8_init(void)
             w_0 = vaddq_s32(vqdmulhq_s32(vdw4, c0), vw0);
 #endif
 /* pass 1a for 8 (4) pixels, from c0, c1 = (s16)t << 16: w, depth test, depth value to write */
+#undef F3D_TS
+#undef F3D_DV
+#ifdef F3D_SHADOW
+#define F3D_TS(x)
+#else
+#define F3D_TS(x) x
+#endif
+#if defined(F3D_SHADOW) && !F3D_SHADOW
+#define F3D_DV(x)
+#else
+#define F3D_DV(x) x
+#endif
 #undef F3D_ROWS
 #define F3D_ROWS(type, name, g) type name[520] __attribute__((aligned(16)))
 #undef F3D_1A_BODY
 #define F3D_1A_BODY \
             int32x4_t w_0, w_1; \
             uint32x4_t db0 = vld1q_u32(dp + k), db1 = vld1q_u32(dp + k + 4), m0, m1, z0, z1; \
-            vst1q_s16(ts + k, vcombine_s16(vshrn_n_s32(c0, 16), vshrn_n_s32(c1, 16))); \
+            F3D_TS(vst1q_s16(ts + k, vcombine_s16(vshrn_n_s32(c0, 16), vshrn_n_s32(c1, 16)));) \
             F3D_DEPTH8 \
             z0 = vandq_u32(db0, m24); \
             z1 = vandq_u32(db1, m24); \
@@ -71,8 +83,8 @@ static void f3d_v8_init(void)
             } \
             rowany = vorrq_u32(rowany, vorrq_u32(m0, m1)); \
             vst1_u8(msk + k, vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m1)))); \
-            vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv)); \
-            vst1q_u32(dv + k + 4, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv));
+            F3D_DV(vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv));) \
+            F3D_DV(vst1q_u32(dv + k + 4, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv));)
 /* the same where t comes from the parabola (almost every pixel), with the test chosen outside the loop: CMP is vcgtq_u32 or vcgeq_u32.
    ((T << 1) & 0xffff0000 == (T >> 15) << 16) */
 #undef F3D_1A_FAST
@@ -88,7 +100,7 @@ static void f3d_v8_init(void)
                 int16x4_t t0 = vshrn_n_s32(T0, 15), t1 = vshrn_n_s32(T1, 15); \
                 int32x4_t c0 = vshll_n_s16(t0, 16), c1 = vshll_n_s16(t1, 16), w_0, w_1; \
                 uint32x4_t z0 = vld1q_u32(dp + k), z1 = vld1q_u32(dp + k + 4), m0, m1; \
-                vst1q_s16(ts + k, vcombine_s16(t0, t1)); \
+                F3D_TS(vst1q_s16(ts + k, vcombine_s16(t0, t1));) \
                 T0 = vaddq_s32(T0, D0); T1 = vaddq_s32(T1, D1); \
                 D0 = vaddq_s32(D0, DD); D1 = vaddq_s32(D1, DD); \
                 F3D_DEPTH8 \
@@ -96,14 +108,14 @@ static void f3d_v8_init(void)
                 m1 = CMP(vandq_u32(z1, m24), vreinterpretq_u32_s32(w_1)); \
                 rowany = vorrq_u32(rowany, vorrq_u32(m0, m1)); \
                 vst1_u8(msk + k, vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m1)))); \
-                vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv)); \
-                vst1q_u32(dv + k + 4, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv)); \
+                F3D_DV(vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv));) \
+                F3D_DV(vst1q_u32(dv + k + 4, vorrq_u32(vreinterpretq_u32_s32(w_1), pidv));) \
             }
 #undef F3D_1A_TAIL
 #define F3D_1A_TAIL \
             int32x4_t w_0; \
             uint32x4_t z0 = vandq_u32(vld1q_u32(dp + k), m24), m0; \
-            vst1_s16(ts + k, vshrn_n_s32(c0, 16)); \
+            F3D_TS(vst1_s16(ts + k, vshrn_n_s32(c0, 16));) \
             F3D_DEPTH4 \
             if (eq) \
                 m0 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vsubq_s32(w_0, vreinterpretq_s32_u32(z0)))), c100); \
@@ -113,7 +125,7 @@ static void f3d_v8_init(void)
                 m0 = vcgtq_u32(z0, vreinterpretq_u32_s32(w_0)); \
             rowany = vorrq_u32(rowany, m0); \
             vst1_lane_u32((u32 *)(msk + k), vreinterpret_u32_u8(vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m0)))), 0); \
-            vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv));
+            F3D_DV(vst1q_u32(dv + k, vorrq_u32(vreinterpretq_u32_s32(w_0), pidv));)
 static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int gour, int alpha, u8 *ids
 #ifdef F3D_EXT
                     , int notex, const u32 *wc   /* no texture (0x0d); one depth for the whole polygon (flags 0x30) */
@@ -126,7 +138,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 #ifndef F3D_EXT
     enum { notex = 0 };
 #endif
-#ifdef F3D_WHITE          /* only for opaque polygons with the light at its full (f3d_is_white) */
+#ifdef F3D_SHADOW         /* only shadows (polygon mode 3): no texture, one colour; 0: the ones that mark (id 0), 1: the ones that are drawn */
+    enum { white = 0, gour_ = 0, alpha_ = 1, notex_ = 1 };
+#define gour gour_
+#define alpha alpha_
+#define notex notex_
+#elif defined(F3D_WHITE)  /* only for opaque polygons with the light at its full (f3d_is_white) */
     enum { white = 1, gour_ = 0, alpha_ = 0 };
 #define gour gour_
 #define alpha alpha_
@@ -164,7 +181,11 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     /* toon and highlight (polygon mode 2): the red of the vertex colour picks one of the 32 colours of the DS's toon
        table (3 planes of 32 bytes here). Toon: that colour instead of the vertex one (render_polygon_toon_load).
        Highlight (DISP3DCNT bit 1): the texture times the red, then that colour added, 63 at most. */
+#ifdef F3D_SHADOW
+    enum { toon = 0, high = 0 };
+#else
     int toon = ((attr >> 4) & 3) == 2, high = toon && (*(u32 *)(f3d_v3dx(rt) + 0x40) & 2);
+#endif
     uint8x8x4_t TR = {{ vdup_n_u8(0) }}, TG = TR, TB = TR;
     uint8x8_t har = vdup_n_u8(0), hag = har, hab = har, v63 = vdup_n_u8(63);
     if (toon) {
@@ -391,9 +412,17 @@ done_1a:
         /* shadows (polygon mode 3): polygons with id 0 only mark, in bit 31 of the depth, the pixels where they fail the
            depth test; the ones with another id are drawn where that mark is, except on their own id
            (render_polygon_stencil_test). The rows' marks are cleared in f3d_flush. */
+#ifdef F3D_SHADOW
+        {
+#else
         if (((attr >> 4) & 3) == 3) {
+#endif
             uint32x4_t top = vdupq_n_u32(0x80000000u), idm = vdupq_n_u32(0x3f000000u);
+#ifdef F3D_SHADOW
+            if (!F3D_SHADOW) {
+#else
             if (!pid) {
+#endif
                 vst1_u8(msk + n, vdup_n_u8(0xff));
                 for (k = 0; k < n; k += 8) {
                     uint8x8_t f = vmvn_u8(vld1_u8(msk + k));
@@ -773,3 +802,4 @@ shaded:
 }
 #undef gour
 #undef alpha
+#undef notex
