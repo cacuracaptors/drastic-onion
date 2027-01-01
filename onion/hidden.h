@@ -195,14 +195,11 @@ extern const unsigned short *f3d_cutp[2] __attribute__((visibility("hidden")));
 static unsigned short hid_cut[2][64];
 static u32 hid_cut_n[2];
 static int hid_cuts = 1;
-static int hid_early = 1;                    /* TEST: DSFAST_NONE=0 */
-static u32 hid_last[2], hid_none_n;      /* rows up to the last one with something to see; 0: the polygon has none */
 static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo)
 {
-    u32 q = hid_st[0].rt != rt, r, out = 0, cuts = 0, last = 0;
+    u32 q = hid_st[0].rt != rt, r, out = 0, cuts = 0;
     struct hid *s = &hid_st[q];
     struct hrow k;
-    hid_last[q] = height;
     if (s->rt != rt || !s->map || (*(const u32 *)(poly + 4) & 0x4000) || scan + height > 32u >> lo)
         return 0;
     if (!s->any) {                           /* nothing covers anything yet (Castlevania: never) */
@@ -225,20 +222,15 @@ static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u3
             s32 d = *(const s32 *)(e + k.step);
             w = *(const u32 *)(e + k.base) + (d < 0 ? (u32)d : 0);
         }
-        if (w <= 0x204) {
-            last = r + 1;
+        if (w <= 0x204)
             continue;
-        }
         w -= 0x204;
         for (c = x0 >> k.sh, ce = (x0 + n - 1) >> k.sh; c <= ce && f[c] < w; c++)
             ;
         if (c > ce) {
             *(unsigned short *)(edge + r * 4 + 1584) = 0;
             out++;
-            continue;
-        }
-        last = r + 1;
-        if (n > 8) {
+        } else if (n > 8) {
             u32 a = c << k.sh > x0 ? ((c << k.sh) - x0) & ~7u : 0, z;
             while (f[ce] < w)
                 ce--;
@@ -251,7 +243,6 @@ static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u3
             }
         }
     }
-    hid_last[q] = last;
     hid_cut_n[q] += cuts;
     s->rows += height;
     s->rout += out;
@@ -440,8 +431,6 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     if (k)
         for (hid_k = 0; *k >= '0' && *k <= '9'; k++)
             hid_k = hid_k * 10 + *k - '0';
-    if (getenv("DSFAST_NONE"))
-        hid_early = 0;
     if (getenv("DSFAST_CUT"))
         hid_cuts = 0;
     hid_st[0].off = hid_st[1].off = 1;
@@ -465,8 +454,8 @@ static void hid_write(void *f)
     const struct hid *a = &hid_st[0], *b = &hid_st[1];
     if (hid_on)
         log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
-                   "rows %u, left out %u, cut %u, polygons left without rows %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
-                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_cut_n[0] + hid_cut_n[1], hid_none_n, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
+                   "rows %u, left out %u, cut %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
+                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_cut_n[0] + hid_cut_n[1], hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
     for (u32 i = 0; i < 8 && i < hid_mism; i++)
         log_printf(f, "  bin %u, pixel %u: colour %08x now %08x, depth %08x now %08x\n", hid_ex[i][0], hid_ex[i][1], hid_ex[i][2], hid_ex[i][3], hid_ex[i][4], hid_ex[i][5]);
 }

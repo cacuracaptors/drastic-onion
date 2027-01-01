@@ -2637,26 +2637,15 @@ static int f3d_kind(u8 *rt, u8 *poly, u32 flags)
 struct hid;
 static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo);
 static void hid_cover(struct hid *s, const u8 *edge, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo);
-static u32 hid_last[2], hid_none_n;
-
 /* all the rows of a polygon, if its kind is drawn here (the same questions as f3d_flush, which also has the test modes) */
 LO_INLINE int f3d_whole(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, u32 a8, const int lo)
 {
     struct hid *s;
-    u32 drawn = height;
     int ext = f3d_xdraw ? f3d_kind(rt, poly, flags) : -1;
     if (ext < 0 || ((*(u32 *)(poly + 4) >> 4) & 3) == 3)
         return 0;
     s = hid_maps ? hid_rows(rt, edge, poly, scan, height, flags, (const u32 *)a8, lo) : 0;
-    if (hid_maps && hid_early) {             /* the rows after the last one in sight; often there is none: nothing to get ready for */
-        drawn = hid_last[hid_st[0].rt != rt];
-        if (!drawn) {
-            __sync_fetch_and_add(&hid_none_n, 1);
-            f3d_cutp[hid_st[0].rt != rt] = 0;
-            return 1;
-        }
-    }
-    if (f3d_go(rt, edge, poly, drawn, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), rt + 0x20000 + (scan << (9 - lo)),
+    if (f3d_go(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), rt + 0x20000 + (scan << (9 - lo)),
                flags, (const u32 *)a8, ext, lo, s != 0) && (*(u32 *)(poly + 4) & 0x8000))
         *(u32 *)(rt + 0x24000 + 0xc) = 1;
     if (hid_maps)
