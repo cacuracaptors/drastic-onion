@@ -29,6 +29,13 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
         float32x4_t den = vdupq_n_f32(0), num = den, den1 = den, num1 = den;
         int para = 0;
         u32 *cp, *dp;
+#ifdef F3D_TAHEAD      /* each row begins in another line of the cache: the ones of a row further down, asked for now */
+        if (r + F3D_TAHEAD < height) {
+            u32 xa = *(const unsigned short *)(edge + 1408 + F3D_TAHEAD * 4);
+            __builtin_prefetch(depth + F3D_TAHEAD * pitch + xa);
+            __builtin_prefetch(color + F3D_TAHEAD * pitch + xa, 1);
+        }
+#endif
         if (!n)
             continue;
         x0 = *(const unsigned short *)(edge + 1408);
