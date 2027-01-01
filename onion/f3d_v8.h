@@ -202,8 +202,8 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     F3D_ROWS(short, ts, 8);
     u8 crb[520] __attribute__((aligned(16))), cgb[520] __attribute__((aligned(16))), cbb[520] __attribute__((aligned(16)));
     u32 r, anyfull = 0;
-    const unsigned short *cut = f3d_cut(rt);     /* hidden.h: of each row, where what can be seen begins and ends (in groups of 8) */
 #ifdef F3D_HOLES
+    const unsigned short *cut = f3d_cut(rt);     /* hidden.h: of each row, where what can be seen begins and ends (in groups of 8) */
     uint8x8_t hole = vdup_n_u8(0);     /* opaque polygons: a pixel in sight without a texel to draw (hidden.h) */
 #endif
     /* The last 8 pixels of a row that ends at the right edge reach into the row below, whose first pixels are read and
@@ -247,12 +247,17 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
         u8 *ip = ids + x0;
         if (!n)
             continue;
+#ifndef F3D_HOLES      /* (the ones drawn with the map of hidden.h: the others would be 3% slower for asking) */
+        enum { kfrom = 0 };
+        const u32 ne = n;
+#else
         u32 kfrom = 0, ne = n;
         if (cut) {
             kfrom = cut[r];
             if (cut[r + 32] < n)
                 ne = cut[r + 32];
         }
+#endif
         if (r == height - 1 && x0 + ((n + 7) & ~7u) > F3D_W) {
             en = n;
             ecp = cp; edp = dp; eip = ip;

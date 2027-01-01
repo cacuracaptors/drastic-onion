@@ -38,7 +38,6 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
     u32 r, anyfull = 0, sn = 0, su = 0, sdu = 0;
     u32 ec[528] __attribute__((aligned(16))), ed[528] __attribute__((aligned(16))), en = 0, *ecp = 0, *edp = 0;
     u8 ei[528] __attribute__((aligned(16))), *eip = 0;
-    const unsigned short *cut = f3d_cut(rt);
     for (r = 0; r < height; r++, color += pitch, depth += pitch, ids += pitch) {
         const u8 *e = edge + r * 4;
         u32 x0 = *(const unsigned short *)(e + 1408), n = *(const unsigned short *)(e + 1584), k, last;
@@ -104,19 +103,7 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
             tt = ~tt & (th - 1);
         row = data + (u32)tt * tw * (paletted ? 1 : 4);
         last = (n - 1) & ~7u;
-        u32 kb = 0, ne = n;
-        if (cut) {                                /* hidden.h: only from where it can be seen to where it can */
-            kb = cut[r];
-            if (cut[r + 32] < n)
-                ne = cut[r + 32];
-            if (emark) {
-                for (k = 0; k < kb; k += 8)
-                    vst1_u8(mk + k, vz8);
-                for (k = ne; k < n; k += 8)
-                    vst1_u8(mk + k, vz8);
-            }
-        }
-        for (k = kb; k < ne; k += 8) {
+        for (k = 0; k < n; k += 8) {
 #ifdef F3D_LPLD
             __builtin_prefetch(dp + k + F3D_LPLD);      /* half the time of this loop was the wait for the depth */
 #endif
