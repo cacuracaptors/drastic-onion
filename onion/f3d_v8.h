@@ -491,6 +491,10 @@ done_1a:
                     __builtin_prefetch(ip + k);
             }
 #endif
+#ifdef F3D_OPLD
+            if (!alpha)
+                __builtin_prefetch(cp + k, 1);     /* (study) the colour that is there, for the groups of which only a part is drawn */
+#endif
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
 #ifndef F3D_LIT             /* (there the colour is worked out where it is used) */
             if (gour) {

@@ -4,6 +4,9 @@
 #ifndef F3D_LPLD
 #define F3D_LPLD 32          /* upright polygons (f3d_level.h): the depth is asked for this many pixels ahead */
 #endif
+#ifndef F3D_DPLD
+#define F3D_DPLD 32          /* the usual polygons: the same */
+#endif
 #include <arm_neon.h>
 typedef unsigned char u8;
 typedef unsigned int u32;
