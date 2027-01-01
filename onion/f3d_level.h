@@ -104,6 +104,9 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
         row = data + (u32)tt * tw * (paletted ? 1 : 4);
         last = (n - 1) & ~7u;
         for (k = 0; k < n; k += 8) {
+#ifdef F3D_LPLD
+            __builtin_prefetch(dp + k + F3D_LPLD);      /* half the time of this loop was the wait for the depth */
+#endif
             uint32x4_t D0 = vld1q_u32(dp + k), D1 = vld1q_u32(dp + k + 4), z0 = vandq_u32(D0, m24), z1 = vandq_u32(D1, m24), m0, m1;
             const unsigned short *s = sc + k;
             uint8x8_t am, ao;

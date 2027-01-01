@@ -73,8 +73,15 @@ static void f3d_v8_init(void)
 /* the same where t comes from the parabola (almost every pixel), with the test chosen outside the loop: CMP is vcgtq_u32 or vcgeq_u32.
    ((T << 1) & 0xffff0000 == (T >> 15) << 16) */
 #undef F3D_1A_FAST
+#undef F3D_DPLDX
+#ifdef F3D_DPLD
+#define F3D_DPLDX __builtin_prefetch(dp + k + F3D_DPLD);
+#else
+#define F3D_DPLDX
+#endif
 #define F3D_1A_FAST(CMP) \
             for (k = 0; k + 4 < n; k += 8) { \
+                F3D_DPLDX \
                 int16x4_t t0 = vshrn_n_s32(T0, 15), t1 = vshrn_n_s32(T1, 15); \
                 int32x4_t c0 = vshll_n_s16(t0, 16), c1 = vshll_n_s16(t1, 16), w_0, w_1; \
                 uint32x4_t z0 = vld1q_u32(dp + k), z1 = vld1q_u32(dp + k + 4), m0, m1; \
