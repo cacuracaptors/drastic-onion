@@ -123,7 +123,12 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
 #ifndef F3D_EXT
     enum { notex = 0 };
 #endif
-#ifdef F3D_WHITE          /* only for opaque polygons with the light at its full (f3d_is_white) */
+#ifdef F3D_TR             /* only translucent polygons with a texture (f3d_trpick): bit 0 several colours of light, bit 1 alpha 31 (holes and */
+    enum { white = 0, gour_ = F3D_TR & 1, alpha_ = 1, notex_ = 0, pa31 = F3D_TR >> 1 };      /* half-clear texels, perhaps opaque ones) */
+#define gour gour_
+#define alpha alpha_
+#define notex notex_
+#elif defined(F3D_WHITE)          /* only for opaque polygons with the light at its full (f3d_is_white) */
     enum { white = 1, gour_ = 0, alpha_ = 0 };
 #define gour gour_
 #define alpha alpha_
@@ -161,7 +166,11 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
     /* toon and highlight (polygon mode 2): the red of the vertex colour picks one of the 32 colours of the DS's toon
        table (3 planes of 32 bytes here). Toon: that colour instead of the vertex one (render_polygon_toon_load).
        Highlight (DISP3DCNT bit 1): the texture times the red, then that colour added, 63 at most. */
+#ifdef F3D_TR
+    const int toon = 0, high = 0;
+#else
     int toon = ((attr >> 4) & 3) == 2, high = toon && (*(u32 *)(f3d_v3dx(rt) + 0x40) & 2);
+#endif
     uint8x8x4_t TR = {{ vdup_n_u8(0) }}, TG = TR, TB = TR;
     uint8x8_t har = vdup_n_u8(0), hag = har, hab = har, v63 = vdup_n_u8(63);
     if (toon) {
@@ -350,7 +359,7 @@ done_1a:
 #endif
         /* pixels past the end of the row: never drawn */
         vst1_u8(msk + n, vdup_n_u8(0));
-#ifdef F3D_EXT
+#if defined(F3D_EXT) && !defined(F3D_TR)
         /* shadows (polygon mode 3): polygons with id 0 only mark, in bit 31 of the depth, the pixels where they fail the
            depth test; the ones with another id are drawn where that mark is, except on their own id
            (render_polygon_stencil_test). The rows' marks are cleared in f3d_flush. */
@@ -418,7 +427,7 @@ done_1a:
         /* pass 1b: texture coordinates and texel addresses (0 where the pixel is hidden) */
         if (!notex || gour) for (k = 0; k < n; k += 8) {
             int16x8_t t = vld1q_s16(ts + k), u, v, s, tt;
-#ifndef F3D_LIT             /* (there the colour is worked out where it is used) */
+#if !defined(F3D_LIT) && !defined(F3D_TR)   /* (there the colour is worked out where it is used) */
             if (gour) {
                 vst1_u8(crb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_s16(vdR, t))), 3));
                 vst1_u8(cgb + k, vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vG0, vqdmulhq_s16(vdG, t))), 3));
@@ -441,6 +450,10 @@ done_1a:
             if (notex)
                 continue;
             uint8x8_t mb = vld1_u8(msk + k);
+#ifdef F3D_TR
+            if (!*(u64 *)(msk + k))       /* (pass 2 leaves these out too) */
+                continue;
+#endif
             int16x8_t m16 = vmovl_s8(vreinterpret_s8_u8(mb));
             uint32x4_t m0 = vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(m16))), m1 = vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(m16)));
             u = vcombine_s16(vshr_n_s16(vshrn_n_s32(vmlal_s16(vU0, vdu, vget_low_s16(t)), 16), 3),
@@ -465,6 +478,29 @@ done_1a:
                                                             vreinterpret_u16_s16(vget_high_s16(tt)), vtw)));
         }
         /* pass 2 */
+#ifdef F3D_TR
+        /* the texels of 8 pixels in sight; all of them clear (a third to three quarters of these groups): done with them, before the
+           light, the blend and what is there already are even read */
+        for (k = 0; k < n; k += 8) {
+            u32 t0, t1, t2, t3, t4, t5, t6, t7;
+            const u32 *a = adr + k;
+            if (!*(u64 *)(msk + k))
+                continue;
+            if (paletted) {
+                t0 = pal[data[a[0]]]; t1 = pal[data[a[1]]]; t2 = pal[data[a[2]]]; t3 = pal[data[a[3]]];
+                t4 = pal[data[a[4]]]; t5 = pal[data[a[5]]]; t6 = pal[data[a[6]]]; t7 = pal[data[a[7]]];
+            } else {
+                const u32 *d = (const u32 *)data;
+                t0 = d[a[0]]; t1 = d[a[1]]; t2 = d[a[2]]; t3 = d[a[3]]; t4 = d[a[4]]; t5 = d[a[5]]; t6 = d[a[6]]; t7 = d[a[7]];
+            }
+            if (!((t0 | t1 | t2 | t3 | t4 | t5 | t6 | t7) >> 24)) {
+                *(u64 *)(msk + k) = 0;
+                continue;
+            }
+            tex[k] = t0; tex[k + 1] = t1; tex[k + 2] = t2; tex[k + 3] = t3;
+            tex[k + 4] = t4; tex[k + 5] = t5; tex[k + 6] = t6; tex[k + 7] = t7;
+        }
+#else
         if (notex) ;
         else if (paletted) {
             for (k = 0; k < n; k += 4) {
@@ -479,7 +515,81 @@ done_1a:
                 tex[k] = d32[a0]; tex[k + 1] = d32[a1]; tex[k + 2] = d32[a2]; tex[k + 3] = d32[a3];
             }
         }
+#endif
         /* pass 3 */
+#ifdef F3D_TR
+        /* as the general one below, with what is known beforehand: the two blend (DISP3DCNT bit 3), a depth is only written where the
+           pixel is opaque (no bit 11), and below alpha 31 none is */
+        {
+            int lit = gour || (vget_lane_u8(vcr, 0) & vget_lane_u8(vcg, 0) & vget_lane_u8(vcb, 0)) != 63;
+            int16x4_t dc = vdup_n_s16(0);
+            if (gour)
+                dc = vset_lane_s16(vget_lane_s16(vget_low_s16(vdB), 0), vset_lane_s16(vget_lane_s16(vget_low_s16(vdG), 0), vget_low_s16(vdR), 1), 2);
+            for (k = 0; k < n; k += 8) {
+                uint8x8x4_t T, C;
+                uint8x8_t ao, am, opq = vz8, I, m2, da, dz, a1, a2, oa;
+                if (!*(u64 *)(msk + k))
+                    continue;
+                T = vld4_u8((u8 *)(tex + k));
+                ao = pa31 ? T.val[3] : vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
+                am = vand_u8(vcgt_u8(ao, varef), vld1_u8(msk + k));
+                I = vld1_u8(ip + k);
+                m2 = vbic_u8(am, vceq_u8(I, vpid8));          /* same translucent id already here: not drawn, unless opaque */
+                if (pa31) {
+                    opq = vceq_u8(ao, v1f);
+                    m2 = vorr_u8(m2, vand_u8(am, opq));
+                }
+                any8 = vorr_u8(any8, am);
+                if (!vget_lane_u64(vreinterpret_u64_u8(m2), 0))
+                    continue;
+                if (gour) {
+                    int16x8_t t = vld1q_s16(ts + k);
+                    vcr = vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vR0, vqdmulhq_lane_s16(t, dc, 0))), 3);
+                    vcg = vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vG0, vqdmulhq_lane_s16(t, dc, 1))), 3);
+                    vcb = vshrn_n_u16(vreinterpretq_u16_s16(vaddq_s16(vB0, vqdmulhq_lane_s16(t, dc, 2))), 3);
+                }
+                if (lit) {
+                    T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
+                    T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
+                    T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
+                }
+                if (pa31 && vget_lane_u64(vreinterpret_u64_u8(vand_u8(m2, opq)), 0) == ~0ull) {
+                    T.val[3] = vorr_u8(ao, vfog);
+                    vst4_u8((u8 *)(cp + k), T);
+                    vst1q_u32(dp + k, vld1q_u32(dv + k));
+                    vst1q_u32(dp + k + 4, vld1q_u32(dv + k + 4));
+                    anyfull = 1;
+                    continue;
+                }
+                C = vld4_u8((u8 *)(cp + k));
+                da = vand_u8(C.val[3], v1f);
+                oa = vmax_u8(ao, da);
+                dz = vceq_u8(da, vz8);
+                a1 = vbsl_u8(dz, v1f, ao);
+                a2 = vbic_u8(vsub_u8(v1f, ao), dz);
+                T.val[0] = vshrn_n_u16(vmlal_u8(vmlal_u8(vmovl_u8(T.val[0]), T.val[0], a1), C.val[0], a2), 5);
+                T.val[1] = vshrn_n_u16(vmlal_u8(vmlal_u8(vmovl_u8(T.val[1]), T.val[1], a1), C.val[1], a2), 5);
+                T.val[2] = vshrn_n_u16(vmlal_u8(vmlal_u8(vmovl_u8(T.val[2]), T.val[2], a1), C.val[2], a2), 5);
+                oa = vorr_u8(oa, vand_u8(pa31 ? vbsl_u8(opq, v80, C.val[3]) : C.val[3], vfog));
+                C.val[0] = vbsl_u8(m2, T.val[0], C.val[0]);
+                C.val[1] = vbsl_u8(m2, T.val[1], C.val[1]);
+                C.val[2] = vbsl_u8(m2, T.val[2], C.val[2]);
+                C.val[3] = vbsl_u8(m2, oa, C.val[3]);
+                vst4_u8((u8 *)(cp + k), C);
+                vst1_u8(ip + k, vbsl_u8(pa31 ? vbic_u8(m2, opq) : m2, vpid8, I));
+                if (pa31) {
+                    uint8x8_t w8 = vand_u8(m2, opq);
+                    int16x8_t w16;
+                    if (!vget_lane_u64(vreinterpret_u64_u8(w8), 0))
+                        continue;
+                    w16 = vmovl_s8(vreinterpret_s8_u8(w8));
+                    vst1q_u32(dp + k, vbslq_u32(vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(w16))), vld1q_u32(dv + k), vld1q_u32(dp + k)));
+                    vst1q_u32(dp + k + 4, vbslq_u32(vreinterpretq_u32_s32(vmovl_s16(vget_high_s16(w16))), vld1q_u32(dv + k + 4), vld1q_u32(dp + k + 4)));
+                }
+            }
+            continue;
+        }
+#endif
         /* textured, opaque and with the light at its full: the colour is the texel's, (63 + T + 63 T) >> 6 == T and (31 + A + 31 A) >> 5
            == A. 82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA */
         if (white) {
@@ -729,3 +839,4 @@ shaded:
 }
 #undef gour
 #undef alpha
+#undef notex

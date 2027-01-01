@@ -137,6 +137,11 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
                 buf[0] = q[s[0]]; buf[1] = q[s[1]]; buf[2] = q[s[2]]; buf[3] = q[s[3]];
                 buf[4] = q[s[4]]; buf[5] = q[s[5]]; buf[6] = q[s[6]]; buf[7] = q[s[7]];
             }
+            if (!((buf[0] | buf[1] | buf[2] | buf[3] | buf[4] | buf[5] | buf[6] | buf[7]) >> 24)) {      /* 8 clear texels: nothing to draw */
+                if (emark)
+                    vst1_u8(mk + k, vz8);
+                continue;
+            }
             T = vld4_u8((const u8 *)buf);
             ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
             am = vand_u8(vcgt_u8(ao, varef), am);
