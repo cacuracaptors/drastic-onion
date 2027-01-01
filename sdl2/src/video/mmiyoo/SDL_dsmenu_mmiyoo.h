@@ -166,22 +166,26 @@ static const uint16_t DM_PCT[] = { 0, 50, 150, 200, 250, 300, 350, 400 };
 /* DraStic's codes of the buttons of the console (dsm_keyn) */
 static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484, 9, 8 };
 /* The stylus is turned on and off here, not by DraStic (SDL_event_mmiyoo.c), but its button is kept with the others, in DraStic's
-   options, so that a game with its own options has its own buttons: in the place of a control nobody uses (touch cursor, press).
-   There 65535 is "never chosen": L2, as always; 65534, none. */
+   options, so that a game with its own options has its own buttons. Those of one game only have the first 18 controls, without the
+   swap of the screens: both are kept in the places of two controls nobody uses (touch cursor, right and press). There 65535 is
+   "never chosen": L2 and R2, as always; 65534, none; if not, the code + 0x8000, which is no key for DraStic. */
 #define DM_NOKEY 0xffffu
-#define K_TOUCH_PRESS 17
+#define K_KEPT(i) ((i) == BTN_STYLUS ? 17 : 16)
 #define K_SWAP 22
 static uint16_t dm_key_get(int i)
 {
     const uint16_t *k = (const uint16_t *)(DS_CFG + C_KEYS);
-    if (i == BTN_STYLUS) return k[K_TOUCH_PRESS] == 0xffff ? 9 : k[K_TOUCH_PRESS] == 0xfffe ? DM_NOKEY : k[K_TOUCH_PRESS];
-    return i == BTN_SWAP ? k[K_SWAP] : k[i];
+    uint16_t v;
+    if (i < N_DSBTN) return k[i];
+    v = k[K_KEPT(i)];
+    return v == 0xffff ? DM_CODE[i] : v & 0x8000 ? (v == 0xfffe ? DM_NOKEY : v & 0x7fff) : DM_CODE[i];
 }
 static void dm_key_set(int i, uint16_t v)
 {
     uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
-    if (i == BTN_STYLUS) k[K_TOUCH_PRESS] = v == 9 ? 0xffff : v == DM_NOKEY ? 0xfffe : v;
-    else k[i == BTN_SWAP ? K_SWAP : i] = v;
+    if (i < N_DSBTN) { k[i] = v; return; }
+    k[K_KEPT(i)] = v == DM_CODE[i] ? 0xffff : v == DM_NOKEY ? 0xfffe : v | 0x8000;
+    if (i == BTN_SWAP) k[K_SWAP] = v;
 }
 static int dm_key_at(uint16_t c)               /* which button of the console; -1: none */
 {
@@ -195,7 +199,9 @@ static int dm_key_at(uint16_t c)               /* which button of the console; -
 int mmiyoo_bound_key(int swap)
 {
     static const signed char my[N_BTN] = { MYKEY_UP, MYKEY_DOWN, MYKEY_LEFT, MYKEY_RIGHT, MYKEY_A, MYKEY_B, MYKEY_X, MYKEY_Y, MYKEY_L1, MYKEY_R1, MYKEY_START, MYKEY_SELECT, MYKEY_L2, MYKEY_R2 };
+    uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
     int at = dm_key_at(dm_key_get(swap ? BTN_SWAP : BTN_STYLUS));
+    if (k[K_SWAP] != dm_key_get(BTN_SWAP)) k[K_SWAP] = dm_key_get(BTN_SWAP);         /* (the options of the game were just read) */
     return at < 0 || DM_KEPT(BTN_STYLUS, at) ? -1 : my[at];
 }
 
