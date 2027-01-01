@@ -15,6 +15,7 @@ static u32 ck_min = 1000, ck_hi, ck_cur, ck_limit, ck_n, ck_m1, ck_m2, ck_s1, ck
 static volatile int ck_low;          /* under the ceiling */
 static int ck_busy;
 static u32 ck_ups, ck_mid, ck_downs, ck_sw_max, ck_fail, ck_seen;
+static int ck_pair;                  /* the game is drawing 30 pictures per second */
 static u64 ck_us[21];                /* time in each clock */
 static s64 ck_t_down, ck_t_change, ck_t_log, ck_wait = 3000000;
 static volatile unsigned short *ck_pll;
@@ -115,6 +116,15 @@ static void ck_frame(u32 work, int whole, int pair)
             ck_go(ck_hi);
         ck_window();
         ck_prev = 0;
+        return;
+    }
+    if (pair != ck_pair) {               /* many games have scenes of 30 and of 60: what was measured in one does not serve the other */
+        ck_pair = pair;
+        if (ck_low)
+            ck_go(ck_hi);
+        ck_window();
+        ck_prev = 0;
+        ck_seen = ck_ups + ck_downs;
         return;
     }
     if (ck_seen != ck_ups + ck_downs) {  /* the clock changed in this frame: it does not say anything */
