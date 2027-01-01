@@ -668,6 +668,9 @@ static u32 thread_us(void);
 static u32 cpu_n, cpu_t0;
 static u64 cpu_us;            /* processor time of the emulation thread, without what it waits */
 static void alt_follow(void *sys);
+static void ck_frame(u32 work, int whole, int pair);
+static u32 ck_menu(u32 chip);
+static void ck_check(void);
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
@@ -683,7 +686,7 @@ void dsfast_system_frame_sync(void *sys)
     copy_setup_late();
     static s64 prev_t;
     if (prev_t && t - prev_t > 200000)   /* a menu or a load, wherever the emulation thread waited for it */
-        mhz_menu = cpu_mhz();    /* the menu's CPU value is set in the chip when it closes: one read per menu */
+        mhz_menu = ck_menu(cpu_mhz());    /* the menu's CPU value is set in the chip when it closes: one read per menu */
     prev_t = t;
     if (counted) {
         count_work((u32)work_us);
@@ -700,6 +703,7 @@ void dsfast_system_frame_sync(void *sys)
         rep_set = F(sys, SKIP_NEXT) = 0;
     frame_sync(sys, work_us);
     alt_follow(sys);
+    ck_frame((u32)work_us, counted && !CFG(sys, FAST_FORWARD), is_30fps);
     hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10;
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
@@ -997,6 +1001,7 @@ static u32 cpu_mhz(void)
     return mhz;
 }
 static u32 mhz_start;
+#include "clock.h"
 
 /* Settings of the SDL layer's menu that it does not save itself (section 15): the CPU clock chosen in its menu
    (set in the chip, read back here) and the screen the stylus is on (nds.pen.pos, MENU+UP/DOWN in stylus mode;
@@ -1086,6 +1091,7 @@ static void write_log(void)
     ar_write(f);
     st_write(f);
     hid_write(f);
+    ck_write(f);
     sm_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
@@ -2103,6 +2109,14 @@ static void hide_setup(void)
     u8 *init = (u8 *)dlsym((void *)0, "SDL_Init");
     const char *noeb = getenv("DSFAST_NO_SKIPEB");
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
+    ck_on = getenv("DSFAST_CLOCK") && getenv("DSFAST_CLOCK")[0] == '1';
+    if (getenv("DSFAST_CLOCKMIN")) {
+        const char *q = getenv("DSFAST_CLOCKMIN");
+        for (ck_min = 0; *q >= '0' && *q <= '9'; q++)
+            ck_min = ck_min * 10 + (u32)(*q - '0');
+        if (ck_min < 800)
+            ck_min = 800;
+    }
     if (nop30 && nop30[0] == '1')
         no_pair30 = 1;
     if (getenv("DSFAST_LATE")) {
@@ -2296,6 +2310,7 @@ static void dsfast_render_bins_4x(u8 *rt)
         bin = __atomic_fetch_add(&dsfast_next_bin, 1, __ATOMIC_RELAXED);
         if (bin >= 12)
             break;
+        ck_check();
         bin = bin_order[bin];
         c = thread_us();
         rt[0x240aa] = (u8)bin;
@@ -3234,6 +3249,7 @@ static void dsfast_gamecard_command(void *card, u32 value)
 }
 static void dsfast_event_scanline_start(void *sys, void *arg)
 {
+    ck_check();
     if (ar_pending && !ar_test_held && (ar_done == ar_job || mono_us() - ar_t0 > 250000)) {
         if (ar_done != ar_job)
             ar_n_forced++;
