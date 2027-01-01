@@ -987,6 +987,7 @@ static void settings_save(void)
 }
 
 static void ar_write(void *f);
+static void st_write(void *f);
 static void hid_write(void *f);
 /* 22. (keep2d.h) */
 static int k2_mode = 1, k2_y = -1, k2_chk;
@@ -1038,6 +1039,7 @@ static void write_log(void)
                    work_hist[0], work_hist[1], work_hist[2], work_hist[3], work_hist[4]);
     }
     ar_write(f);
+    st_write(f);
     hid_write(f);
     sm_write(f);
     if (k2_mode && k2_frames)
@@ -3291,6 +3293,7 @@ __attribute__((constructor)) static void dsfast_init(void)
         hid_setup();
     gl_setup();
     asyncrom_setup();
+    state_setup();
     blur_setup();
     mhz_start = cpu_mhz();
 }
