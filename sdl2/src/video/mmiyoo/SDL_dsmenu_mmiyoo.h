@@ -163,7 +163,41 @@ static int dm_no_cheats(void);
 static const uint8_t DM_MIN[] = { 0, 5, 10, 15, 30 };       /* save by itself: minutes */
 static const uint16_t DM_PCT[] = { 0, 50, 150, 200, 250, 300, 350, 400 };
 /* DraStic's codes for the keys this layer sends, in the order of dsm_btn */
-static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484 };
+/* DraStic's codes of the buttons of the console (dsm_keyn) */
+static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484, 9, 8 };
+/* The stylus is turned on and off here, not by DraStic (SDL_event_mmiyoo.c), but its button is kept with the others, in DraStic's
+   options, so that a game with its own options has its own buttons: in the place of a control nobody uses (touch cursor, press).
+   There 65535 is "never chosen": L2, as always; 65534, none. */
+#define DM_NOKEY 0xffffu
+#define K_TOUCH_PRESS 17
+#define K_SWAP 22
+static uint16_t dm_key_get(int i)
+{
+    const uint16_t *k = (const uint16_t *)(DS_CFG + C_KEYS);
+    if (i == BTN_STYLUS) return k[K_TOUCH_PRESS] == 0xffff ? 9 : k[K_TOUCH_PRESS] == 0xfffe ? DM_NOKEY : k[K_TOUCH_PRESS];
+    return i == BTN_SWAP ? k[K_SWAP] : k[i];
+}
+static void dm_key_set(int i, uint16_t v)
+{
+    uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
+    if (i == BTN_STYLUS) k[K_TOUCH_PRESS] = v == 9 ? 0xffff : v == DM_NOKEY ? 0xfffe : v;
+    else k[i == BTN_SWAP ? K_SWAP : i] = v;
+}
+static int dm_key_at(uint16_t c)               /* which button of the console; -1: none */
+{
+    int i;
+    for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == c) return i;
+    return -1;
+}
+/* not for the stylus nor the swap: the D-pad moves the stylus and A touches; nor SELECT when it is the button of the shortcuts */
+#define DM_KEPT(row, at) ((row) >= N_DSBTN && (((at) >= 0 && (at) <= 4) || ((at) == 11 && nds.hotkey == HOTKEY_BIND_SELECT)))
+/* for SDL_event_mmiyoo.c: the button (MYKEY_...) of the stylus (0) or of the swap (1), -1 for none */
+int mmiyoo_bound_key(int swap)
+{
+    static const signed char my[N_BTN] = { MYKEY_UP, MYKEY_DOWN, MYKEY_LEFT, MYKEY_RIGHT, MYKEY_A, MYKEY_B, MYKEY_X, MYKEY_Y, MYKEY_L1, MYKEY_R1, MYKEY_START, MYKEY_SELECT, MYKEY_L2, MYKEY_R2 };
+    int at = dm_key_at(dm_key_get(swap ? BTN_SWAP : BTN_STYLUS));
+    return at < 0 || DM_KEPT(BTN_STYLUS, at) ? -1 : my[at];
+}
 
 static uint32_t dm_cfg_off(int id)             /* the options that are a plain 0/1 of DraStic */
 {
@@ -317,10 +351,8 @@ static void dsm_v_text(int id, char *o, int n)
     const char *s = NULL;
     o[0] = 0;
     if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {
-        uint16_t c = ((uint16_t *)(DS_CFG + C_KEYS))[id - MI_BTN0];
-        for (i = 0; i < N_BTN; i++)
-            if (DM_CODE[i] == c) s = dsm_btn[i];
-        snprintf(o, n, "%s", dsm_v_tr(s ? s : "None"));
+        i = dm_key_at(dm_key_get(id - MI_BTN0));
+        snprintf(o, n, "%s", dsm_v_tr(i >= 0 ? dsm_keyn[i] : "None"));
         return;
     }
     if (id == MI_USER) {
@@ -408,18 +440,31 @@ static int dsm_v_step(int id, int dir)
     if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {      /* the button that had this key gets the one this had */
         static uint16_t base[N_BTN], last[N_BTN];     /* as they were before this one was changed: the ones passed on the way stay */
         static int whose = -1;
-        uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
-        int i, at = 0;
-        if (whose != id || memcmp(k, last, sizeof(last))) {
-            memcpy(base, k, sizeof(base));
+        uint16_t now[N_BTN], old;
+        int i, j, row = id - MI_BTN0, at, n = row < N_DSBTN ? N_BTN : N_BTN + 1;      /* (the last one: none) */
+        for (i = 0; i < N_BTN; i++) now[i] = dm_key_get(i);
+        if (whose != id || memcmp(now, last, sizeof(last))) {
+            memcpy(base, now, sizeof(base));
             whose = id;
         }
-        for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == k[id - MI_BTN0]) at = i;
-        at = (at + dir + N_BTN) % N_BTN;
-        memcpy(k, base, sizeof(base));
-        for (i = 0; i < N_BTN; i++) if (k[i] == DM_CODE[at]) k[i] = base[id - MI_BTN0];
-        k[id - MI_BTN0] = DM_CODE[at];
-        memcpy(last, k, sizeof(last));
+        at = dm_key_at(now[row]);
+        if (at < 0) at = row < N_DSBTN ? 0 : N_BTN;
+        do at = (at + dir + n) % n; while (DM_KEPT(row, at));
+        memcpy(now, base, sizeof(now));
+        old = base[row];
+        now[row] = at < N_BTN ? DM_CODE[at] : DM_NOKEY;
+        for (i = 0; i < N_BTN; i++)
+            if (i != row && at < N_BTN && base[i] == DM_CODE[at]) {
+                now[i] = DM_KEPT(i, dm_key_at(old)) ? DM_NOKEY : old;
+                if (now[i] == DM_NOKEY && i < N_DSBTN)           /* a DS button is never left without one: the one nobody has */
+                    for (at = 0; at < N_BTN; at++) {
+                        for (j = 0; j < N_BTN && (j == i || now[j] != DM_CODE[at]); j++) ;
+                        if (j == N_BTN) { now[i] = DM_CODE[at]; break; }
+                    }
+                break;
+            }
+        for (i = 0; i < N_BTN; i++) dm_key_set(i, now[i]);
+        for (i = 0; i < N_BTN; i++) last[i] = dm_key_get(i);
         dm_cfg_dirty = 1;
         return 1;
     }
@@ -456,7 +501,7 @@ static void dm_defaults(void)
     if (nds.hres_mode) pre_dis_mode = NDS_DIS_MODE_VH_S0;       /* the layout comes back with the low resolution */
     else nds.dis_mode = NDS_DIS_MODE_VH_S0;
     dm_clock = nds.maxcpu >= 1800 ? 1800 : 1600;
-    for (i = 0; i < N_BTN; i++) ((uint16_t *)(DS_CFG + C_KEYS))[i] = DM_CODE[i];
+    for (i = 0; i < N_BTN; i++) dm_key_set(i, DM_CODE[i]);
     dm_cfg_dirty = 1;
 }
 static int dm_cheat_flip(int k);
@@ -520,7 +565,7 @@ static int dsm_v_action(int id)
         return DR_STAY;
     }
     case MI_BTN_RESET:
-        for (i = 0; i < N_BTN; i++) ((uint16_t *)(DS_CFG + C_KEYS))[i] = DM_CODE[i];
+        for (i = 0; i < N_BTN; i++) dm_key_set(i, DM_CODE[i]);
         dm_cfg_dirty = 1;
         return DR_STAY;
     }

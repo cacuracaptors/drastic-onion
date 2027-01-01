@@ -326,6 +326,9 @@ static int pen_move(int dx, int dy)
     return dx || dy;
 }
 
+#ifdef MMIYOO
+extern int mmiyoo_bound_key(int swap);          /* SDL_dsmenu_mmiyoo.h */
+#endif
 static void release_all_keys(void)
 {
     int cc = 0;
@@ -878,6 +881,24 @@ int EventUpdate(void *data)
                         set_key(MYKEY_QLOAD, 1);
                         set_key(MYKEY_L2, 0);
                     }
+#ifdef MMIYOO
+                    {
+                        /* the button of the stylus (L2, or the one chosen in Controls, Buttons): after the shortcuts, which took
+                           theirs */
+                        int pen = mmiyoo_bound_key(0);
+
+                        if ((pen >= 0) && (evt.keypad.bitmaps & ~was & (1 << pen)) && (nds.menu.enable == 0) && (nds.menu.drastic.enable == 0)) {
+                            evt.mode = (evt.mode == MMIYOO_KEYPAD_MODE) ? MMIYOO_MOUSE_MODE : MMIYOO_KEYPAD_MODE;
+                            set_key(pen, 0);
+
+                            if (evt.mode == MMIYOO_MOUSE_MODE) {
+                                release_all_keys();
+                                sync_mouse_pos = 1;
+                            }
+                            lower_speed = 0;
+                        }
+                    }
+#else
                     else if (evt.keypad.bitmaps & (1 << MYKEY_L2)) {
                         if ((nds.menu.enable == 0) && (nds.menu.drastic.enable == 0)) {
                             evt.mode = (evt.mode == MMIYOO_KEYPAD_MODE) ? MMIYOO_MOUSE_MODE : MMIYOO_KEYPAD_MODE;
@@ -890,6 +911,7 @@ int EventUpdate(void *data)
                             lower_speed = 0;
                         }
                     }
+#endif
 #endif
                 }
             }
@@ -1104,6 +1126,12 @@ void MMIYOO_PumpEvents(_THIS)
                 uint32_t cc = 0;
                 uint32_t bit = 0;
                 uint32_t changed = pre_keypad_bitmaps ^ evt.keypad.bitmaps;
+#ifdef MMIYOO
+                int swap = mmiyoo_bound_key(1);
+                int slow = ((mmiyoo_bound_key(0) == MYKEY_R1) || (swap == MYKEY_R1)) ? MYKEY_L2 : MYKEY_R1;
+#else
+                int swap = MYKEY_R2, slow = MYKEY_R1;
+#endif
 
                 if (changed & (1 << MYKEY_A)) {
                     SDL_SendMouseButton(vid.window, 0, (evt.keypad.bitmaps & (1 << MYKEY_A)) ? SDL_PRESSED : SDL_RELEASED, SDL_BUTTON_LEFT);
@@ -1111,12 +1139,12 @@ void MMIYOO_PumpEvents(_THIS)
 
                 for (cc=0; cc<=MYKEY_LAST_BITS; cc++) {
                     bit = 1 << cc;
-                    if ((cc == MYKEY_FF) || (cc == MYKEY_QSAVE) || (cc == MYKEY_QLOAD) || (cc == MYKEY_EXIT) || (cc == MYKEY_R2)) {
+                    if ((cc == MYKEY_FF) || (cc == MYKEY_QSAVE) || (cc == MYKEY_QLOAD) || (cc == MYKEY_EXIT) || ((int)cc == swap)) {
                         if (changed & bit) {
                             SDL_SendKeyboardKey((evt.keypad.bitmaps & bit) ? SDL_PRESSED : SDL_RELEASED, SDL_GetScancodeFromKey(code[cc]));
                         }
                     }
-                    if (cc == MYKEY_R1) {
+                    if ((int)cc == slow) {
                         if (changed & bit) {
                             lower_speed = (evt.keypad.bitmaps & bit);
                         }

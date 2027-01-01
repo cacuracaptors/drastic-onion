@@ -11,7 +11,7 @@ static void dsm_v_text(int id, char *o, int n)
 {
     static const char *lay[] = { "Big + small", "Big + small 2", "One, 2x", "One, full", "Stacked", "Stacked, big", "Side by side", "Side, big", "Small + big", "Medium + big", "Centred", "Middle", "Book", "Book, turned", "One, 2x", "Full" };
     o[0] = 0;
-    if (id >= MI_BTN0 && id < MI_BTN0 + 12) { snprintf(o, n, "%s", dsm_btn[id - MI_BTN0]); return; }
+    if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) { snprintf(o, n, "%s", dsm_keyn[id - MI_BTN0]); return; }
     switch (id) {
     case MI_SAVE: case MI_LOAD: snprintf(o, n, "Slot %d", V[MI_SAVE]); break;
     case MI_LAYOUT: case MI_ALT: snprintf(o, n, "%s", lay[V[id]]); break;
