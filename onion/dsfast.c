@@ -2546,6 +2546,7 @@ static f3d_zfn f3d_zdraw[2];                 /* depth by Z instead of W; high, l
 static f3d_zxfn f3d_zxdraw[2];
 static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
 extern int f3d_level(u8 *, u8 *, u8 *, u32, u32 *, u32 *, u8 *, const u32 *, int, int, int, int) __attribute__((visibility("hidden")));
+extern int f3d_fulll __attribute__((visibility("hidden")));
 static int f3d_lev = 1;                      /* upright polygons, f3d_level.h. TEST: DSFAST_F3DL=0 off */
 /* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
 /* TEST, DSFAST_LIT=2: every such polygon is also drawn twice in copies, in its own function and in the usual one, and compared */
@@ -2885,6 +2886,7 @@ static void f3d_setup(void)
         return;
     f3d_mode = *e - '0';
     f3d_lev = !(getenv("DSFAST_F3DL") && getenv("DSFAST_F3DL")[0] == '0');
+    f3d_fulll = !(getenv("DSFAST_WHITE") && getenv("DSFAST_WHITE")[0] == '0');
     f3d_chk_on = f3d_mode == 4;
     if (f3d_chk_on && getenv("DSFAST_F3DXS"))
         f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 5;

@@ -21,6 +21,7 @@ int main(int ac,char**av){ u32 it,N=ac>1?atoi(av[1]):20000,bad[4]={0},cnt[4]={0}
     *(u8**)(poly+12)=tc; *(u8**)(tc+12)=pald?tex:(u8*)tex32; *(u32**)(tc+16)=pal; *(unsigned short*)(tc+0x24)=tw;*(unsigned short*)(tc+0x26)=th;tc[0x2e]=pald;
     *(u32*)(v+0x34d040)=rn()&~2u; *(u32*)(v+0x34d044)=(rn()&1)?0:rn()&31; f3d_le_rt[0]=(rn()&1)?rt:0;
     for(k=0;k<512;k++)e32[k]=rn();
+    if(rn()&1)for(k=0;k<3;k++)*(unsigned short*)(edge+(k==0?0x420:k==1?0x422:0x582))=504+(rn()&7);   /* full light */
     { u32 n0=1+rn()%((rn()&3)?40:512),x0=rn()%(513-n0),u0=rn(),du=rn()&0xffff;
     for(k=0;k<h;k++){ u32 n=(rn()%16==0)?0:n0; if(!same){n=1+rn()%300;x0=rn()%(513-n);u0=rn();du=rn()&0xffff;}
       *(u32*)(edge+k*4)=mode==0||mode==2?1+rn()%0xfffffe:wv; *(u32*)(edge+0xb0+k*4)=0; *(u32*)(edge+0x160+k*4)=rn()&0xffffff; *(u32*)(edge+0x210+k*4)=0;
@@ -39,6 +40,6 @@ int main(int ac,char**av){ u32 it,N=ac>1?atoi(av[1]):20000,bad[4]={0},cnt[4]={0}
   printf("%u px, retos recusados %u; diferentes: W %u/%u, W unico %u/%u, Z %u/%u, Z unico %u/%u\n",px,badr,bad[0],cnt[0],bad[1],cnt[1],bad[2],cnt[2],bad[3],cnt[3]);
   { struct timespec a,b; u32 q,n=24,h=16,j; int al; for(al=0;al<2;al++) for(n=16;n<=256;n*=4){ for(k=0;k<512;k++)e32[k]=0; for(k=0;k<h;k++){*(u32*)(edge+k*4)=5000;*(u32*)(edge+704+k*4)=(k*16)<<16;*(u32*)(edge+880+k*4)=n*8;*(unsigned short*)(edge+1408+k*4)=40;*(unsigned short*)(edge+1584+k*4)=n;} 
     *(u32*)(poly+4)=31u<<16; *(unsigned short*)(poly+2)=3; tc[0x2e]=1; *(unsigned short*)(tc+0x24)=128;*(unsigned short*)(tc+0x26)=128;*(u8**)(tc+12)=tex; for(k=0;k<256;k++)pal[k]|=31u<<24; f3d_le_rt[0]=0; *(u32*)(v+0x34d044)=0;*(u32*)(v+0x34d040)=8;
-    for(j=0;j<2;j++){ clock_gettime(1,&a); for(q=0;q<4000;q++){ for(r=0;r<h;r++){d[0][r*512+40]=0xffffff;} *(u32*)(edge)=5000; for(r=0;r<h*512;r+=4)if((r&511)>=40&&(r&511)<40+n)vst1q_u32(d[0]+r,vdupq_n_u32(0xffffff)); if(j)f3d_level(rt,edge,poly,h,c[0],d[0],id[0],0,0,0,al,0);else f3d_draw_v9(rt,edge,poly,h,c[0],d[0],0,al,id[0]); } clock_gettime(1,&b);
-      printf("%s n %u alfa %d: %.1f ns por ponto\n",j?"reto":"v9  ",n,al,((b.tv_sec-a.tv_sec)*1e9+(b.tv_nsec-a.tv_nsec))/4000.0/h/n);} } }
+    for(j=0;j<3;j++){ f3d_fulll=j==2; *(unsigned short*)(edge+0x420)=*(unsigned short*)(edge+0x422)=*(unsigned short*)(edge+0x582)=511; clock_gettime(1,&a); for(q=0;q<4000;q++){ for(r=0;r<h;r++){d[0][r*512+40]=0xffffff;} *(u32*)(edge)=5000; for(r=0;r<h*512;r+=4)if((r&511)>=40&&(r&511)<40+n)vst1q_u32(d[0]+r,vdupq_n_u32(0xffffff)); if(j)f3d_level(rt,edge,poly,h,c[0],d[0],id[0],0,0,0,al,0);else f3d_draw_v9(rt,edge,poly,h,c[0],d[0],0,al,id[0]); } clock_gettime(1,&b);
+      printf("%s n %u alfa %d: %.1f ns por ponto\n",j==2?"luz cheia":j?"reto":"v9  ",n,al,((b.tv_sec-a.tv_sec)*1e9+(b.tv_nsec-a.tv_nsec))/4000.0/h/n);} } }
   return 0; }
