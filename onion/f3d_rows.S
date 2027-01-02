@@ -63,71 +63,10 @@
 #define RC_DATA 48
 #define RC_MODE 56
 #define RC_WB 60
-/* the light: (c + T + c T) >> 6 for the three colours, then the pixels put together again (d16 R, d18 G, d17 B, d19 A) */
-.macro SHADE cr cg cb
-    vaddl.u8    q14, \cr, d16
-    vaddl.u8    q10, \cg, d18
-    vmlal.u8    q14, \cr, d16
-    vmlal.u8    q10, \cg, d18
-    vaddl.u8    q11, \cb, d17
-    vshrn.i16   d16, q14, #6
-    vmlal.u8    q11, \cb, d17
-    vshrn.i16   d18, q10, #6
-    vorr        d19, d19, d30
-    vshrn.i16   d17, q11, #6
-    vzip.8      d18, d19
-    vzip.8      d16, d17
-    vzip.8      q8, q9
-.endm
-/* kind: 0 light at its full, 1 one colour, 2 several; pal: colours from a palette; gen: textures that stop at their edges or are mirrored */
-.macro ROWB name kind pal gen
-    .global \name
-    .hidden \name
-    .type \name, %function
-    .p2align 4
-\name:
-1:  ldrd        r6, r7, [r0, #16]
-    orrs        r12, r6, r7
-    bne         2f
-    sub         r3, r3, #4
-    add         r0, r0, #64
-    cmp         r3, #4
-    add         r1, r1, #32
-    add         r2, r2, #32
-    bge         1b
-    bx          lr
-2:  push        {r4, lr}
-    mov         r12, r4
-    vld1.32     {d4[], d5[]}, [r12]!
-    vld1.32     {d6[], d7[]}, [r12]!
-    vld1.16     {d2, d3}, [r12]!
-    vld1.16     {d8[], d9[]}, [r12]!
-    vld1.16     {d10[], d11[]}, [r12]!
-  .if \kind == 2
-    vld1.16     {d12[], d13[]}, [r12]!
-    vld1.16     {d14[], d15[]}, [r12]!
-    vld1.16     {d24[], d25[]}, [r12]!
-  .elseif \kind == 1
-    vld1.8      {d12[]}, [r12]!
-    vld1.8      {d13[]}, [r12]!
-    vld1.8      {d14[]}, [r12]!
-  .endif
-  .if \kind
-    add         r12, r4, #RC_FOG
-    vld1.8      {d30[]}, [r12]!
-    vld1.8      {d31[]}, [r12]!
-  .else
-    add         r12, r4, #RC_FOGW
-    vld1.32     {d12[], d13[]}, [r12]!
-    vld1.32     {d30[], d31[]}, [r12]!
-  .endif
-    ldrd        r4, r5, [r4, #RC_DATA]
-    b           4f
-    .p2align 4
-3:  ldrd        r6, r7, [r0, #16]
-    orrs        r12, r6, r7
-    beq         8f
-4:  vld1.16     {d0, d1}, [r0 :64]
+/* the texels of 8 pixels (d16-d19), out of t (r0), U0 (q2), V0 (q3), the steps and the width (d2), the sides (q4, q5), the texture (r4)
+   and its palette (r5); d21: what passed the depth test */
+.macro FETCH pal gen
+vld1.16     {d0, d1}, [r0 :64]
     pld         [r1, #64]
     vmull.s16   q8, d0, d2[0]
     vmull.s16   q9, d1, d2[0]
@@ -215,6 +154,72 @@
     vmov        d18, r12, r8
     vldr        d21, [r0, #16]
     vmov        d19, lr, r9
+.endm
+/* the light: (c + T + c T) >> 6 for the three colours, then the pixels put together again (d16 R, d18 G, d17 B, d19 A) */
+.macro SHADE cr cg cb
+    vaddl.u8    q14, \cr, d16
+    vaddl.u8    q10, \cg, d18
+    vmlal.u8    q14, \cr, d16
+    vmlal.u8    q10, \cg, d18
+    vaddl.u8    q11, \cb, d17
+    vshrn.i16   d16, q14, #6
+    vmlal.u8    q11, \cb, d17
+    vshrn.i16   d18, q10, #6
+    vorr        d19, d19, d30
+    vshrn.i16   d17, q11, #6
+    vzip.8      d18, d19
+    vzip.8      d16, d17
+    vzip.8      q8, q9
+.endm
+/* kind: 0 light at its full, 1 one colour, 2 several; pal: colours from a palette; gen: textures that stop at their edges or are mirrored */
+.macro ROWB name kind pal gen
+    .global \name
+    .hidden \name
+    .type \name, %function
+    .p2align 4
+\name:
+1:  ldrd        r6, r7, [r0, #16]
+    orrs        r12, r6, r7
+    bne         2f
+    sub         r3, r3, #4
+    add         r0, r0, #64
+    cmp         r3, #4
+    add         r1, r1, #32
+    add         r2, r2, #32
+    bge         1b
+    bx          lr
+2:  push        {r4, lr}
+    mov         r12, r4
+    vld1.32     {d4[], d5[]}, [r12]!
+    vld1.32     {d6[], d7[]}, [r12]!
+    vld1.16     {d2, d3}, [r12]!
+    vld1.16     {d8[], d9[]}, [r12]!
+    vld1.16     {d10[], d11[]}, [r12]!
+  .if \kind == 2
+    vld1.16     {d12[], d13[]}, [r12]!
+    vld1.16     {d14[], d15[]}, [r12]!
+    vld1.16     {d24[], d25[]}, [r12]!
+  .elseif \kind == 1
+    vld1.8      {d12[]}, [r12]!
+    vld1.8      {d13[]}, [r12]!
+    vld1.8      {d14[]}, [r12]!
+  .endif
+  .if \kind
+    add         r12, r4, #RC_FOG
+    vld1.8      {d30[]}, [r12]!
+    vld1.8      {d31[]}, [r12]!
+  .else
+    add         r12, r4, #RC_FOGW
+    vld1.32     {d12[], d13[]}, [r12]!
+    vld1.32     {d30[], d31[]}, [r12]!
+  .endif
+    ldrd        r4, r5, [r4, #RC_DATA]
+    b           4f
+    .p2align 4
+3:  ldrd        r6, r7, [r0, #16]
+    orrs        r12, r6, r7
+    beq         8f
+4:  FETCH       \pal, \gen
   .if \kind
     vuzp.8      q8, q9                  /* q8 = R B R B..., q9 = G A G A... */
     vuzp.8      d16, d17
@@ -310,4 +315,191 @@
     ROWB f3d_rowb_gp, 2, 1, 0
     ROWB f3d_rowb_g32g, 2, 0, 1
     ROWB f3d_rowb_gpg, 2, 1, 1
+
+/* the same for translucent polygons (blended, the depth only where a pixel is opaque): kind 1 one colour, 2 several. Beyond struct f3d_rc's
+ * first 64 bytes: the colours again as they are used here, and what the blend asks for, 8 bytes each */
+#define RC_PA 64
+#define RC_AREF 72
+#define RC_PID 80
+#define RC_FOG8 88
+#define RC_B0 96
+#define RC_IDK 112
+#define RC_PA31 116
+.macro ROWC name kind pal gen
+    .global \name
+    .hidden \name
+    .type \name, %function
+    .p2align 4
+\name:
+1:  ldrd        r6, r7, [r0, #16]
+    orrs        r12, r6, r7
+    bne         2f
+    sub         r3, r3, #4
+    add         r0, r0, #64
+    cmp         r3, #4
+    add         r1, r1, #32
+    add         r2, r2, #32
+    bge         1b
+    bx          lr
+2:  push        {r4, lr}
+    mov         r12, r4
+    vld1.32     {d4[], d5[]}, [r12]!
+    vld1.32     {d6[], d7[]}, [r12]!
+    vld1.16     {d2, d3}, [r12]!
+    vld1.16     {d8[], d9[]}, [r12]!
+    vld1.16     {d10[], d11[]}, [r12]!
+  .if \kind == 2
+    vld1.16     {d12[], d13[]}, [r12]!
+    vld1.16     {d14[], d15[]}, [r12]!
+  .else
+    vld1.8      {d12[]}, [r12]!
+    vld1.8      {d13[]}, [r12]!
+    vld1.8      {d14[]}, [r12]!
+  .endif
+    vmov.i8     d31, #31
+    ldrd        r4, r5, [r4, #RC_DATA]
+    b           4f
+    .p2align 4
+3:  ldrd        r6, r7, [r0, #16]
+    orrs        r12, r6, r7
+    beq         8f
+4:  FETCH       \pal, \gen
+    ldr         r12, [sp]
+    vuzp.8      q8, q9
+    vldr        d22, [r12, #RC_PA]
+    vuzp.8      d16, d17
+    vldr        d23, [r12, #RC_AREF]
+    vuzp.8      d18, d19
+    vaddl.u8    q12, d22, d19
+    vmlal.u8    q12, d22, d19
+    vshrn.i16   d19, q12, #5            /* its alpha, with the polygon's */
+    vcgt.u8     d20, d19, d23
+    vceq.i8     d22, d19, d31           /* opaque */
+    vand        d20, d20, d21
+    vmov        r6, r7, d20
+    orrs        r8, r6, r7
+    beq         8f
+  .if \kind == 2
+    vldr        d24, [r12, #RC_B0]
+    vmov        d25, d24
+    vqdmulh.s16 q13, q0, d3[0]
+    vqdmulh.s16 q14, q0, d3[1]
+    vqdmulh.s16 q0, q0, d3[2]
+    vadd.i16    q13, q13, q6
+    vadd.i16    q14, q14, q7
+    vadd.i16    q0, q0, q12
+    vshrn.i16   d26, q13, #3
+    vshrn.i16   d27, q14, #3
+    vshrn.i16   d28, q0, #3
+    vaddl.u8    q0, d26, d16
+    vaddl.u8    q12, d27, d18
+    vmlal.u8    q0, d26, d16
+    vmlal.u8    q12, d27, d18
+    vaddl.u8    q15, d28, d17
+    vshrn.i16   d16, q0, #6
+    vmlal.u8    q15, d28, d17
+    vshrn.i16   d18, q12, #6
+    vshrn.i16   d17, q15, #6
+    vmov.i8     d31, #31
+  .else
+    vaddl.u8    q0, d12, d16
+    vaddl.u8    q12, d13, d18
+    vmlal.u8    q0, d12, d16
+    vmlal.u8    q12, d13, d18
+    vaddl.u8    q13, d14, d17
+    vshrn.i16   d16, q0, #6
+    vmlal.u8    q13, d14, d17
+    vshrn.i16   d18, q12, #6
+    vshrn.i16   d17, q13, #6
+  .endif
+    ldrd        r8, r9, [r12, #RC_IDK]  /* r9: the polygon's alpha is 31, so its pixels can be opaque */
+    vldr        d21, [r12, #RC_FOG8]
+    orr         r3, r3, #1
+    cmp         r9, #0
+    beq         5f
+    vand        d23, d20, d22
+    vmov        r6, r7, d23
+    and         r6, r6, r7
+    cmn         r6, #1
+    bne         5f
+    vorr        d19, d19, d21           /* all opaque: stored as they are */
+    vmov        d21, d17
+    vmov        d17, d18
+    vmov        d18, d21
+    add         r12, r0, #32
+    vst4.8      {d16, d17, d18, d19}, [r1]!
+    vld1.64     {d24-d27}, [r12 :64]
+    vst1.32     {d24-d27}, [r2]!
+    b           6f
+5:  add         r8, r8, r1, lsr #2      /* their ids */
+    vld4.8      {d24, d25, d26, d27}, [r1]
+    vand        d23, d27, d31
+    vceq.i8     d28, d23, #0            /* nothing translucent there yet: the colour goes whole */
+    vsub.i8     d30, d31, d19
+    vand        d29, d28, d31
+    vbic        d30, d30, d28
+    vorr        d29, d29, d19
+    vmov.i8     d28, #1
+    vmax.u8     d23, d23, d19
+    vadd.i8     d29, d29, d28
+    vmull.u8    q0, d16, d29
+    vmlal.u8    q0, d24, d30
+    vshrn.i16   d16, q0, #5
+    vmull.u8    q0, d18, d29
+    vmlal.u8    q0, d25, d30
+    vshrn.i16   d18, q0, #5
+    vmull.u8    q0, d17, d29
+    vmlal.u8    q0, d26, d30
+    vld1.8      {d30}, [r8]
+    vshrn.i16   d17, q0, #5
+    vldr        d0, [r12, #RC_PID]
+    vceq.i8     d28, d30, d0
+    vorr        d29, d27, d22
+    vbic        d28, d28, d22
+    vand        d29, d29, d21
+    vbic        d20, d20, d28           /* the same translucent polygon is there already: not again */
+    vorr        d23, d23, d29
+    vbit        d24, d16, d20
+    vbit        d25, d18, d20
+    vbit        d26, d17, d20
+    vbit        d27, d23, d20
+    vbic        d29, d20, d22
+    vst4.8      {d24, d25, d26, d27}, [r1]!
+    vbit        d30, d0, d29
+    vst1.8      {d30}, [r8]
+    cmp         r9, #0
+    addeq       r2, r2, #32
+    beq         6f
+    vand        d20, d20, d22
+    add         r12, r0, #32
+    vmovl.s8    q10, d20
+    vld1.64     {d16-d19}, [r12 :64]
+    vmovl.s16   q11, d21
+    vmovl.s16   q10, d20
+    vld1.32     {d24-d27}, [r2]
+    vbit        q12, q8, q10
+    vbit        q13, q9, q11
+    vst1.32     {d24-d27}, [r2]!
+6:  sub         r3, r3, #4
+    add         r0, r0, #64
+    cmp         r3, #4
+    bge         3b
+    pop         {r4, pc}
+8:  sub         r3, r3, #4
+    add         r0, r0, #64
+    cmp         r3, #4
+    add         r1, r1, #32
+    add         r2, r2, #32
+    bge         3b
+    pop         {r4, pc}
+    .size \name, .-\name
+.endm
+    ROWC f3d_rowc_c32, 1, 0, 0
+    ROWC f3d_rowc_cp, 1, 1, 0
+    ROWC f3d_rowc_c32g, 1, 0, 1
+    ROWC f3d_rowc_cpg, 1, 1, 1
+    ROWC f3d_rowc_g32, 2, 0, 0
+    ROWC f3d_rowc_gp, 2, 1, 0
+    ROWC f3d_rowc_g32g, 2, 0, 1
+    ROWC f3d_rowc_gpg, 2, 1, 1
     .section .note.GNU-stack,"",%progbits

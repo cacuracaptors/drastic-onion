@@ -14,14 +14,18 @@ struct f3d_rc {                          /* (the places are known to f3d_rows.S)
     const u32 *pal;
     u32 mode;                            /* 1 the texture stops at its sides, 2 above and below */
     short wb, hb;                        /* mirrored: its length */
+    u8 pa8[8], aref8[8], pid8[8], fog8[8];   /* the translucent ones */
+    short b0[4];
+    u32 pad1[2], idk, pa31;              /* the ids are at idk + (colour's place) / 4 */
 } __attribute__((aligned(8)));
 struct f3d_rec { short t[8]; u8 m[8], drawn[8]; u32 d[8]; } __attribute__((aligned(64)));
-typedef char f3d_rc_size[sizeof(struct f3d_rc) == 64 ? 1 : -1];
+typedef char f3d_rc_size[sizeof(struct f3d_rc) == 120 ? 1 : -1];
 typedef char f3d_rec_size[sizeof(struct f3d_rec) == 64 ? 1 : -1];
 #define F3D_ALLREGS "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15", "cc", "memory"
 extern void f3d_rowa_gt(void) HIDDEN, f3d_rowa_ge(void) HIDDEN;
 #define F3D_RB(n) extern void n(void) HIDDEN;
 F3D_RB(f3d_rowb_w32) F3D_RB(f3d_rowb_wp) F3D_RB(f3d_rowb_w32g) F3D_RB(f3d_rowb_wpg) F3D_RB(f3d_rowb_c32) F3D_RB(f3d_rowb_cp)
+F3D_RB(f3d_rowc_c32) F3D_RB(f3d_rowc_cp) F3D_RB(f3d_rowc_c32g) F3D_RB(f3d_rowc_cpg) F3D_RB(f3d_rowc_g32) F3D_RB(f3d_rowc_gp) F3D_RB(f3d_rowc_g32g) F3D_RB(f3d_rowc_gpg)
 F3D_RB(f3d_rowb_c32g) F3D_RB(f3d_rowb_cpg) F3D_RB(f3d_rowb_g32) F3D_RB(f3d_rowb_gp) F3D_RB(f3d_rowb_g32g) F3D_RB(f3d_rowb_gpg)
 /* the few rows where w changes so much (or so short) that the step is a division: f3d_v8.h's own way, n pixels from kfrom to ne */
 static __attribute__((noinline)) void f3d_rowa_div(struct f3d_rec *rec, const u32 *dp, s32 w0, s32 dw, u32 n, u32 kfrom, u32 ne, u32 pid, int le)
@@ -64,24 +68,26 @@ static __attribute__((noinline)) void f3d_rowa_div(struct f3d_rec *rec, const u3
     }
 }
 #endif
-static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, const int kind)
+static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, const int kind, const int alpha, u8 *ids)
 {
     typedef void (*rowfn)(void);
-    static const rowfn fb[3][4] = { { f3d_rowb_w32, f3d_rowb_wp, f3d_rowb_w32g, f3d_rowb_wpg }, { f3d_rowb_c32, f3d_rowb_cp, f3d_rowb_c32g, f3d_rowb_cpg },
-                                    { f3d_rowb_g32, f3d_rowb_gp, f3d_rowb_g32g, f3d_rowb_gpg } };
+    static const rowfn fb[5][4] = { { f3d_rowb_w32, f3d_rowb_wp, f3d_rowb_w32g, f3d_rowb_wpg }, { f3d_rowb_c32, f3d_rowb_cp, f3d_rowb_c32g, f3d_rowb_cpg },
+                                    { f3d_rowb_g32, f3d_rowb_gp, f3d_rowb_g32g, f3d_rowb_gpg },
+                                    { f3d_rowc_c32, f3d_rowc_cp, f3d_rowc_c32g, f3d_rowc_cpg }, { f3d_rowc_g32, f3d_rowc_gp, f3d_rowc_g32g, f3d_rowc_gpg } };
     static const s32 kk[4] = { 0, 1, 2, 3 }, kk2[4] = { 0, 1, 4, 9 };
     struct f3d_rec rec[66];
     u32 ec[528] __attribute__((aligned(16))), ed[528] __attribute__((aligned(16))), en = 0, *ecp = 0, *edp = 0;
     struct f3d_rc c;
     const u8 *tc = *(u8 *const *)(poly + 0xc);
     u32 attr = *(const u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, tw = *(const unsigned short *)(tc + 0x24), th = *(const unsigned short *)(tc + 0x26);
-    u32 rep = *(const unsigned short *)(poly + 2) & 15, emark = *(const u32 *)(f3d_v3dx(rt) + 0x40) & 32, r, flags = 0;
-    int le = rt == f3d_le_rt[0] || rt == f3d_le_rt[1];
+    u8 ei[528] __attribute__((aligned(16))), *eip = 0;
+    u32 rep = *(const unsigned short *)(poly + 2) & 15, ctl = *(const u32 *)(f3d_v3dx(rt) + 0x40), emark = alpha ? 0 : ctl & 32, r, flags = 0;
+    int le = alpha ? 0 : rt == f3d_le_rt[0] || rt == f3d_le_rt[1];
     rowfn A = le ? f3d_rowa_ge : f3d_rowa_gt, B;
 #ifdef F3D_HOLES
     const unsigned short *cut = f3d_cut(rt);
 #endif
-    if ((attr & 0x4000) || tw * th > 65536)
+    if ((attr & 0x4000) || tw * th > 65536 || (alpha && ((attr & 0x800) || !(ctl & 8))))
         return -1;
     c.aref = (u8)*(const u32 *)(f3d_v3dx(rt) + 0x44);
     c.arw = (u32)c.aref << 24 | 0xffffff;
@@ -96,14 +102,22 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
     c.pal = *(u32 *const *)(tc + 0x10);
     c.lane[2] = (short)tw;
     c.lane[3] = c.lane[7] = 0;
-    if (kind == 1) {
+    if (alpha) {
+        vst1_u8(c.pa8, vdup_n_u8((u8)((attr >> 16) & 31)));
+        vst1_u8(c.aref8, vdup_n_u8(c.aref));
+        vst1_u8(c.pid8, vdup_n_u8((u8)(pid >> 24)));
+        vst1_u8(c.fog8, vdup_n_u8(c.fog));
+        c.pa31 = ((attr >> 16) & 31) == 31;
+    }
+    if (kind <= 1) {
         c.col.c[0] = (u8)(*(const unsigned short *)(edge + 0x420) >> 3);
         c.col.c[1] = (u8)(*(const unsigned short *)(edge + 0x422) >> 3);
         c.col.c[2] = (u8)(*(const unsigned short *)(edge + 0x582) >> 3);
     }
-    B = fb[kind][(tc[0x2e] != 0) + (rep == 3 ? 0 : 2)];
-    for (r = 0; r < height; r++, color += F3D_W, depth += F3D_W, edge += 4) {
+    B = fb[alpha ? 2 + kind : kind][(tc[0x2e] != 0) + (rep == 3 ? 0 : 2)];
+    for (r = 0; r < height; r++, color += F3D_W, depth += F3D_W, edge += 4, ids += F3D_W) {
         u32 x0 = *(const unsigned short *)(edge + 1408), n = *(const unsigned short *)(edge + 1584), kfrom = 0, ne, *cp, *dp;
+        u8 *ip = ids + x0;
         s32 w0 = *(const s32 *)edge, dw = *(const s32 *)(edge + 0xb0);
         if (r + F3D_AHEAD < height) {
             u32 xa = *(const unsigned short *)(edge + 1408 + F3D_AHEAD * 4);
@@ -132,6 +146,12 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
             for (k = 0; k < n; k += 4) {
                 vst1q_u32(ec + k, vld1q_u32(cp + k));
                 vst1q_u32(ed + k, vld1q_u32(dp + k));
+            }
+            if (alpha) {
+                eip = ip;
+                for (k = 0; k < n; k += 8)
+                    vst1_u8(ei + k, vld1_u8(ip + k));
+                ip = ei;
             }
             cp = ec; dp = ed;
         }
@@ -185,7 +205,11 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
                 c.col.c0[2] = *(const short *)(edge + 1410);
                 *(u32 *)(void *)(c.lane + 4) = *(const u32 *)(edge + 1232);
                 c.lane[6] = *(const short *)(edge + 1586);
+                if (alpha)
+                    vst1_s16(c.b0, vdup_n_s16(c.col.c0[2]));
             }
+            if (alpha)
+                c.idk = (u32)ip - ((u32)cp >> 2);
             r0 = rec;
             r1 = cp + kfrom;
             r2 = dp + kfrom;
@@ -219,6 +243,9 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
             ecp[k] = ec[k];
             edp[k] = ed[k];
         }
+        if (alpha)
+            for (k = 0; k < en; k++)
+                eip[k] = ei[k];
     }
 #ifdef F3D_HOLES
     if (!(flags & 2))

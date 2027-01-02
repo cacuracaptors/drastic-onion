@@ -2552,7 +2552,7 @@ extern f3d_fn f3d_wpick(int v, int lo) __attribute__((visibility("hidden")));
 extern f3d_fn f3d_litpick(int several, int holes, int lo) __attribute__((visibility("hidden")));
 static int f3d_lit;              /* the opaque polygons with a light in functions of their own */
 static u32 f3d_lit_n, f3d_usual_n;
-extern int f3d_fast(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, int) __attribute__((visibility("hidden")));
+extern int f3d_fast(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, int, int, u8 *) __attribute__((visibility("hidden")));
 static int f3d_hand = 1;         /* their rows by hand (f3d_fast.h). TEST: DSFAST_HAND=0 off, 2 check */
 static u32 hand_n, hand_chk, hand_bad;
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
@@ -2630,32 +2630,37 @@ __attribute__((noinline)) static void lit_check(u8 *rt, u8 *edge, u8 *poly, u32 
     free(m);
 }
 /* DSFAST_HAND=2: every such polygon is also drawn twice in copies, by hand and as before, and compared */
-__attribute__((noinline)) static void hand_check(u8 *rt, u8 *edge, u8 *poly, u32 height, const u32 *color, const u32 *depth, u8 *ids, int kind, int holes, const int lo)
+__attribute__((noinline)) static void hand_check(u8 *rt, u8 *edge, u8 *poly, u32 height, const u32 *color, const u32 *depth, const u8 *ids, int kind, int holes, const int lo, int alpha)
 {
-    u32 w = lo ? 256 : 512, n = w * height, i, b = 0, core = rt == f3d_rts[1], was = f3d_hole[core], h0, h1;
-    int r0, r1;
-    u32 *m = (u32 *)malloc((n + 64) * 16);
-    if (!m)
+    u32 w = lo ? 256 : 512, n = w * height, m = n + 64, i, b = 0, core = rt == f3d_rts[1], was = f3d_hole[core], h[2];
+    int r[2];
+    u32 *q = (u32 *)malloc(m * 18);
+    if (!q)
         return;
+    memset(q, 0, m * 18);
     for (i = 0; i < 2; i++) {
-        memcpy(m + (n + 64) * i * 2, color, n * 4);
-        memcpy(m + (n + 64) * (i * 2 + 1), depth, n * 4);
+        u32 *c = q + m * 2 * i, *d = c + m;
+        u8 *id = (u8 *)(q + m * 4) + m * i;
+        memcpy(c, color, n * 4);
+        memcpy(d, depth, n * 4);
+        memcpy(id, ids, n);
+        f3d_hole[core] = 1;
+        r[i] = i ? f3d_fast(rt, edge, poly, height, c, d, kind, holes, lo, alpha, id)
+                 : (alpha ? holes ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw : kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_white[lo])
+                       (rt, edge, poly, height, c, d, kind == 2, alpha, id);
+        h[i] = f3d_hole[core];
     }
-    f3d_hole[core] = 1;
-    r0 = (kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_white[lo])(rt, edge, poly, height, m, m + n + 64, kind == 2, 0, ids);
-    h0 = f3d_hole[core];
-    f3d_hole[core] = 1;
-    r1 = f3d_fast(rt, edge, poly, height, m + (n + 64) * 2, m + (n + 64) * 3, kind, holes, lo);
-    h1 = f3d_hole[core];
     f3d_hole[core] = was;
-    if (r1 >= 0) {
+    if (r[1] >= 0) {
+        for (i = 0; i < m * 2; i++)
+            b += q[i] != q[m * 2 + i];
         for (i = 0; i < n; i++)
-            b += m[i] != m[(n + 64) * 2 + i] || m[n + 64 + i] != m[(n + 64) * 3 + i];
+            b += ((u8 *)(q + m * 4))[i] != ((u8 *)(q + m * 4))[m + i];
         __sync_fetch_and_add(&hand_chk, 1);
-        if (b || !r0 != !r1 || h0 != h1)
+        if (b || !r[0] != !r[1] || h[0] != h[1])
             __sync_fetch_and_add(&hand_bad, 1);
     }
-    free(m);
+    free(q);
 }
 LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
 {
@@ -2677,11 +2682,11 @@ LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *de
         if ((k = f3d_tiny(rt, edge, poly, height, color, depth, gour ? 2 : !white, lo)) >= 0)
             return k;
     }
-    if (!ext && f3d_hand && (flags & 11) == 10 && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && f3d_ver != 8) {
-        int white = !gour && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 && (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8;
+    if (!ext && f3d_hand && (flags & 10) == 10 && f3d_ver != 8 && (alpha || (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000)) {
+        int kind = gour ? 2 : alpha || (*(u32 *)(edge + 0x420) & 0x01f801f8) != 0x01f801f8 || (*(unsigned short *)(edge + 0x582) & 0x1f8) != 0x1f8;
         if (f3d_hand == 2)
-            hand_check(rt, edge, poly, height, color, depth, ids, gour ? 2 : !white, holes, lo);
-        if ((k = f3d_fast(rt, edge, poly, height, color, depth, gour ? 2 : !white, holes, lo)) >= 0) {
+            hand_check(rt, edge, poly, height, color, depth, ids, kind, holes, lo, alpha);
+        if ((k = f3d_fast(rt, edge, poly, height, color, depth, kind, holes, lo, alpha, ids)) >= 0) {
             hand_n++;
             return k;
         }
