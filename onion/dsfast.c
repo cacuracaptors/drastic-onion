@@ -1059,6 +1059,8 @@ static int k2_t2ok;
 extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
+static int cov_on, one_core;
+static u32 cov_n, cov_full, cov_none, cov_px[2];
 static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px;
 static void write_log(void)
 {
@@ -1101,6 +1103,8 @@ static void write_log(void)
     st_write(f);
     hid_write(f);
     ck_write(f);
+    if (cov_n)
+        log_printf(f, "covered: strips %u, all covered %u, nothing %u, pixels covered %u of %u (x64)\n", cov_n, cov_full, cov_none, cov_px[0], cov_px[0] + cov_px[1]);
     sm_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
@@ -2122,6 +2126,8 @@ static void hide_setup(void)
     const char *noeb = getenv("DSFAST_NO_SKIPEB");
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
     ck_setup();
+    cov_on = getenv("DSFAST_COV") != 0;
+    one_core = getenv("DSFAST_ONE") != 0;
     if (getenv("DSFAST_LATE")) {
         char *q = getenv("DSFAST_LATE");
         late_lim = 0;
@@ -2264,6 +2270,20 @@ static void bins_sort(void)                      /* emulation thread, before a n
 static u32 thread_us(void) { struct timespec ts; clock_gettime(3, &ts); return (u32)ts.tv_sec * 1000000u + (u32)ts.tv_nsec / 1000; }
 
 #include "hidden.h"
+/* STUDY: DSFAST_COV=1, how much of each strip do the polygons that write the depth cover? */
+static u32 cov_n, cov_full, cov_none, cov_px[2];
+static void cov_look(u8 *rt)
+{
+    const u32 *d = (const u32 *)(rt + 0x10000);
+    u32 z = *(u32 *)(*(u8 **)(rt + 0x24000) + 0x34d04c) & 0xffffff, i, n = 0;
+    for (i = 0; i < 16384; i++)
+        n += (d[i] & 0xffffff) == z;
+    __sync_fetch_and_add(&cov_n, 1);
+    __sync_fetch_and_add(&cov_full, n == 0);
+    __sync_fetch_and_add(&cov_none, n == 16384);
+    __sync_fetch_and_add(&cov_px[0], (16384 - n) >> 6);
+    __sync_fetch_and_add(&cov_px[1], n >> 6);
+}
 static void sm_draw_bin(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
 {
     if (hid_on == 2)
@@ -2272,6 +2292,8 @@ static void sm_draw_bin(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
         hid_draw(rt, bin, orig, lo);
     else
         orig(rt);
+    if (cov_on && !lo)
+        cov_look(rt);
 }
 static void sm_plain(u8 *rt, u32 bin, void (*orig)(u8 *), int lo) { (void)bin; (void)lo; orig(rt); }     /* one core: as it was, without hidden.h */
 #include "same.h"
@@ -2300,6 +2322,8 @@ static void dsfast_render_bins_4x(u8 *rt)
     rt[0x240ab] = 12; /* __aeabi_idiv(12, 12) == 1 bin per call */
     for (;;) {
         u32 bin, c;
+        if (orig_base && one_core)               /* STUDY: DSFAST_ONE=1, all the strips by one core, to see what sharing the L2 costs */
+            break;
         if (orig_base && !no_gate) {             /* the helper */
             for (;;) {
                 int seq = helper_seq;
