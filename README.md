@@ -237,6 +237,13 @@ All details, with the measurements behind each one, are in the comments at the t
     (`DSFAST_WHITE=0`).
 47. **Waits that sleep** (1.1): with the menu open DraStic kept a whole core busy, now it sleeps; and the wait for the next frame sleeps
     until the last tick before it instead of looking at the clock (`DSFAST_TICK=0`).
+48. **The two DS Zeldas at an even rhythm** (1.1): Phantom Hourglass and Spirit Tracks made a 3D picture after 2, 2, 2, 2 and 3 frames,
+    over and over. With the emulated ARM9 slower they make one every 2 frames, and each frame costs less. Only in these two
+    games, and only while they go like that: scenes at 60 and late pictures get all of it (`onion/arm9.h`, `DSFAST_ARM9=0`).
+49. **Small polygons** (1.1): those up to a few pixels wide have a function of their own, without the work of the wide ones (`DSFAST_TINY=0`).
+50. **Memory asked for ahead** (1.1): the depth and the colour that is already there, a few pixels ahead, and the start of the row after the next.
+51. **Edges of the polygons in one pass** (1.1): DraStic went over each edge five times, writing and reading back in between (`DSFAST_EDGES=0`).
+    A million random polygons against DraStic's own functions: none different (`onion/bench/edges_test.c`).
 
 43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
 
