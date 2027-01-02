@@ -18,6 +18,8 @@ struct f3d_lv {                              /* (the places are known to f3d_row
 } __attribute__((aligned(8)));
 typedef char f3d_lv_size[sizeof(struct f3d_lv) == 64 ? 1 : -1];
 extern u32 f3d_level_row(struct f3d_lv *) HIDDEN;
+extern void f3d_level_line_32(u32 *, const unsigned short *, const void *, const u32 *, u8 *, u32, const u8 *) HIDDEN;
+extern void f3d_level_line_p(u32 *, const unsigned short *, const void *, const u32 *, u8 *, u32, const u8 *) HIDDEN;
 HIDDEN int f3d_fulll = 1;                    /* TEST: DSFAST_WHITE=0 off */
 static int f3d_is_level(const u8 *edge, u32 height, int zmode, int flatz, int wconst)
 {
@@ -44,8 +46,8 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
     uint8x8_t any8 = vdup_n_u8(0), v1f = vdup_n_u8(31), v80 = vdup_n_u8(0x80), vpid8 = vdup_n_u8((u8)(pid >> 24)), vz8 = vdup_n_u8(0);
     uint8x8_t vcr = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x420) >> 3)), vcg = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x422) >> 3)),
               vcb = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x582) >> 3)), vpa = vdup_n_u8((u8)pa);
-    uint8x8_t vc4 = vreinterpret_u8_u32(vdup_n_u32((*(unsigned short *)(edge + 0x420) >> 3 & 255) | (*(unsigned short *)(edge + 0x422) >> 3 & 255) << 8 |
-                                                   (*(unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24));
+    u32 arl = *(u32 *)(f3d_v3dx(rt) + 0x44) & 255;
+    u32 c4[2] __attribute__((aligned(8)));
     uint32x4_t m24 = vdupq_n_u32(0xffffff), c100 = vdupq_n_u32(0x100), vaw = vdupq_n_u32((*(u32 *)(f3d_v3dx(rt) + 0x44) << 24) | 0xffffff),
                vfw = vdupq_n_u32(fog ? 0x80000000u : 0), vow = vdupq_n_u32(0x1effffff);
     static const u8 tail[16] = { 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -57,6 +59,7 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
     s32 stt = -1;
     u32 ec[528] __attribute__((aligned(16))), ed[528] __attribute__((aligned(16))), en = 0, *ecp = 0, *edp = 0;
     u8 ei[528] __attribute__((aligned(16))), *eip = 0;
+    c4[0] = c4[1] = (*(unsigned short *)(edge + 0x420) >> 3 & 255) | (*(unsigned short *)(edge + 0x422) >> 3 & 255) << 8 | (*(unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24;
     lv.alpha = (u32)alpha;
     lv.le = (u32)le;
     lv.any = 0;
@@ -130,7 +133,9 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
         last = (n - 1) & ~7u;
         if (tt != stt) {
             stt = tt;
-            for (k = 0; k < n; k += 8) {
+            if (pa == 31 && arl < 31)            /* (an alpha of 31 always passes the test) */
+                (paletted ? f3d_level_line_p : f3d_level_line_32)(sh, sc, row, pal, cls, (n + 7) >> 3, white ? 0 : (const u8 *)&c4);
+            else for (k = 0; k < n; k += 8) {
                 const unsigned short *s = sc + k;
                 u32 *q = sh + k;
                 uint32x4_t B0, B1;
@@ -143,14 +148,7 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
                     q[0] = t[s[0]]; q[1] = t[s[1]]; q[2] = t[s[2]]; q[3] = t[s[3]];
                     q[4] = t[s[4]]; q[5] = t[s[5]]; q[6] = t[s[6]]; q[7] = t[s[7]];
                 }
-                if (!white && pa == 31) {        /* (the 4 bytes of each pixel together: the alpha, times 63, stays as it is) */
-                    uint8x16_t a = vld1q_u8((const u8 *)q), b = vld1q_u8((const u8 *)(q + 4));
-                    uint8x8_t a0 = vget_low_u8(a), a1 = vget_high_u8(a), b0 = vget_low_u8(b), b1 = vget_high_u8(b);
-                    uint16x8_t x0 = vaddl_u8(a0, vc4), x1 = vaddl_u8(a1, vc4), y0 = vaddl_u8(b0, vc4), y1 = vaddl_u8(b1, vc4);
-                    x0 = vmlal_u8(x0, a0, vc4); x1 = vmlal_u8(x1, a1, vc4); y0 = vmlal_u8(y0, b0, vc4); y1 = vmlal_u8(y1, b1, vc4);
-                    vst1q_u8((u8 *)q, vcombine_u8(vshrn_n_u16(x0, 6), vshrn_n_u16(x1, 6)));
-                    vst1q_u8((u8 *)(q + 4), vcombine_u8(vshrn_n_u16(y0, 6), vshrn_n_u16(y1, 6)));
-                } else if (!white) {
+                if (!white) {
                     uint8x8x4_t T = vld4_u8((const u8 *)q);
                     T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
                     T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);

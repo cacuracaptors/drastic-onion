@@ -333,7 +333,10 @@ f3d_rowset:
     add         lr, r6, #0xb0
     b           3b
 /* the few rows where w changes so much (or so short) that the step is a division (f3d_rowa_div) */
-7:  push        {r1, r2}
+7:  ldr         lr, [r12, #RC_LE]
+    cmp         lr, #2
+    bne         30f
+    push        {r1, r2}                /* (marks of shadows: in C) */
     sub         sp, sp, #24
     ldr         r9, [r12, #RC_PIDW]
     strd        r10, r11, [sp, #4]
@@ -358,6 +361,103 @@ f3d_rowset:
     b           8b
 9:  mov         r3, #0
     pop         {r12, pc}
+/* t = k w0 / (w1 n - k dw), as in f3d_v8.h (the ground of Mario Kart DS: a quarter of its 3D): one Newton step, two in the last 4 pixels */
+30: ldr         r0, [r6]
+    ldr         r3, [r6, #0xb0]
+    vldr        s0, [r6]
+    add         r0, r0, r3
+    vldr        s1, [r6, #0xb0]
+    vmov        d1, r0, r8
+    adr         lr, .Lrg
+    vcvt.f32.s32 q0, q0                 /* w0 dw w1 n */
+    vld1.32     {d16-d19}, [lr :128]    /* 0 ... 7 */
+    vmul.f32    s8, s2, s3
+    vmov.f32    d5, #8.0
+    vmul.f32    d5, d5, d0              /* 8 w0, 8 dw */
+    vdup.32     q10, d4[0]
+    vmov        d6, d0
+    vmov        q11, q10
+    vmls.f32    q10, q8, d6[1]
+    vmls.f32    q11, q9, d6[1]
+    vmul.f32    q12, q8, d6[0]
+    vmul.f32    q13, q9, d6[0]
+    vdup.32     q8, d5[1]
+    vdup.32     q9, d5[0]
+    vmov        q0, q10                 /* q0 q1 the divisors, q2 q3 the dividends, q8 q9 their steps */
+    vmov        q1, q11
+    vmov        q2, q12
+    vmov        q3, q13
+    cmp         r10, #0
+    beq         32f
+    mov         r0, r10
+31: subs        r0, r0, #8              /* (added one by one: the rounding is then the same) */
+    vsub.f32    q0, q0, q8
+    vsub.f32    q1, q1, q8
+    vadd.f32    q2, q2, q9
+    vadd.f32    q3, q3, q9
+    bgt         31b
+32: ldr         lr, [r12, #RC_LE]
+    ldr         r7, [r12, #RC_REC]
+    add         r0, r2, r10, lsl #2
+    sub         r9, r11, r10            /* pixels left */
+    add         r3, r12, #RC_PIDW
+    push        {r4, r5}
+    add         r4, r6, #0xb0
+    cmp         lr, #0
+    bne         35f
+.macro ROWD cmp
+33: vrecpe.f32  q10, q0
+    vrecpe.f32  q11, q1
+    vrecps.f32  q12, q10, q0
+    vrecps.f32  q13, q11, q1
+    cmp         r9, #4
+    vmul.f32    q10, q10, q12
+    vmul.f32    q11, q11, q13
+    bgt         34f
+    vrecps.f32  q12, q10, q0
+    vmul.f32    q10, q10, q12
+34: vsub.f32    q0, q0, q8
+    vmul.f32    q10, q2, q10
+    vsub.f32    q1, q1, q8
+    vmul.f32    q11, q3, q11
+    vadd.f32    q2, q2, q9
+    vcvt.s32.f32 q10, q10, #15
+    vadd.f32    q3, q3, q9
+    vcvt.s32.f32 q11, q11, #15
+    vld1.32     {d28-d31}, [r0]!
+    vmovn.i32   d20, q10
+    vmovn.i32   d21, q11
+    vld1.32     {d22[], d23[]}, [r4]    /* dw */
+    vshll.i16   q12, d20, #16
+    vshll.i16   q13, d21, #16
+    vqdmulh.s32 q12, q12, q11
+    vqdmulh.s32 q13, q13, q11
+    vld1.32     {d22[], d23[]}, [r6]    /* w0 */
+    vbic.i32    q14, #0xff000000
+    vadd.i32    q12, q12, q11
+    vbic.i32    q15, #0xff000000
+    vadd.i32    q13, q13, q11
+    vld1.32     {d22[], d23[]}, [r3]    /* the id */
+    \cmp        q14, q14, q12
+    \cmp        q15, q15, q13
+    vorr        q12, q12, q11
+    vorr        q13, q13, q11
+    vmovn.i32   d28, q14
+    vmovn.i32   d29, q15
+    vmovn.i16   d22, q14
+    subs        r9, r9, #8
+    vst1.64     {d20-d22}, [r7 :64]
+    add         r7, r7, #32
+    vst1.64     {d24-d27}, [r7 :64]!
+    bgt         33b
+    pop         {r4, r5}
+    b           8b
+.endm
+    ROWD        vcgt.u32
+35: ROWD        vcge.u32
+    .p2align 4
+.Lrg:
+    .float 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0
 
 /* What the instructions cost on a Cortex-A7 (measured on the device) decides how this is written: a value taken out of NEON stops everything
  * for 5 cycles and through the memory it does not; vzip / vuzp take 5 or 6 and vst4 16, vtbl only 2; ldrb with lsr #16 3, add + ldrb 2. */
@@ -1388,6 +1488,123 @@ f3d_run_mark:
     SMALL f3d_small_cpg, 1, 1, 1
     SMALL f3d_small_g32g, 2, 0, 1
     SMALL f3d_small_gpg, 2, 1, 1
+/* void f3d_level_line(u32 *sh, const u16 *columns, const void *row, const u32 *pal, u8 *cls, u32 groups, const u8 *light): f3d_level.h, a line of the texture
+ * ready for the rows that use it: the texels, times the light (r g b 63; 0: the light is at its full), and the class of each group of 8. Only for
+ * polygons with alpha 31. _32: colours from the texture, _p: from a palette */
+.macro LVLINE name pal
+    .global \name
+    .hidden \name
+    .type \name, %function
+    .p2align 4
+\name:
+    push        {r0, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    ldr         r12, [sp, #48]
+    vmov.i32    d30, #0
+    cmp         r12, #0
+    beq         1f
+    vld1.32     {d30}, [r12]
+1:  ldrh        r5, [r1, #2]
+    ldrh        r4, [r1], #16
+    ldrh        r6, [r1, #-12]
+    ldrh        r7, [r1, #-10]
+    ldrh        r8, [r1, #-8]
+    ldrh        r9, [r1, #-6]
+    ldrh        r10, [r1, #-4]
+    ldrh        r11, [r1, #-2]
+  .if \pal
+    ldrb        r4, [r2, r4]
+    ldrb        r5, [r2, r5]
+    ldrb        r6, [r2, r6]
+    ldrb        r7, [r2, r7]
+    ldrb        r8, [r2, r8]
+    ldrb        r9, [r2, r9]
+    ldrb        r10, [r2, r10]
+    ldrb        r11, [r2, r11]
+    ldr         r4, [r3, r4, lsl #2]
+    ldr         r5, [r3, r5, lsl #2]
+    ldr         r6, [r3, r6, lsl #2]
+    ldr         r7, [r3, r7, lsl #2]
+    ldr         r8, [r3, r8, lsl #2]
+    ldr         r9, [r3, r9, lsl #2]
+    ldr         r10, [r3, r10, lsl #2]
+    ldr         r11, [r3, r11, lsl #2]
+  .else
+    ldr         r4, [r2, r4, lsl #2]
+    ldr         r5, [r2, r5, lsl #2]
+    ldr         r6, [r2, r6, lsl #2]
+    ldr         r7, [r2, r7, lsl #2]
+    ldr         r8, [r2, r8, lsl #2]
+    ldr         r9, [r2, r9, lsl #2]
+    ldr         r10, [r2, r10, lsl #2]
+    ldr         r11, [r2, r11, lsl #2]
+  .endif
+    and         r12, r4, r5
+    orr         lr, r4, r5
+    and         r12, r12, r6
+    orr         lr, lr, r6
+    and         r12, r12, r7
+    orr         lr, lr, r7
+    and         r12, r12, r8
+    orr         lr, lr, r8
+    and         r12, r12, r9
+    orr         lr, lr, r9
+    and         r12, r12, r10
+    orr         lr, lr, r10
+    and         r12, r12, r11
+    orr         lr, lr, r11
+    mvn         r12, r12
+    tst         lr, #0x1f000000
+    ldr         lr, [sp, #40]
+    beq         3f                      /* no alpha in any: nothing to draw */
+    tst         r12, #0x1f000000
+    moveq       r12, #3                 /* all opaque */
+    movne       r12, #2
+    strb        r12, [lr], #1
+    str         lr, [sp, #40]
+    ldr         r12, [sp, #48]
+    cmp         r12, #0
+    beq         2f
+    vmov        d16, r4, r5
+    vmov        d17, r6, r7
+    vmov        d18, r8, r9
+    vmov        d19, r10, r11
+    vaddl.u8    q10, d16, d30
+    vaddl.u8    q11, d17, d30
+    vaddl.u8    q12, d18, d30
+    vaddl.u8    q13, d19, d30
+    vmlal.u8    q10, d16, d30
+    vmlal.u8    q11, d17, d30
+    vmlal.u8    q12, d18, d30
+    vmlal.u8    q13, d19, d30
+    vshrn.i16   d16, q10, #6
+    vshrn.i16   d17, q11, #6
+    vshrn.i16   d18, q12, #6
+    vshrn.i16   d19, q13, #6
+    vst1.32     {d16-d19}, [r0]!
+    ldr         r12, [sp, #44]
+    subs        r12, r12, #1
+    str         r12, [sp, #44]
+    bgt         1b
+    pop         {r0, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+2:  stm         r0!, {r4, r5, r6, r7, r8, r9, r10, r11}
+    ldr         r12, [sp, #44]
+    subs        r12, r12, #1
+    str         r12, [sp, #44]
+    bgt         1b
+    pop         {r0, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+3:  mov         r12, #1
+    strb        r12, [lr], #1
+    str         lr, [sp, #40]
+    add         r0, r0, #32
+    ldr         r12, [sp, #44]
+    subs        r12, r12, #1
+    str         r12, [sp, #44]
+    bgt         1b
+    pop         {r0, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+    .size \name, .-\name
+.endm
+    LVLINE f3d_level_line_32, 0
+    LVLINE f3d_level_line_p, 1
 /* in the place of f3d_rowset: a row by f3d_row_c (depth by Z, or one depth for the whole polygon) */
     .global f3d_rowset_c
     .hidden f3d_rowset_c
