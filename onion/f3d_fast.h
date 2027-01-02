@@ -147,6 +147,9 @@ HIDDEN u32 f3d_row_c(struct f3d_rc *c)
                 D1 = vaddq_s32(D0, vshrq_n_s32(DD, 1));
                 T0 = vshlq_n_s32(T0, 1); T1 = vshlq_n_s32(T1, 1); D0 = vshlq_n_s32(D0, 1); D1 = vshlq_n_s32(D1, 1); DD = vshlq_n_s32(DD, 1);
                 mode = 0;
+            } else if (F3D_CUBIC(n, ad, wl)) {
+                f3d_cubic(w0f, dwf, n, kfrom, &T0, &D0, &T1, &D1);
+                mode = 2;
             } else {
                 float nw = (float)(s32)(w0 + dw) * (float)(s32)n;
                 float32x4_t ka = vld1q_f32(k0), kb = vld1q_f32(k0 + 4);
@@ -173,6 +176,11 @@ HIDDEN u32 f3d_row_c(struct f3d_rc *c)
                 c1 = vandq_s32(T1, hi16);
                 T0 = vaddq_s32(T0, D0); T1 = vaddq_s32(T1, D1);
                 D0 = vaddq_s32(D0, DD); D1 = vaddq_s32(D1, DD);
+            } else if (mode == 2) {                  /* T0, and its differences D0, T1, D1 */
+                c0 = vandq_s32(vshlq_n_s32(T0, 1), hi16);
+                T0 = vaddq_s32(T0, D0); D0 = vaddq_s32(D0, T1); T1 = vaddq_s32(T1, D1);
+                c1 = vandq_s32(vshlq_n_s32(T0, 1), hi16);
+                T0 = vaddq_s32(T0, D0); D0 = vaddq_s32(D0, T1); T1 = vaddq_s32(T1, D1);
             } else {
                 float32x4_t e0 = vrecpeq_f32(den0), e1 = vrecpeq_f32(den1);
                 e0 = vmulq_f32(e0, vrecpsq_f32(e0, den0));

@@ -153,16 +153,24 @@ f3d_rowset:
     vorr        q3, q3, q9              /* the id of the polygon goes along with w, and takes the place of the top byte of what is there */
     cmp         r3, #0
     bne         5f
-.macro ROWA cmp
+.macro ROWA cmp cub=0
 4:  vshrn.i32   d20, q0, #15
     pld         [r0, #128]
     vadd.i32    q0, q0, q1
     vld1.32     {d28-d31}, [r0]!
     vadd.i32    q1, q1, q2
+  .if \cub
+    vadd.i32    d4, d4, d19
+    vadd.i32    d5, d5, d19
+  .endif
     vshll.i16   q12, d20, #16
     vshrn.i32   d21, q0, #15
     vadd.i32    q0, q0, q1
     vadd.i32    q1, q1, q2
+  .if \cub
+    vadd.i32    d4, d4, d19
+    vadd.i32    d5, d5, d19
+  .endif
     vbit        d28, d18, d23
     vqdmulh.s32 q12, q12, q8
     vbit        d29, d18, d23
@@ -335,7 +343,7 @@ f3d_rowset:
 /* the few rows where w changes so much (or so short) that the step is a division (f3d_rowa_div) */
 7:  ldr         lr, [r12, #RC_LE]
     cmp         lr, #2
-    bne         30f
+    bne         70f
     push        {r1, r2}                /* (marks of shadows: in C) */
     sub         sp, sp, #24
     ldr         r9, [r12, #RC_PIDW]
@@ -361,6 +369,103 @@ f3d_rowset:
     b           8b
 9:  mov         r3, #0
     pop         {r12, pc}
+/* where w changes up to a quarter (an eighth in long rows): the cubic of f3d_v8.h, the same operations in the same order. s7: dw / (w in the middle) */
+70: sub         r9, r8, #9
+    lsl         lr, r7, #2
+    cmp         r9, #248
+    bhs         30f
+    cmp         r8, #64
+    lslhi       lr, r7, #3
+    cmp         lr, r0
+    bhi         30f
+    ldr         r0, [r12, #RC_INV]
+    adr         lr, .Lrq
+    vldr        s10, .Lrq + 96
+    vmul.f32    s9, s7, s7
+    add         r0, r0, r8, lsl #2
+    vldm        lr, {d16-d27}           /* 0...7, their squares and cubes */
+    vldr        s8, [r0]                /* 1 / n */
+    vmov.f32    s11, s7
+    vmul.f32    s9, s9, s10
+    vldr        s10, .Lrq + 100
+    vmul.f32    s14, s8, s8
+    vfma.f32    s11, s7, s9             /* G */
+    vldr        s6, .Lrq + 104
+    vmov.f32    s13, s11
+    vmul.f32    s12, s11, s7            /* b */
+    vfms.f32    s13, s12, s2            /* a */
+    vmul.f32    s4, s12, s8
+    vsub.f32    s0, s3, s13
+    vsub.f32    s1, s13, s12
+    vmul.f32    s4, s4, s14             /* C */
+    vmul.f32    s0, s0, s8              /* A */
+    vmul.f32    s1, s1, s14             /* B */
+    vmul.f32    s5, s4, s10             /* 96 C */
+    vmov.f32    s12, #4.0
+    vmul.f32    s15, s1, s6
+    vmul.f32    s6, s5, s12             /* 384 C: the third difference */
+    vmul.f32    q14, q8, d0[0]
+    vfma.f32    s15, s5, s12            /* 32 B + 384 C: the second one, at 0 */
+    vmul.f32    q15, q9, d0[0]
+    vmla.f32    q14, q10, d0[1]
+    vmla.f32    q15, q11, d0[1]
+    vdup.32     q11, d7[1]
+    vmla.f32    q14, q12, d2[0]
+    vmla.f32    q15, q13, d2[0]
+    vmla.f32    q11, q8, d2[1]
+    vdup.32     q12, d3[0]
+    vcvt.s32.f32 q0, q14, #30           /* t, its first and second differences, in steps of 4 */
+    vcvt.s32.f32 q1, q15, #30
+    vcvt.s32.f32 q2, q11, #30
+    vcvt.s32.f32 q12, q12, #30
+    cmp         r10, #0
+    vsub.i32    q1, q1, q0
+    beq         71f
+    lsr         r3, r10, #2             /* m steps further on, the same as adding m times */
+    movw        r0, #0xaaab
+    sub         r9, r3, #1
+    movt        r0, #0xaaaa             /* (1 / 3 of a multiple of 3) */
+    mul         r9, r9, r3
+    sub         r7, r3, #2
+    lsr         r9, r9, #1
+    mul         r7, r7, r9
+    vdup.32     q13, r3
+    mul         r7, r7, r0
+    vdup.32     q14, r9
+    vmla.i32    q0, q1, q13
+    vdup.32     q15, r7
+    vmla.i32    q0, q2, q14
+    vmla.i32    q1, q2, q13
+    vmla.i32    q0, q12, q15
+    vmla.i32    q1, q12, q14
+    vmla.i32    q2, q12, q13
+71: add         lr, r6, #0xb0
+    vld1.32     {d6[], d7[]}, [r6]
+    sub         r9, r11, r10
+    vld1.32     {d16[], d17[]}, [lr]
+    add         lr, r12, #RC_PIDW
+    ldr         r3, [r12, #RC_LE]
+    add         r9, r9, #7
+    vld1.32     {d18[]}, [lr]
+    ldr         r7, [r12, #RC_REC]
+    add         r0, r2, r10, lsl #2
+    vmov        d19, d24
+    lsr         r9, r9, #3
+    vmov.i32    d23, #0xff000000
+    vorr        d6, d6, d18
+    vorr        d7, d7, d18
+    cmp         r3, #0
+    bne         72f
+    ROWA        vcgt.u32, 1
+    b           8b
+72: ROWA        vcge.u32, 1
+    b           8b
+    .p2align 4
+.Lrq:
+    .float 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0
+    .float 0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 36.0, 49.0
+    .float 0.0, 1.0, 8.0, 27.0, 64.0, 125.0, 216.0, 343.0
+    .float 0.0429, 96.0, 32.0, 0.0
 /* t = k w0 / (w1 n - k dw), as in f3d_v8.h (the ground of Mario Kart DS: a quarter of its 3D): one Newton step, two in the last 4 pixels */
 30: ldr         r0, [r6]
     ldr         r3, [r6, #0xb0]

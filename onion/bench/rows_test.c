@@ -121,7 +121,7 @@ int main(int ac, char **av)
                 n = Wt[i]; h = Ht[i]; rep = 60000 / (n * h) + 1;
                 if (z && i > 6) continue;
                 for (k = 0; k < h; k++) {
-                    *(s32 *)(edge + k * 4) = 0x100000; *(s32 *)(edge + 0xb0 + k * 4) = 0x800;
+                    *(s32 *)(edge + k * 4) = 0x100000; *(s32 *)(edge + 0xb0 + k * 4) = getenv("DW") ? (s32)strtol(getenv("DW"), 0, 0) : 0x800;
                     *(unsigned short *)(edge + 1408 + k * 4) = 40 + k; *(unsigned short *)(edge + 1584 + k * 4) = n;
                     *(u32 *)(edge + 704 + k * 4) = k * 16 << 16; *(u32 *)(edge + 880 + k * 4) = n * 6 | n << 16;
                     *(u32 *)(edge + 1056 + k * 4) = 300 | 200 << 16; *(u32 *)(edge + 1232 + k * 4) = 100 | 50 << 16;
@@ -153,6 +153,7 @@ int main(int ac, char **av)
         *(unsigned short *)(tc + 0x24) = *(unsigned short *)(tc + 0x26) = 64;
         *(u32 *)(v + 0x34d040) = 8;
         for (al = 0; al < 3; al++) for (hid = 0; hid < 2; hid++) for (p = 0; p < 2; p++) for (kind = al > 0; kind < 3; kind++) for (w = 0; w < 5; w++) {
+            if (getenv("DW") && (al || hid || p || kind != 1)) continue;       /* DW: how much w changes along the row */
             double best[2] = { 1e18, 1e18 };
             u32 n = W[w], h = 22, rep = 100000 / (n * h) + 1;
             *(const u8 **)(tc + 12) = p ? tex : (u8 *)tex32;
