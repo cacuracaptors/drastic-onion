@@ -15,12 +15,13 @@ static int es_hold, es_level, es_good;
 static u8 *es_v;
 static u32 es_regs[64];
 static s64 es_t;
-static u32 *es_look(u32 *o, const u8 *v)       /* the registers that the 3D is drawn with: fog, edges, toon; control, alpha, fog's colour */
+static u32 *es_look(u32 *o, const u8 *v)       /* the registers that the 3D is drawn with: fog, edges, toon; control, fog's colour and offset (the words between
+                                                  them belong to the commands on their way: they change all the time and nobody draws with them) */
 {
-    static const unsigned short part[4][2] = { { 0x9960, 0x20 }, { 0x99a0, 0x78 }, { 0x9a50, 0x14 }, { 0x9a6c, 0x10 } };
+    static const unsigned short part[5][2] = { { 0x9960, 0x20 }, { 0x99a0, 0x78 }, { 0x9a50, 4 }, { 0x9a64, 4 }, { 0x9a70, 4 } };
     const u8 *g = v + V3D_GEO;
     u32 i, k;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 5; i++)
         for (k = 0; k < part[i][1]; k += 4)
             *o++ = *(const u32 *)(g + part[i][0] + k);
     return o;

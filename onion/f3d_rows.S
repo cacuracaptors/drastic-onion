@@ -529,6 +529,7 @@ f3d_rowset:
     vcvt.s32.f32 q10, q10, #15
     vadd.f32    q3, q3, q9
     vcvt.s32.f32 q11, q11, #15
+    pld         [r0, #128]
     vld1.32     {d28-d31}, [r0]!
     vmovn.i32   d20, q10
     vmovn.i32   d21, q11
