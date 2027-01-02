@@ -1060,6 +1060,7 @@ extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
 static int cov_on, one_core;
+static void half_write(void *f);
 static u32 cov_n, cov_full, cov_none, cov_px[2];
 static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px;
 static void write_log(void)
@@ -1103,6 +1104,7 @@ static void write_log(void)
     st_write(f);
     hid_write(f);
     ck_write(f);
+    half_write(f);
     if (cov_n)
         log_printf(f, "covered: strips %u, all covered %u, nothing %u, pixels covered %u of %u (x64)\n", cov_n, cov_full, cov_none, cov_px[0], cov_px[0] + cov_px[1]);
     sm_write(f);
@@ -2269,6 +2271,8 @@ static void bins_sort(void)                      /* emulation thread, before a n
 }
 static u32 thread_us(void) { struct timespec ts; clock_gettime(3, &ts); return (u32)ts.tv_sec * 1000000u + (u32)ts.tv_nsec / 1000; }
 
+static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *), int lo);
+#include "half.h"
 #include "hidden.h"
 /* STUDY: DSFAST_COV=1, how much of each strip do the polygons that write the depth cover? */
 static u32 cov_n, cov_full, cov_none, cov_px[2];
@@ -2286,7 +2290,9 @@ static void cov_look(u8 *rt)
 }
 static void sm_draw_bin(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
 {
-    if (hid_on == 2)
+    if (half_mode && hid_on && !lo)
+        half_draw(rt, bin, orig);
+    else if (hid_on == 2)
         hid_check(rt, bin, orig, lo);
     else if (hid_on)
         hid_draw(rt, bin, orig, lo);
@@ -2876,8 +2882,12 @@ static void gl_setup(void)
    (their marks are kept per piece).  TEST: DSFAST_F3DW=0 off. */
 #define FN_SETUP_4X 0x080702a0u
 static u32 su4_tramp[4] __attribute__((aligned(16)));
+static int half_mode;
+static inline u32 half_cut(const u8 *rt, u8 **edge, u32 *scan, u32 height);
 static void f3d_rows(u8 *rt, u8 *edge, u8 *poly, u8 *buf, u32 scan, u32 height, u32 flags, u32 a8)
 {
+    if (half_mode && !(height = half_cut(rt, &edge, &scan, height)))
+        return;
     if (f3d_mode == 3 && height && ((*(u32 *)(poly + 4) >> 4) & 3) != 3) {
         if (f3d_whole(rt, edge, poly, scan, height, flags, a8, 0))
             return;
@@ -3483,6 +3493,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     f3d_setup();
     if (steal3d_on)
         hid_setup();
+        half_setup();
     gl_setup();
     asyncrom_setup();
     state_setup();

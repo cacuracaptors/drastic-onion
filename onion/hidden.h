@@ -332,7 +332,7 @@ draw:
 out:
     ((rp4_fn)(void *)(lo ? hid1_tramp : hid_tramp))(rt, poly, verts, min_y, max_y);
 }
-static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 y0, u32 y1) { hid_polygon(rt, poly, verts, y0, y1, 0); }
+static void hid_render_polygon_4x(u8 *rt, u8 *poly, u8 *verts, u32 y0, u32 y1) { if (half_mode && half_out(rt, poly, verts, y0)) return; hid_polygon(rt, poly, verts, y0, y1, 0); }
 static void hid_render_polygon_1x(u8 *rt, u8 *poly, u8 *verts, u32 y0, u32 y1) { hid_polygon(rt, poly, verts, y0, y1, 1); }
 static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
 {
