@@ -49,6 +49,8 @@
     .word 0, 1, 2, 3
     .word 0, 1, 4, 9
     .word 16, 24, 32, 40
+.Lrf:
+    .float 0.0, 1.0, 2.0, 3.0
 .Lrh:
     .float 0.5, 1.0
 .Lrt:
@@ -57,32 +59,41 @@
 f3d_rowset:
     push        {r12, lr}
 1:  ldrd        r6, r7, [r12, #RC_EDGE]
-    ldrd        r0, r1, [r12, #RC_COLOR]
+    vldr        d1, .Lrh                /* 0.5, 1 */
     subs        r9, r7, #1
-    ldr         r3, [r12, #RC_PITCH]
     blt         9f
+    vldr        s0, [r6]                /* w0, dw */
     add         r8, r6, #4
-    ldr         lr, [r12, #RC_CUT]
+    vldr        s1, [r6, #0xb0]
+    ldrd        r0, r1, [r12, #RC_COLOR]
+    vcvt.f32.s32 d0, d0
     strd        r8, r9, [r12, #RC_EDGE]
+    ldr         r3, [r12, #RC_PITCH]
+    ldr         lr, [r12, #RC_CUT]
+    vmov.f32    s6, s0
     mov         r2, r1
+    vfma.f32    s6, s1, s2              /* the middle of w along the row */
     ldr         r7, [r6, #1408]
     add         r10, r0, r3
     ldr         r8, [r6, #1584]
     add         r11, r1, r3
+    vdiv.f32    s7, s1, s6              /* (16 cycles; what follows does not wait for it) */
     strd        r10, r11, [r12, #RC_COLOR]
     uxth        r7, r7
     cmp         r9, #2
     ldr         r9, [r6, #1416]
     mov         r1, r0
+    uxth        r8, r8
     uxth        r9, r9
     movlo       r9, r7
     add         r10, r10, r3            /* the beginning of two rows further down, asked for now */
     add         r11, r11, r3
+    add         r1, r1, r7, lsl #2
     pld         [r11, r9, lsl #2]
     add         r11, r11, #64
     pldw        [r10, r9, lsl #2]
+    add         r2, r2, r7, lsl #2
     pld         [r11, r9, lsl #2]
-    uxth        r8, r8
     cmp         lr, #0
     mov         r10, #0
     mov         r11, r8
@@ -95,30 +106,20 @@ f3d_rowset:
     movlo       r11, r3
     cmp         r10, r11
     bhs         1b
-2:  cmp         r8, #0
-    beq         1b
-    ldr         r0, [r6]                /* w0, dw */
-    add         r1, r1, r7, lsl #2
+2:  cmp         r8, #5
+    ldr         r0, [r6]
     ldr         r3, [r6, #0xb0]
-    add         r2, r2, r7, lsl #2
-    vldr        s0, [r6]
-    vldr        s1, [r6, #0xb0]
+    blo         10f
     cmp         r3, #0
     mov         r7, r3
     rsblt       r7, r3, #0
     addlt       r0, r0, r3
-    vcvt.f32.s32 d0, d0
     umull       r9, lr, r7, r8
-    vldr        d1, .Lrh
     cmp         lr, #0
     bne         7f
     cmp         r9, r0
-    vfma.f32    s0, s1, s2              /* the middle of w along the row */
     bhi         7f
-    cmp         r8, #5
     ldr         r0, [r12, #RC_INV]
-    blo         7f
-    vdiv.f32    s7, s1, s0
     add         r0, r0, r8, lsl #2
     sub         r9, r11, r10
     adr         lr, .Lrk
@@ -215,6 +216,37 @@ f3d_rowset:
     vmla.i32    q0, q2, q9
     vmla.i32    q1, q2, q8
     uxth        r8, r8
+    b           3b
+/* 1 to 4 pixels: one pixel has t = 0; the others by a division, as in f3d_v8.h */
+10: cmp         r8, #1
+    blo         1b
+    ldr         r7, [r12, #RC_REC]
+    mov         r9, #1
+    beq         11f
+    add         r0, r0, r3
+    vmov        s5, r8
+    vmov        s4, r0
+    adr         lr, .Lrf
+    vcvt.f32.s32 d2, d2
+    vld1.32     {d16, d17}, [lr :128]   /* 0 1 2 3 */
+    vmul.f32    s4, s4, s5
+    vmul.f32    q9, q8, d0[0]           /* k w0 */
+    vdup.32     q10, d2[0]
+    vmls.f32    q10, q8, d0[1]          /* w1 n - k dw */
+    vrecpe.f32  q11, q10
+    vrecps.f32  q12, q11, q10
+    vmul.f32    q11, q11, q12
+    vrecps.f32  q12, q11, q10
+    vmul.f32    q11, q11, q12
+    vmul.f32    q9, q9, q11
+    vcvt.s32.f32 q0, q9, #15
+    vshl.i32    q0, q0, #15
+    mov         r0, r2
+    add         lr, r6, #0xb0
+    b           3b
+11: vmov.i32    q0, #0
+    mov         r0, r2
+    add         lr, r6, #0xb0
     b           3b
 /* the few rows where w changes so much (or so short) that the step is a division (f3d_rowa_div) */
 7:  push        {r1, r2}
