@@ -374,7 +374,12 @@ static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 tex_n, tex_us, eb_n;
 static u32 es_n, es_bad, es_late, es_gain;       /* section 53 */
 static volatile int es_on, es_abort;
-static int es_spoil;
+static int es_spoil, es_win, es_k, es_pred;
+static void es_start(void);
+static int es_mode4;
+static void es_twice(u8 *v);
+static char es_txt[1200];
+extern int snprintf(char *, unsigned int, const char *, ...);
 static void es_stop(void);
 static void es_check(const u8 *v);
 static u32 es_ncmp, es_ndif;
@@ -1150,7 +1155,7 @@ static void write_log(void)
     log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
                spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
-    if (es_n) log_printf(f, "3D started at line 192: %u pictures, %u of them done again at line 215 (left out %u); %u us ahead; compared %u, different %u\n", es_n, es_bad, es_late, es_n > es_bad ? es_gain / (es_n - es_bad) : 0, es_ncmp, es_ndif);
+    if (es_n || es_mode4) log_printf(f, "3D started at line 192: %u pictures, %u of them done again at line 215 (left out %u); %u us ahead; compared %u, different %u%s\n", es_n, es_bad, es_late, es_n > es_bad ? es_gain / (es_n - es_bad) : 0, es_ncmp, es_ndif, es_txt);
     log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
@@ -1906,13 +1911,17 @@ static void tex_remap(u8 *video, u32 a, u32 bank, u32 value)
         tex_n++;
         tex_us += (u32)(t - t0);
     }
-    if (es_on) {
+    if (es_win) {
         volatile u32 *t = (volatile u32 *)(*(u8 **)(video + 0x35ab8c) + 0x4000);
         u32 x = t[4], y = t[6];
         ((void (*)(u8 *, u32, u32, u32))(void *)rv_tramp)(video, a, bank, value);
-        if (x != t[4] || y != t[6]) {                     /* textures: the 3D that was started ahead of time (53.) is not to be shown */
-            es_spoil = es_abort = 1;
-            tex_changed(video);
+        if (x != t[4] || y != t[6]) {                     /* textures */
+            es_k++;
+            if (es_on) {                                  /* the 3D that was started ahead of time (53.) is not to be shown */
+                es_spoil = es_abort = 1;
+                tex_changed(video);
+            } else if (es_k == es_pred)
+                es_start();
         }
         return;
     }
@@ -1940,6 +1949,8 @@ static void tex_setup(void)
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     gt_sync();
+    es_win = 0;
+    es_pred = es_k;
     if (es_on && es_keep((u8 *)v3d, arg)) {
         int hid = hidden_screen();
         pr_hist = pr_hist << 1 | 1;
@@ -1989,6 +2000,10 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         hide3d_streak = 0;
     if (pr_mode && copy && !arg && !alt_cur && ((pr_hist & 0xff) == 0x55 || (pr_hist & 0x1ff) == 0x49) && pr_kept)
         pr_now = ov_now = 1;
+    if (es_mode4 && !arg && chg && !(dc & 0x4000) && !alt_cur && !pr_now) {     /* (test: twice at line 215, compared) */
+        ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, 0);
+        es_twice((u8 *)v3d);
+    }
     bins_sort();
     pic_new = 1;
     tex_busy = ov_ok && !arg && CFG(g_sys, CFG_THREADED_3D);
