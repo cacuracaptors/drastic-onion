@@ -78,6 +78,7 @@ static void hid_sort(struct hid *s, u8 *rt, u32 bin)
     struct hbox *bx = s->bx;
     unsigned short ord[HID_MAX], tmp[HID_MAX];   /* places in the list, sorted */
     u8 flag[HID_MAX];
+    u32 pn[HID_MAX], pf[HID_MAX];            /* by place: the nearest depth, and the farthest with the ties (without going through the boxes) */
     u8 *v = *(u8 **)(rt + 0x24000), *g = *(u8 **)(rt + 0x24004);
     unsigned short *l = (unsigned short *)(v + 0x283cc0 + bin * 0x1004);
     u32 n = *(u32 *)((u8 *)l + 0x1000), i, start = 0, sel = g[0x9a88] ^ 1u;
@@ -89,37 +90,46 @@ static void hid_sort(struct hid *s, u8 *rt, u32 bin)
     for (i = 0; i < n; i++) {
         const u8 *p = s->op0 + (u32)l[i] * 20;
         struct hbox *a = &bx[i];
-        u32 k, top;
+        u32 k, a0, a1;
         hid_box(p, verts, a);
+        a0 = a->w0;
+        a1 = a->w1 + HID_TIE(a->w1);
         s->at[l[i] & 2047] = i;
         flag[i] = 0;
-        ord[i] = i;
         if (hid_fixed(p)) {
+            ord[i] = i;
+            pn[i] = a0;
+            pf[i] = a1;
             start = i + 1;
             continue;
         }
-        for (k = i; k > start; k--) {        /* passes the farther ones */
-            u32 q = ord[k - 1];
-            const struct hbox *b = &bx[q];
-            if (b->w0 <= a->w0)
-                break;
-            if (b->w0 <= a->w1 + HID_TIE(a->w1) && b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
-                if (flag[q] & 2) {
-                    s->held++;
-                    break;
+        for (k = i; k > start && pn[k - 1] > a0; k--) {        /* passes the farther ones */
+            u32 q = ord[k - 1], z = pn[k - 1];
+            if (z <= a1) {
+                const struct hbox *b = &bx[q];
+                if (b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
+                    if (flag[q] & 2) {
+                        s->held++;
+                        break;
+                    }
+                    flag[q] |= 1;
                 }
-                flag[q] |= 1;
             }
             ord[k] = q;
+            pn[k] = z;
+            pf[k] = pf[k - 1];
         }
         ord[k] = i;
+        pn[k] = a0;
+        pf[k] = a1;
         s->moved += k != i;
-        for (top = k; top > 0; top--) {      /* does it meet one that stays before it? (also those that keep their place) */
-            const struct hbox *b = &bx[ord[top - 1]];
-            if (b->w0 <= a->w1 + HID_TIE(a->w1) && a->w0 <= b->w1 + HID_TIE(b->w1) &&
-                b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
-                flag[i] |= 2;
-                break;
+        while (k-- > 0) {                    /* does it meet one that stays before it? (also those that keep their place) */
+            if (a0 <= pf[k] && pn[k] <= a1) {
+                const struct hbox *b = &bx[ord[k]];
+                if (b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
+                    flag[i] |= 2;
+                    break;
+                }
             }
         }
     }
