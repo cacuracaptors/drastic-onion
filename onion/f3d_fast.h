@@ -1,6 +1,6 @@
 /* Opaque polygons with a texture, by W, with the usual depth test: the same as f3d_v8.h (F3D_PERSP 5), with the work of the rows by hand
    in f3d_rows.S. Included for each length of the rows (F3D_W), with and without the map of hidden.h (F3D_HOLES).
-   kind: 0 light at its full, 1 one colour, 2 several. -1: not one of these (f3d_v8.h draws it) */
+   kind: 0 light at its full, 1 one colour (also toon), 2 several. -1: not one of these (f3d_v8.h draws it) */
 #ifndef F3D_FAST_COMMON
 #define F3D_FAST_COMMON
 struct f3d_rec;
@@ -90,6 +90,13 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
     f3d_runfn run;
     if ((attr & 0x4000) || (tw & 7) || tw * th > 65536 || (alpha && ((attr & 0x800) || !(ctl & 8))))
         return -1;
+    if (((attr >> 4) & 3) == 2) {         /* toon: the red picks the colour, out of 32 (highlight, or several colours: f3d_v8.h) */
+        const u8 *tb = *(u8 *const *)(rt + 0x24004) + 0x99b8 + (*(const unsigned short *)(edge + 0x420) >> 4 & 31);
+        if ((ctl & 2) || kind == 2)
+            return -1;
+        *(u32 *)(void *)c.col = tb[0] | tb[32] << 8 | tb[64] << 16 | 63u << 24;
+    } else
+        *(u32 *)(void *)c.col = (*(const unsigned short *)(edge + 0x420) >> 3 & 255) | (*(const unsigned short *)(edge + 0x422) >> 3 & 255) << 8 | (*(const unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24;
     c.edge = edge;
     c.rows = (s32)height;
     c.color = color;
@@ -117,7 +124,6 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
     c.rec = rec;
     vst1_u8(c.aref8, vdup_n_u8((u8)aref));
     vst1_u8(c.fog8, vdup_n_u8(attr & 0x8000 ? 0x80 : 0));
-    *(u32 *)(void *)c.col = (*(const unsigned short *)(edge + 0x420) >> 3 & 255) | (*(const unsigned short *)(edge + 0x422) >> 3 & 255) << 8 | (*(const unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24;
     if (alpha) {
         c.emark = 0;
         c.le = 0;

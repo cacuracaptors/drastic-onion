@@ -163,7 +163,7 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
     return done || (vgetq_lane_u32(any, 0) | vgetq_lane_u32(any, 1) | vgetq_lane_u32(any, 2) | vgetq_lane_u32(any, 3)) != 0;
 }
 #ifndef F3D_TINY_ROW
-#define F3D_TINY_ROW 4
+#define F3D_TINY_ROW 7
 #endif
 #define F3D_TINY(name, kind, pitch) \
 static __attribute__((noinline)) int name(u8 *rt, const u8 *edge, const u8 *poly, u32 height, u32 *color, u32 *depth) { return f3d_tiny_(rt, edge, poly, height, color, depth, kind, pitch); }
@@ -182,7 +182,7 @@ HIDDEN int f3d_tiny(u8 *rt, const u8 *edge, const u8 *poly, u32 height, u32 *col
             return -1;
         sum += n;
     }
-    if (sum > height * F3D_TINY_ROW)             /* (rows of 5 to 8 pixels: f3d_fast.h is faster) */
+    if (2 * sum > height * F3D_TINY_ROW)           /* (3.5 pixels in each row: f3d_fast.h is faster) */
         return -1;
     /* groups of 4 may reach past the end of the last row into a row of the other core (see f3d_v8.h) */
     if (*(const unsigned short *)(edge + 1408 + (height - 1) * 4) + 8u > 512u >> lo)

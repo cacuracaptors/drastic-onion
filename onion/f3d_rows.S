@@ -36,9 +36,6 @@
 #define RC_COL 120
 #define RC_ARW 124
 #define RC_REC 132
-#define RC_KFROM 136
-#define RC_N 144
-#define RC_DP 148
 #define RC_B0 152
 
 /* The next row that has something: its depth test, and the step t along it: t(k) = A k + B k^2 (f3d_v8.h says why).
@@ -193,16 +190,50 @@ f3d_rowset:
     add         lr, lr, r9, lsl #3
     vldr        d1, [r7, #-48]
     vldr        d0, [lr]
-    strd        r10, r11, [r12, #RC_KFROM]
     sub         r3, r7, r0
     vand        d0, d0, d1
     add         r1, r1, r10, lsl #2
     add         r2, r2, r10, lsl #2
-    str         r8, [r12, #RC_N]
     lsr         r3, r3, #4
-    str         r2, [r12, #RC_DP]
+    ldr         lr, [r12, #RC_EMARK]
     vstr        d0, [r7, #-48]
-    pop         {r12, pc}
+    cmp         lr, #0
+    popeq       {r12, pc}
+    /* edge marking: the first lo and the last hi pixels of the row get 0x40 as the top byte */
+    ldr         r7, [r6, #1760]
+    sub         lr, r11, r10            /* (all counted from the first group: where the row ends) */
+    uxth        r9, r7                  /* lo */
+    subs        r7, r8, r7, lsr #16
+    movlo       r7, r8
+    sub         r9, r9, r10
+    subs        r7, r7, r10             /* where the last ones begin */
+    movlt       r7, #0
+    cmp         r9, lr
+    movgt       r9, lr
+    mov         r8, #0
+    cmp         r9, #0
+    ble         13f
+12: bic         r10, r8, #7
+    add         r10, r10, r8
+    add         r8, r8, #1
+    add         r10, r0, r10, lsl #2
+    ldr         r11, [r10, #32]
+    cmp         r8, r9
+    orr         r11, r11, #0x40000000
+    str         r11, [r10, #32]
+    blt         12b
+13: cmp         r7, lr
+    bge         15f
+14: bic         r10, r7, #7
+    add         r10, r10, r7
+    add         r7, r7, #1
+    add         r10, r0, r10, lsl #2
+    ldr         r11, [r10, #32]
+    cmp         r7, lr
+    orr         r11, r11, #0x40000000
+    str         r11, [r10, #32]
+    blt         14b
+15: pop         {r12, pc}
 5:  ROWA        vcge.u32
     b           8b
 6:  lsr         r3, r10, #2             /* m steps of 4 pixels further on, the same as adding m times */
@@ -274,45 +305,6 @@ f3d_rowset:
     b           8b
 9:  mov         r3, #0
     pop         {r12, pc}
-
-/* edge marking: the first lo and the last hi pixels of the row get 0x40 as the top byte, where they were drawn (r12: struct f3d_rc) */
-    .p2align 4
-f3d_rowmark:
-    ldr         r6, [r12, #RC_EDGE]
-    ldr         r7, [r6, #1756]
-    ldrd        r8, r9, [r12, #RC_KFROM]
-    ldrd        r10, r11, [r12, #RC_N]  /* n, depths */
-    ldr         r0, [r12, #RC_REC]
-    uxth        r6, r7                  /* lo */
-    lsr         r7, r7, #16             /* hi */
-    cmp         r6, r9
-    movhi       r6, r9
-    subs        r7, r10, r7
-    movlo       r7, r10                 /* where the last ones begin */
-    sub         r6, r6, r8              /* from here counted from the first group */
-    subs        r7, r7, r8
-    movlt       r7, #0
-    sub         r9, r9, r8
-    mov         r1, #0
-1:  cmp         r1, r6
-    bge         3f
-2:  bic         r2, r1, #7
-    and         r3, r1, #7
-    add         r2, r0, r2, lsl #3
-    add         r2, r2, r3
-    ldrb        r2, [r2, #24]
-    cmp         r2, #0
-    ldrne       r3, [r11, r1, lsl #2]
-    orrne       r3, r3, #0x40000000
-    strne       r3, [r11, r1, lsl #2]
-    add         r1, r1, #1
-    b           1b
-3:  cmp         r7, r9
-    bxhs        lr
-    mov         r1, r7
-    mov         r6, r9
-    mov         r7, r9
-    b           1b
 
 /* What the instructions cost on a Cortex-A7 (measured on the device) decides how this is written: a value taken out of NEON stops everything
  * for 5 cycles and through the memory it does not; vzip / vuzp take 5 or 6 and vst4 16, vtbl only 2; ldrb with lsr #16 3, add + ldrb 2. */
@@ -468,7 +460,6 @@ f3d_rowmark:
     orrs        lr, r8, r9
     bne         2f
     sub         r3, r3, #4
-    strd        r8, r9, [r0, #24]       /* (nothing: 0) */
     add         r0, r0, #64
     cmp         r3, #4
     add         r1, r1, #32
@@ -728,7 +719,6 @@ f3d_rowmark:
     bge         3b
     b           20f
 8:  sub         r3, r3, #4
-    strd        r6, r7, [r0, #24]       /* (nothing: 0) */
 18: add         r0, r0, #64
     cmp         r3, #4
     add         r1, r1, #32
@@ -775,13 +765,8 @@ f3d_rowmark:
     .p2align 2
 20: ldr         r12, [sp, #32]
     ldr         lr, [r12, #RC_FLAGS]
-    ldr         r6, [r12, #RC_EMARK]
     orr         lr, lr, r3
-    and         r3, r3, #1
     str         lr, [r12, #RC_FLAGS]
-    tst         r3, r6
-    beq         30b
-    bl          f3d_rowmark
     b           30b
 40: add         sp, sp, #36
     vpop        {d8-d15}
