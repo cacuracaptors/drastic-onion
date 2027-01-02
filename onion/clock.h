@@ -17,7 +17,7 @@ static int ck_busy;
 static u32 ck_ups, ck_mid, ck_downs, ck_sw_max, ck_fail, ck_seen;
 static int ck_pair;                  /* the game is drawing 30 pictures per second */
 static u64 ck_us[21];                /* time in each clock */
-static s64 ck_t_down, ck_t_change, ck_t_log, ck_wait = 3000000;
+static s64 ck_t_down, ck_t_change, ck_t_log, ck_wait = 2000000;
 static volatile unsigned short *ck_pll;
 
 static int ck_set(u32 mhz)
@@ -72,7 +72,7 @@ static void ck_go(u32 mhz)
             ck_t_log = t;
             if (mhz > ck_cur) {
                 ck_ups++;
-                ck_wait = t - ck_t_down < 6000000 ? (ck_wait < 8000000 ? ck_wait * 2 : 16000000) : 3000000;
+                ck_wait = t - ck_t_down < 4000000 ? (ck_wait < 4000000 ? ck_wait * 2 : 8000000) : 2000000;
             } else {
                 ck_downs++;
                 ck_t_down = t;
