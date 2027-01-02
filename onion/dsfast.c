@@ -2634,10 +2634,9 @@ __attribute__((noinline)) static void hand_check(u8 *rt, u8 *edge, u8 *poly, u32
 {
     u32 w = lo ? 256 : 512, n = w * height, m = n + 64, i, b = 0, core = rt == f3d_rts[1], was = f3d_hole[core], h[2];
     int r[2];
-    u32 *q = (u32 *)malloc(m * 18);
+    u32 *q = (u32 *)calloc(m, 18);
     if (!q)
         return;
-    memset(q, 0, m * 18);
     for (i = 0; i < 2; i++) {
         u32 *c = q + m * 2 * i, *d = c + m;
         u8 *id = (u8 *)(q + m * 4) + m * i;
