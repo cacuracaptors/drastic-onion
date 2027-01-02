@@ -27,7 +27,7 @@ static u32 thread_us(void);
 struct hbox { unsigned short x0, x1, y0, y1; u32 w0, w1; };
 struct hid {
     u8 *rt, *op0;
-    int off, map, lo;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
+    int off, map, lo, any;                             /* lo: low resolution (rows of 256, 16 lines, cells of 8x2) */
     u32 n, dirty_y0, dirty_y1, dirty_x0, dirty_x1, seen, skip, scans, cells, moved, held, lists, rows, rout;
     u32 far_[16][32];
     struct hbox bx[HID_MAX];
@@ -78,6 +78,7 @@ static void hid_sort(struct hid *s, u8 *rt, u32 bin)
     struct hbox *bx = s->bx;
     unsigned short ord[HID_MAX], tmp[HID_MAX];   /* places in the list, sorted */
     u8 flag[HID_MAX];
+    u32 pn[HID_MAX], pf[HID_MAX];            /* by place: the nearest depth, and the farthest with the ties (without going through the boxes) */
     u8 *v = *(u8 **)(rt + 0x24000), *g = *(u8 **)(rt + 0x24004);
     unsigned short *l = (unsigned short *)(v + 0x283cc0 + bin * 0x1004);
     u32 n = *(u32 *)((u8 *)l + 0x1000), i, start = 0, sel = g[0x9a88] ^ 1u;
@@ -89,37 +90,46 @@ static void hid_sort(struct hid *s, u8 *rt, u32 bin)
     for (i = 0; i < n; i++) {
         const u8 *p = s->op0 + (u32)l[i] * 20;
         struct hbox *a = &bx[i];
-        u32 k, top;
+        u32 k, a0, a1;
         hid_box(p, verts, a);
+        a0 = a->w0;
+        a1 = a->w1 + HID_TIE(a->w1);
         s->at[l[i] & 2047] = i;
         flag[i] = 0;
-        ord[i] = i;
         if (hid_fixed(p)) {
+            ord[i] = i;
+            pn[i] = a0;
+            pf[i] = a1;
             start = i + 1;
             continue;
         }
-        for (k = i; k > start; k--) {        /* passes the farther ones */
-            u32 q = ord[k - 1];
-            const struct hbox *b = &bx[q];
-            if (b->w0 <= a->w0)
-                break;
-            if (b->w0 <= a->w1 + HID_TIE(a->w1) && b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
-                if (flag[q] & 2) {
-                    s->held++;
-                    break;
+        for (k = i; k > start && pn[k - 1] > a0; k--) {        /* passes the farther ones */
+            u32 q = ord[k - 1], z = pn[k - 1];
+            if (z <= a1) {
+                const struct hbox *b = &bx[q];
+                if (b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
+                    if (flag[q] & 2) {
+                        s->held++;
+                        break;
+                    }
+                    flag[q] |= 1;
                 }
-                flag[q] |= 1;
             }
             ord[k] = q;
+            pn[k] = z;
+            pf[k] = pf[k - 1];
         }
         ord[k] = i;
+        pn[k] = a0;
+        pf[k] = a1;
         s->moved += k != i;
-        for (top = k; top > 0; top--) {      /* does it meet one that stays before it? (also those that keep their place) */
-            const struct hbox *b = &bx[ord[top - 1]];
-            if (b->w0 <= a->w1 + HID_TIE(a->w1) && a->w0 <= b->w1 + HID_TIE(b->w1) &&
-                b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
-                flag[i] |= 2;
-                break;
+        while (k-- > 0) {                    /* does it meet one that stays before it? (also those that keep their place) */
+            if (a0 <= pf[k] && pn[k] <= a1) {
+                const struct hbox *b = &bx[ord[k]];
+                if (b->x0 <= a->x1 + 1 && a->x0 <= b->x1 + 1 && b->y0 <= a->y1 + 1 && a->y0 <= b->y1 + 1) {
+                    flag[i] |= 2;
+                    break;
+                }
             }
         }
     }
@@ -159,6 +169,7 @@ static void hid_scan(struct hid *s)
             vst1_lane_u32(&s->far_[y][x], vpmax_u32(p, p), 0);
         }
     }
+    s->any = 1;
     s->cells += (s->dirty_y1 - s->dirty_y0 + 1) * (s->dirty_x1 - s->dirty_x0 + 1);
     s->dirty_y0 = s->dirty_x0 = 99;
     s->dirty_y1 = s->dirty_x1 = 0;
@@ -187,18 +198,34 @@ static inline void hid_kind(struct hrow *k, u32 flags, const u32 *a8, int lo)
             k->one = (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9;
     }
 }
+/* Of the rows with something to see, the part that is surely hidden at the beginning and at the end is not calculated either (in groups of
+   8 pixels from the start of the row; the steps along the row stay the ones of the whole row). In Ultimate Spider-Man that is 27% of
+   the pixels of those rows, in TrackMania 10%. TEST: DSFAST_CUT=0. */
+extern const unsigned short *f3d_cutp[2] __attribute__((visibility("hidden")));
+static unsigned short hid_cut[2][64];
+static u32 hid_cut_n[2];
+static int hid_cuts = 1;
 static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 flags, const u32 *a8, const int lo)
 {
-    u32 q = hid_st[0].rt != rt, r, out = 0;
+    u32 q = hid_st[0].rt != rt, r, out = 0, cuts = 0;
     struct hid *s = &hid_st[q];
     struct hrow k;
     if (s->rt != rt || !s->map || (*(const u32 *)(poly + 4) & 0x4000) || scan + height > 32u >> lo)
         return 0;
+    if (!s->any) {                           /* nothing covers anything yet (Castlevania: never) */
+        s->rows += height;
+        f3d_rts[q] = rt;
+        f3d_cutp[q] = 0;
+        f3d_hole[q] = 1;
+        return !(flags & 1) && (*(const u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 ? s : 0;
+    }
     hid_kind(&k, flags, a8, lo);
     for (r = 0; r < height; r++) {
         const u8 *e = edge + r * 4;
         u32 n = *(const unsigned short *)(e + 1584), x0 = *(const unsigned short *)(e + 1408), w = k.one, c, ce;
         const u32 *f = s->far_[(scan + r) >> 1];
+        hid_cut[q][r] = 0;
+        hid_cut[q][r + 32] = 0xffff;
         if (!n)
             continue;
         if (!k.fixed) {
@@ -213,11 +240,24 @@ static struct hid *hid_rows(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u3
         if (c > ce) {
             *(unsigned short *)(edge + r * 4 + 1584) = 0;
             out++;
+        } else if (n > 8) {
+            u32 a = c << k.sh > x0 ? ((c << k.sh) - x0) & ~7u : 0, z;
+            while (f[ce] < w)
+                ce--;
+            z = (((ce + 1) << k.sh) - x0 + 7) & ~7u;
+            if (a || z < n) {
+                hid_cut[q][r] = a;
+                if (z < n)
+                    hid_cut[q][r + 32] = z;
+                cuts++;
+            }
         }
     }
+    hid_cut_n[q] += cuts;
     s->rows += height;
     s->rout += out;
     f3d_rts[q] = rt;
+    f3d_cutp[q] = cuts && hid_cuts ? hid_cut[q] : 0;
     f3d_hole[q] = 1;                         /* (until the drawing says that there was none) */
     return !(flags & 1) && (*(const u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 ? s : 0;
 }
@@ -248,8 +288,10 @@ static void hid_cover(struct hid *s, const u8 *edge, u32 scan, u32 height, u32 f
         }
         w += 2;
         for (f = s->far_[(scan + r) >> 1]; c < ce; c++)
-            if (f[c] > w)
+            if (f[c] > w) {
                 f[c] = w;
+                s->any = 1;
+            }
     }
 }
 typedef void (*rp4_fn)(u8 *, u8 *, u8 *, u32, u32);
@@ -333,6 +375,7 @@ static void hid_draw(u8 *rt, u32 bin, void (*orig)(u8 *), int lo)
     s->dirty_y1 = s->dirty_x1 = 0;
     for (i = 0; i < 512; i += 4)
         vst1q_u32(&s->far_[0][0] + i, vdupq_n_u32(0xffffffffu));
+    s->any = 0;
     hid_sort(s, rt, bin);
     s->off = 0;
     s->map = hid_edges;
@@ -398,6 +441,8 @@ static void hid_setup(void)                  /* after f3d_setup: takes its place
     if (k)
         for (hid_k = 0; *k >= '0' && *k <= '9'; k++)
             hid_k = hid_k * 10 + *k - '0';
+    if (getenv("DSFAST_CUT"))
+        hid_cuts = 0;
     hid_st[0].off = hid_st[1].off = 1;
     memcpy(hid_tramp, pf_tramp, 16);
     mprotect((void *)((u32)hid_tramp & ~4095u), 8192, 7);
@@ -419,8 +464,8 @@ static void hid_write(void *f)
     const struct hid *a = &hid_st[0], *b = &hid_st[1];
     if (hid_on)
         log_printf(f, "polygons behind what is drawn: %u of %u left out; put before others %u, stopped by a tie %u; map: %u updates, %u cells; "
-                   "rows %u, left out %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
-                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
+                   "rows %u, left out %u, cut %u; used in %u bins, faster %u times, slower %u; checked %u bins, different %u (%u words)\n", a->skip + b->skip, a->seen + b->seen, a->moved + b->moved,
+                   a->held + b->held, a->scans + b->scans, a->cells + b->cells, a->rows + b->rows, a->rout + b->rout, hid_cut_n[0] + hid_cut_n[1], hid_drawn, hid_yes, hid_no, hid_chk, hid_mism, hid_px);
     for (u32 i = 0; i < 8 && i < hid_mism; i++)
         log_printf(f, "  bin %u, pixel %u: colour %08x now %08x, depth %08x now %08x\n", hid_ex[i][0], hid_ex[i][1], hid_ex[i][2], hid_ex[i][3], hid_ex[i][4], hid_ex[i][5]);
 }

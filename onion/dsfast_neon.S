@@ -440,57 +440,75 @@ dsfast_select_pixels_binary32:
     .p2align 4
 dsfast_edge_mark_4x:
     push    {lr}
-    vpush   {d8-d11}
+    vpush   {d8-d15}
     pld     [r1, #0]
     pld     [r1, #64]
     pld     [r2, #0]
     vld1.32 {d4-d5}, [r3 :128]!
     vld1.32 {d6}, [r3 :64]
+    adr     r3, .Lem_ix
     mov     ip, #512
+    vld1.64 {d12-d15}, [r3 :64]
     vmov.i8 d7, #31
     add     lr, r0, #1024
 .Lem_loop:
     pld     [r1, #192]
     pld     [r1, #256]
     pld     [r2, #64]
-    vld4.8  {d16, d18, d20, d22}, [r1 :128]!
-    vld4.8  {d17, d19, d21, d23}, [r1 :128]!
-    vld4.8  {d24, d26, d28, d30}, [r1 :128]!
-    vld4.8  {d25, d27, d29, d31}, [r1 :128]!
+    ldrb    r3, [r2]
+    cmp     r3, #0xfe
+    beq     .Lem_none
     vld1.32 {d8-d11}, [r2 :128]!
-    vshr.u8 q0, q4, #3
-    vshr.u8 q1, q5, #3
-    vtbx.8  d16, {d4}, d8
-    vtbx.8  d18, {d5}, d8
-    vtbx.8  d20, {d6}, d8
-    vbif    d22, d0, d7
-    vtbx.8  d17, {d4}, d9
-    vtbx.8  d19, {d5}, d9
-    vtbx.8  d21, {d6}, d9
-    vbif    d23, d1, d7
-    vtbx.8  d24, {d4}, d10
-    vtbx.8  d26, {d5}, d10
-    vtbx.8  d28, {d6}, d10
-    vbif    d30, d2, d7
-    vtbx.8  d25, {d4}, d11
-    vtbx.8  d27, {d5}, d11
-    vtbx.8  d29, {d6}, d11
-    vbif    d31, d3, d7
-    vuzp.8  d16, d17
-    vuzp.8  d24, d25
-    vuzp.8  d18, d19
-    vuzp.8  d26, d27
-    vuzp.8  d20, d21
-    vuzp.8  d28, d29
-    vuzp.8  d22, d23
-    vuzp.8  d30, d31
-    vst4.8  {d16, d18, d20, d22}, [r0 :128]!
-    vst4.8  {d17, d19, d21, d23}, [lr :128]!
-    vst4.8  {d24, d26, d28, d30}, [r0 :128]!
-    vst4.8  {d25, d27, d29, d31}, [lr :128]!
+    /* (vtbl, 2 cycles, puts the bytes of each pixel together and the even and odd columns apart: vuzp and vst4 took 26 for 8 pixels) */
+    .irp    d, d8, d9, d10, d11
+    vld4.8  {d16-d19}, [r1 :256]!
+    vtbx.8  d16, {d4}, \d
+    vtbx.8  d17, {d5}, \d
+    vtbx.8  d18, {d6}, \d
+    vand    d19, d19, d7
+    vtbl.8  d20, {d16-d19}, d12
+    vtbl.8  d21, {d16-d19}, d13
+    vtbl.8  d22, {d16-d19}, d14
+    vtbl.8  d23, {d16-d19}, d15
+    vst1.32 {d20-d21}, [r0 :128]!
+    vst1.32 {d22-d23}, [lr :128]!
+    .endr
     subs    ip, ip, #32
     bne     .Lem_loop
-    vpop    {d8-d11}
+    vpop    {d8-d15}
+    pop     {pc}
+    .p2align 3
+.Lem_ix:
+    .byte   0, 8, 16, 24, 2, 10, 18, 26, 4, 12, 20, 28, 6, 14, 22, 30
+    .byte   1, 9, 17, 25, 3, 11, 19, 27, 5, 13, 21, 29, 7, 15, 23, 31
+    .p2align 4
+.Lem_none:
+    /* no outline in these 32 pixels (see dsfast_edge_identify_4x): they only lose the 3 top bits of their alpha */
+    add     r2, r2, #32
+    vld2.32 {d16-d19}, [r1 :128]!
+    vld2.32 {d20-d23}, [r1 :128]!
+    vmvn.i32 q0, #0xe0000000
+    vld2.32 {d24-d27}, [r1 :128]!
+    vld2.32 {d28-d31}, [r1 :128]!
+    vand    q8, q8, q0
+    vand    q10, q10, q0
+    vand    q12, q12, q0
+    vand    q14, q14, q0
+    vand    q9, q9, q0
+    vand    q11, q11, q0
+    vand    q13, q13, q0
+    vand    q15, q15, q0
+    vst1.32 {d16-d17}, [r0 :128]!
+    vst1.32 {d20-d21}, [r0 :128]!
+    vst1.32 {d24-d25}, [r0 :128]!
+    vst1.32 {d28-d29}, [r0 :128]!
+    vst1.32 {d18-d19}, [lr :128]!
+    vst1.32 {d22-d23}, [lr :128]!
+    vst1.32 {d26-d27}, [lr :128]!
+    vst1.32 {d30-d31}, [lr :128]!
+    subs    ip, ip, #32
+    bne     .Lem_loop
+    vpop    {d8-d15}
     pop     {pc}
     .size dsfast_edge_mark_4x, .-dsfast_edge_mark_4x
 
@@ -502,7 +520,7 @@ dsfast_edge_mark_4x:
     .type dsfast_edge_identify_4x, %function
     .p2align 4
 dsfast_edge_identify_4x:
-    push    {r4, r5, lr}
+    push    {r4, r5, r6, r7, lr}
     vpush   {d8-d15}
     pld     [r2, #0]
     pld     [r2, #64]
@@ -512,14 +530,29 @@ dsfast_edge_identify_4x:
     pld     [r3, #64]
     add     ip, r2, #60
     add     lr, r2, #4
-    add     r5, sp, #76             /* &clear_depth_id on caller stack */
+    mov     r4, #480
+    vldm    r2, {d16-d31}
+    vorr    q8, q8, q9
+    vorr    q10, q10, q11
+    vorr    q12, q12, q13
+    vorr    q14, q14, q15
+    vorr    q8, q8, q10
+    vorr    q12, q12, q14
+    vorr    d16, d16, d17
+    vorr    d17, d24, d25
+    vtrn.32 d16, d17
+    vorr    d16, d16, d17
+    vmov    r5, r6, d16
+    orr     r7, r5, r6
+    tst     r7, #0x40000000
+    beq     .Lei_first_none
+    add     r7, sp, #84             /* &clear_depth_id on caller stack */
     vmov.i8 q5, #127
     vmov.i8 q4, #63
     vmov.i8 q6, #64
-    mov     r4, #480
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
-    vld4.8  {d17[], d19[], d21[], d23[]}, [r5 :32]
+    vld4.8  {d17[], d19[], d21[], d23[]}, [r7 :32]
     vext.8  q8, q8, q0, #15
     vext.8  q9, q9, q1, #15
     vext.8  q10, q10, q2, #15
@@ -595,15 +628,31 @@ dsfast_edge_identify_4x:
     pld     [r2, #192]
     pld     [r1, #192]
     pld     [r3, #192]
+    /* Only pixels flagged by the edge marking (0x40) can become edges, and most have none. 32 pixels are asked about at
+     * once (taking an answer out of NEON is the slow part): r5 and r6 are the two halves. */
+    tst     r4, #16
+    moveq   r5, r6
+    beq     .Lei_half
+    vldm    r2, {d16-d31}
+    vorr    q8, q8, q9
+    vorr    q10, q10, q11
+    vorr    q12, q12, q13
+    vorr    q14, q14, q15
+    vorr    q8, q8, q10
+    vorr    q12, q12, q14
+    vorr    d16, d16, d17
+    vorr    d17, d24, d25
+    vtrn.32 d16, d17
+    vorr    d16, d16, d17
+    vmov    r5, r6, d16
+    orr     r7, r5, r6
+    tst     r7, #0x40000000
+    beq     .Lei_none32
+.Lei_half:
+    tst     r5, #0x40000000
+    beq     .Lei_none
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
-    /* only pixels flagged by the edge marking (0x40) can become edges: most groups of 16 have none */
-    vand    q12, q3, q6
-    vorr    d24, d24, d25
-    vpmax.u8 d24, d24, d24
-    vmov.32 r5, d24[0]
-    cmp     r5, #0
-    beq     .Lei_none
     vld4.8  {d16, d18, d20, d22}, [ip]!
     vld4.8  {d17, d19, d21, d23}, [ip]!
     vand    q3, q3, q5
@@ -676,7 +725,7 @@ dsfast_edge_identify_4x:
     subs    r4, r4, #16
     bne     .Lei_loop
 .Lei_last:
-    add     r5, sp, #76
+    add     r5, sp, #84
     vld4.8  {d0, d2, d4, d6}, [r2 :128]!
     vld4.8  {d1, d3, d5, d7}, [r2 :128]!
     vld4.8  {d16, d18, d20, d22}, [ip]!
@@ -752,9 +801,32 @@ dsfast_edge_identify_4x:
     vorr    q3, q3, q7
     vst1.32 {d6-d7}, [r0 :128]!
     vpop    {d8-d15}
-    pop     {r4, r5, pc}
+    pop     {r4, r5, r6, r7, pc}
+.Lei_first_none:
+    add     lr, lr, #64
+    vmov.i8 q5, #127
+    vmov.i8 q4, #63
+    vmov.i8 q6, #64
+    add     r4, r4, #16
+.Lei_none32:
+    /* 0xfe in the first one tells dsfast_edge_mark_4x that none of the 32 is an outline */
+    mov     r5, #0xfe
+    strb    r5, [r0], #32
+    add     r2, r2, #128
+    add     r1, r1, #128
+    add     r3, r3, #128
+    cmp     r4, #496
+    addeq   ip, ip, #64
+    addeq   lr, lr, #64
+    addne   ip, ip, #128
+    addne   lr, lr, #128
+    subs    r4, r4, #32
+    bpl     .Lei_loop
+    vpop    {d8-d15}
+    pop     {r4, r5, r6, r7, pc}
 .Lei_none:
     vmov.i8 q7, #255
+    add     r2, r2, #64
     add     ip, ip, #64
     add     lr, lr, #64
     add     r1, r1, #64
@@ -765,5 +837,373 @@ dsfast_edge_identify_4x:
     b       .Lei_last
     .size dsfast_edge_identify_4x, .-dsfast_edge_identify_4x
 
+/* void dsfast_spans_marks(u8 *s, int rows): the rows of a polygon with outlines. DraStic's loop of render_polygon_4x
+   (0x0807534c: one more pixel where the larger end is not an upright edge nor the end of the screen) and its
+   render_polygon_setup_spans_4x (0x080c4f88: left and right in order, width and differences) in one pass.
+   dsfast_spans_stub: what goes at 0x0807534c */
+    .global dsfast_spans_stub
+    .hidden dsfast_spans_stub
+    .type dsfast_spans_stub, %function
+dsfast_spans_stub:
+    mov     r0, r10
+    mov     r1, r8
+    bl      dsfast_spans_marks
+    ldr     pc, =0x080754c4
+    .ltorg
+    .size dsfast_spans_stub, .-dsfast_spans_stub
+
+    .global dsfast_spans_marks
+    .hidden dsfast_spans_marks
+    .type dsfast_spans_marks, %function
+    .align 4
+dsfast_spans_marks:
+    push {r4, r5, r6, r7, r8, lr}
+    vpush {d8-d15}
+    add r2, r0, #704
+    add r3, r0, #1056
+    add r4, r0, #1408
+    add r7, r0, #352
+    add r5, r0, #176
+    add r6, r0, #880
+    add ip, r0, #1232
+    add lr, r0, #1584
+    add r8, r0, #528
+1:
+    vld2.16 {d0-d3}, [r4 :128]
+    vld2.16 {d4-d7}, [lr :128]
+    vmov.i16 q14, #0x8200
+    vtst.16 q10, q0, q14
+    vtst.16 q11, q2, q14
+    vmov.i16 q15, #512
+    vbic.i16 q0, #32768
+    vbic.i16 q2, #32768
+    vld2.16 {d8-d11}, [r2 :128]
+    vld2.16 {d12-d15}, [r6 :128]
+    vcgt.u16 q12, q0, q2
+    vbic q10, q12, q10
+    vorr q11, q11, q12
+    vsub.i16 q0, q0, q10
+    vmvn q11, q11
+    vsub.i16 q2, q2, q11
+    vcge.u16 q12, q0, q2
+    veor q0, q0, q2
+    veor q1, q1, q3
+    veor q4, q4, q6
+    veor q5, q5, q7
+    vand q8, q12, q0
+    vand q9, q12, q1
+    vand q10, q12, q4
+    vand q11, q12, q5
+    veor q2, q2, q8
+    veor q3, q3, q9
+    veor q6, q6, q10
+    veor q7, q7, q11
+    veor q0, q0, q2
+    veor q1, q1, q3
+    vmin.u16 q0, q0, q15
+    vmin.u16 q2, q2, q15
+    veor q4, q4, q6
+    veor q5, q5, q7
+    vsub.i16 q2, q2, q0
+    vsub.i16 q3, q3, q1
+    vsub.i16 q6, q6, q4
+    vsub.i16 q7, q7, q5
+    vst2.16 {d0-d3}, [r4 :128]!
+    vst2.16 {d4-d7}, [lr :128]!
+    vst2.16 {d8-d11}, [r2 :128]!
+    vst2.16 {d12-d15}, [r6 :128]!
+    vld1.32 {d0-d3}, [r0 :128]
+    vld1.32 {d4-d7}, [r5 :128]
+    vld2.16 {d8-d11}, [r3 :128]
+    vld2.16 {d12-d15}, [ip :128]
+    vmovl.s16 q13, d24
+    vmovl.s16 q14, d25
+    veor q0, q0, q2
+    veor q1, q1, q3
+    veor q4, q4, q6
+    veor q5, q5, q7
+    vand q8, q13, q0
+    vand q9, q14, q1
+    vand q10, q12, q4
+    vand q11, q12, q5
+    veor q2, q2, q8
+    veor q3, q3, q9
+    veor q6, q6, q10
+    veor q7, q7, q11
+    veor q0, q0, q2
+    veor q1, q1, q3
+    veor q4, q4, q6
+    veor q5, q5, q7
+    vsub.i32 q2, q2, q0
+    vsub.i32 q3, q3, q1
+    vsub.i16 q6, q6, q4
+    vsub.i16 q7, q7, q5
+    vst1.32 {d0-d3}, [r0 :128]!
+    vst1.32 {d4-d7}, [r5 :128]!
+    vst2.16 {d8-d11}, [r3 :128]!
+    vst2.16 {d12-d15}, [ip :128]!
+    vld1.32 {d0-d3}, [r7 :128]
+    vld1.32 {d4-d7}, [r8 :128]
+    veor q0, q0, q2
+    veor q1, q1, q3
+    vand q8, q13, q0
+    vand q9, q14, q1
+    veor q2, q2, q8
+    veor q3, q3, q9
+    veor q0, q0, q2
+    veor q1, q1, q3
+    vsub.i32 q2, q2, q0
+    vsub.i32 q3, q3, q1
+    vst1.32 {d0-d3}, [r7 :128]!
+    vst1.32 {d4-d7}, [r8 :128]!
+    subs r1, r1, #8
+    bgt 1b
+    vpop {d8-d15}
+    pop {r4, r5, r6, r7, r8, pc}
+    .size dsfast_spans_marks, .-dsfast_spans_marks
+
+/* void dsfast_edge_left / _right(u8 *s, u8 *(unused), u8 **v, int top, int bottom, u32 attr): the edges of a polygon row by row,
+   in one pass. DraStic's render_polygon_interpolate_edges (0x0807066c, 0x08070990) goes five times over the rows, from and to
+   memory: perspective coefficients, perspective step, w, colour and texture coordinates, x and depth. The same sums in the same
+   order, so bit by bit the same (bench/edges_test.c).
+   s: arrays of 44 rows: +0 w, +0x160 depth, +0x2c0 u v, +0x420 r g, +0x580 x b; v: the vertices in order (right: backwards):
+   +0 w, +4 x, +6 y, +8 z, +10 colour, +12 u v.
+   r0 s, r1 step in v, r2 v, r3 top, r8 r9 the two vertices, r10 y, r11 bottom, r12 rows.
+   In the loop: d0 w1 - w0 | u v steps, d1 colour steps, d2 u v, d3 mark of an upright edge, q2 colour, q3 w0, q4 q5 numerator
+   and denominator of the perspective, q6 q7 their steps, q8 q9 x and step, q10 q11 q12 depth and step, d26 perspective, d27 x */
+    .align 4
+.Led_k:
+    .short 0x1f, 0x3e0, 0x7c00, 0, 0x1f, 0x3e0, 0x7c00, 0
+    .short 1, -4, -9, 0, 1, -4, -9, 0
+    .word 0x38000, 0x38000, 0x38000, 0
+    .word 0, 1, 2, 3
+
+    .macro EDGE_ROWS z
+1:  cmp     r11, r10
+    bls     9f
+    ldr     r9, [r2, r1]!
+    subs    r6, r3, r10                 /* rows above the top */
+    ldrh    r5, [r9, #6]
+    movle   r6, #0
+    sub     r4, r5, r10                 /* height */
+    mov     r10, r5
+    sub     r12, r4, r6
+    cmp     r5, r11
+    addhi   r12, r12, r11
+    subhi   r12, r12, r5
+    cmp     r12, #0
+    movle   r8, r9
+    ble     1b
+    vld1.32 {d20-d21}, [r8]
+    vld1.32 {d23-d24}, [r9]
+    ldr     lr, .Led_recip
+    adr     r7, .Led_k
+    vsub.i32 d26, d23, d20              /* w1 - w0 */
+    vsub.i32 d25, d20, d23              /* w0 - w1 */
+    ldr     lr, [lr, r4, lsl #2]
+    vsub.i16 d0, d24, d21               /* (u v in the upper half) */
+    vmov.32 d23[1], r4                  /* w1, height */
+    vdup.32 q3, d20[0]
+    vshl.i64 d26, d26, #32
+    vsli.64 d20, d25, #32               /* w0, w0 - w1 */
+    ldrh    r5, [r8, #4]
+    vcvt.f32.s32 d23, d23
+    ldrh    r4, [r9, #4]
+    vcvt.f32.s32 d20, d20
+    vdup.16 d16, d21[1]
+    vdup.16 d17, d24[1]
+    vld1.16 {d28-d31}, [r7 :128]!
+    vshl.i64 d27, d23, #32
+    vcgt.s16 d2, d0, #0
+    vand    q8, q8, q14
+    vmul.f32 d8, d27, d23               /* 0, w1 * height */
+    vcgt.s16 q9, q8, #0
+    vshl.s16 q8, q8, q15
+    vadd.f32 d28, d20, d20
+    vsub.i16 q8, q8, q9                 /* the two colours, 6 bits */
+    vadd.f32 d29, d20, d28
+    vadd.f32 d30, d28, d28
+    cmp     r6, #0
+    beq     2f
+    vdup.32 d31, r6
+    vcvt.f32.s32 d31, d31
+    vmul.f32 d31, d31, d20
+    vadd.f32 d8, d8, d31
+2:  subs    r4, r4, r5                  /* x1 - x0 */
+    vshll.u16 q2, d16, #15
+    vld1.32 {d18-d19}, [r7 :128]!
+    vadd.f32 d9, d8, d20
+    mov     r7, #0
+    vsub.i16 d1, d17, d16
+    moveq   r7, #0x8000
+    vadd.f32 d10, d8, d28
+    vshl.i32 q2, q2, #3
+    vadd.f32 d11, d8, d29
+    vdup.16 d3, r7
+    vmov.i16 d31, #0x800
+    smull   r4, r7, r4, lr
+    vdup.32 q6, d30[0]
+    vadd.i32 q2, q2, q9
+    vdup.32 q7, d30[1]
+    vshl.i16 d1, d1, #3
+    bpl     3f
+    adds    r4, r4, #0xff0
+    adc     r7, r7, #0
+    adds    r4, r4, #0xf
+    adc     r7, r7, #0
+3:  vuzp.32 q4, q5
+    lsl     r5, r5, #18
+    vand    d2, d2, d31
+    lsr     r4, r4, #12
+    vshll.s16 q14, d21, #15
+    orr     r4, r4, r7, lsl #20
+    adr     r7, .Led_k + 48
+    vsri.64 d0, d26, #32                /* w1 - w0 | u v steps */
+    mla     r5, r6, r4, r5
+    vaddw.u16 q14, q14, d2
+    vdup.32 q9, r4
+    vdup.32 q8, r5
+    vld1.32 {d30-d31}, [r7 :128]
+    vmov    d2, d29
+    vmla.i32 q8, q9, q15
+    vshl.i32 q9, q9, #2
+    .if \z
+    ldrh    r5, [r8, #8]
+    ldrh    r7, [r9, #8]
+    sub     r7, r7, r5
+    lsls    r7, r7, #9
+    smull   r4, r7, r7, lr
+    bpl     4f
+    adds    r4, r4, #0x40000000
+    adc     r7, r7, #0
+4:  umull   lr, r8, r6, r4
+    mla     r8, r6, r7, r8
+    vmov    d26, r4, r7
+    add     r5, r8, r5, lsl #7
+    vmov    d20, lr, r5
+    vshl.i64 d27, d26, #1
+    vadd.i64 d21, d20, d26
+    vshl.i64 d24, d26, #2
+    vadd.i64 d22, d20, d27
+    vadd.i64 d23, d21, d27
+    vmov    d25, d24
+    add     r7, r0, #0x160
+    .endif
+    add     r4, r0, #0x2c0
+    add     r5, r0, #0x420
+    add     r6, r0, #0x580
+    .align 4
+5:  vrecpe.f32 q14, q5
+    vshrn.i32 d27, q8, #16
+    vadd.i32 q8, q8, q9
+    vrecps.f32 q15, q14, q5
+    vshr.u16 d27, d27, #2
+    subs    r12, r12, #4
+    vmul.f32 q14, q14, q15
+    vorr    d27, d27, d3
+    vrecps.f32 q15, q14, q5
+    vadd.f32 q5, q5, q7
+    vmul.f32 q14, q14, q15
+    vmul.f32 q14, q4, q14
+    vadd.f32 q4, q4, q6
+    vcvt.s32.f32 q14, q14, #15
+    vmovn.i32 d26, q14
+    vdup.32 q14, d2[0]
+    vdup.32 q15, d2[1]
+    vmlal.s16 q14, d26, d0[2]
+    vmlal.s16 q15, d26, d0[3]
+    vshrn.i32 d28, q14, #15
+    vshrn.i32 d29, q15, #15
+    vst2.16 {d28-d29}, [r4]!
+    vdup.32 q14, d4[0]
+    vdup.32 q15, d4[1]
+    vmlal.s16 q14, d26, d1[0]
+    vmlal.s16 q15, d26, d1[1]
+    vshrn.i32 d28, q14, #15
+    vshrn.i32 d29, q15, #15
+    vst2.16 {d28-d29}, [r5]!
+    vdup.32 q14, d5[0]
+    vmovl.s16 q15, d26
+    vmlal.s16 q14, d26, d1[2]
+    vshrn.i32 d28, q14, #15
+    vst2.16 {d27-d28}, [r6]!
+    vmull.s32 q14, d31, d0[0]
+    vmull.s32 q15, d30, d0[0]
+    vshrn.i64 d29, q14, #15
+    vshrn.i64 d28, q15, #15
+    vadd.i32 q14, q14, q3
+    vst1.32 {d28-d29}, [r0]!
+    .if \z
+    vshrn.i64 d28, q10, #30
+    vshrn.i64 d29, q11, #30
+    vadd.i64 q10, q10, q12
+    vadd.i64 q11, q11, q12
+    vst1.32 {d28-d29}, [r7]!
+    .endif
+    bgt     5b
+    mov     r8, r9
+    add     r0, r0, r12, lsl #2
+    b       1b
+9:  vpop    {d8-d15}
+    pop     {r4, r5, r6, r7, r8, r9, r10, r11, pc}
+    .endm
+
+    .global dsfast_edge_left
+    .hidden dsfast_edge_left
+    .type dsfast_edge_left, %function
+    .global dsfast_edge_right
+    .hidden dsfast_edge_right
+    .type dsfast_edge_right, %function
+dsfast_edge_right:
+    mvn     r1, #3
+    b       6f
+dsfast_edge_left:
+    mov     r1, #4
+6:  push    {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    vpush   {d8-d15}
+    ldr     r8, [r2]
+    ldr     r11, [sp, #100]
+    ldr     lr, [sp, #104]
+    ldrh    r10, [r8, #6]
+    tst     lr, #0x18
+    bne     7f
+    EDGE_ROWS 1
+.Led_recip:
+    .word   0x0aedf120                  /* DraStic's table of 2^30 / height */
+7:
+    EDGE_ROWS 0
+    .size dsfast_edge_left, .-dsfast_edge_left
+
+
+/* The data of a command word of the geometry queue (queue_geometry_command_packed_multi, 0x080830cc): r3 words from r2 to ip. DraStic's own
+   copies word by word up to 8 and asks for nothing ahead: the wait for the game's list was 1% of the emulation in Ultimate Spider-Man and
+   TrackMania. r4, r5, r9, fp, lr, r2, r3, ip stay; goes on at 0x080831f0 with r6 = bytes. */
+    .p2align 4
+    .global dsfast_queue_copy
+    .hidden dsfast_queue_copy
+    .type dsfast_queue_copy, %function
+dsfast_queue_copy:
+    pld     [r2, #64]
+    subs    r0, r3, #4
+    lsl     r6, r3, #2
+    pld     [r2, #128]
+    mov     r1, r2
+    mov     r7, ip
+    blt     2f
+1:  vld1.32 {d16-d17}, [r1]!
+    subs    r0, r0, #4
+    vst1.32 {d16-d17}, [r7]!
+    bge     1b
+2:  tst     r3, #2
+    ldrne   r0, [r1], #4
+    ldrne   r8, [r1], #4
+    strne   r0, [r7], #4
+    strne   r8, [r7], #4
+    tst     r3, #1
+    ldrne   r0, [r1]
+    strne   r0, [r7]
+    ldr     pc, 3f
+3:  .word   0x080831f0
+    .size dsfast_queue_copy, .-dsfast_queue_copy
     .section .note.GNU-stack,"",%progbits
 

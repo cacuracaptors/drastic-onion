@@ -14,7 +14,7 @@ enum {
     MI_NONE, MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESTART, MI_CHEATS, MI_KEYS, MI_EXIT,
     MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_SMALLSIZE, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
     MI_HIRES, MI_SMALLHI, MI_EDGES, MI_THREAD3D, MI_FIX2D,
-    MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
+    MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_AUTOCLK, MI_FF, MI_SPEED,
     MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENSLOW, MI_PENACC, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
     MI_APPLY, MI_DELLOCAL, MI_LANG, MI_SOUND, MI_COMPRESS, MI_SNAPSHOT, MI_BACKUP, MI_CHEATSON, MI_UNZIP,
     MI_AUTOSAVE, MI_DEFAULTS, MI_UPDATE, MI_INSTALL, MI_VERSION, MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
@@ -188,7 +188,7 @@ static const dsm_item pg_game[] = {
 static const dsm_item pg_screen[] = {
     { MI_LAYOUT, "Layout", "How the two screens are placed. MENU+Left and MENU+Right change it in the game." },
     { MI_ALT, "Second layout", "MENU+A switches between this layout and the one above." },
-    { MI_SWAP, "Swap screens", "Which of the two screens takes the main place. Also R2 in the game." },
+    { MI_SWAP, "Swap screens", "Which of the two screens takes the main place. In the game: R2, or the button chosen in Controls, Buttons." },
     { MI_FILTER, "Filter", "For 3D in low resolution: Blur is soft, Pixel shows sharp squares. In high resolution it is always soft. Also MENU+B." },
     { MI_SMALLSIZE, "Small screen size", "For the layouts with the small screen over the big one." },
     { MI_ALPHA, "Small screen opacity", "For the layouts with the small screen over the big one." },
@@ -206,16 +206,17 @@ static const dsm_item pg_3d[] = {
 static const dsm_item pg_speed[] = {
     { MI_SKIPTYPE, "Frameskip", "Automatic is the best for most games: it skips a frame only when the game falls behind." },
     { MI_SKIPVAL, "Frames to skip", "Automatic: never skips more than this in a row. Manual: always skips this many." },
-    { MI_CPU, "CPU clock", "Higher is faster and uses more battery. It changes when the menu closes." },
+    { MI_CPU, "CPU clock", "Higher is faster and uses more battery. Too high can freeze some consoles." },
+    { MI_AUTOCLK, "Automatic clock", "Goes below the CPU clock above when the game has time to spare: less heat and battery use." },
     { MI_FF, "Fast forward", "How many frames are skipped during fast forward (MENU+R): more is faster." },
     { MI_SPEED, "Speed limit", "Normal is the speed of the real DS. The others make the whole game slower or faster." }, { 0, 0, 0 } };
 static const dsm_item pg_ctrl[] = {
-    { MI_BUTTONS, "Buttons", "Choose which button of the console does the job of each DS button." },
+    { MI_BUTTONS, "Buttons", "Choose the button of the console for each DS button, for the stylus and to swap the screens." },
     { MI_HOTKEY, "Shortcut button", "The button to hold for the shortcuts: this menu, layout, fast forward..." },
     { MI_ROTATE, "Turn the buttons", "For the layouts with the console held on its side." },
     { MI_SWAPL, "Swap L and L2", "L does the job of L2, and L2 the job of L." },
     { MI_SWAPR, "Swap R and R2", "R does the job of R2, and R2 the job of R." },
-    { MI_PENSCREEN, "Stylus on", "The screen that the stylus touches. L2 changes between buttons and stylus." },
+    { MI_PENSCREEN, "Stylus on", "The screen that the stylus touches. L2, or the button chosen in Buttons, turns it on and off." },
     { MI_PENX, "Stylus speed, sideways", "The normal speed, without R." },
     { MI_PENY, "Stylus speed, up and down", "The normal speed, without R." },
     { MI_PENSLOW, "Stylus slow speed", "While R is held, to aim at small things: how much of the normal speed." },
@@ -244,8 +245,13 @@ static const dsm_item pg_sys[] = {
 static const struct { const char *name; const dsm_item *it; } dsm_page[N_PAGES] = {
     { "Game", pg_game }, { "Screen", pg_screen }, { "3D", pg_3d }, { "Speed", pg_speed }, { "Controls", pg_ctrl }, { "System", pg_sys }
 };
-static const char *dsm_btn[] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L", "R", "Start", "Select" };
-#define N_BTN 12
+/* the lines of Controls, Buttons: the 12 buttons of the DS and 2 things of the emulator; and the buttons of the console they can be on */
+static const char *dsm_btn[] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L", "R", "Start", "Select", "Stylus", "Swap screens" };
+static const char *dsm_keyn[] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L", "R", "Start", "Select", "L2", "R2" };
+#define N_DSBTN 12
+#define N_BTN 14
+#define BTN_STYLUS 12
+#define BTN_SWAP 13
 
 /* ---- where we are */
 enum { SUB_NONE, SUB_CHEATS, SUB_BUTTONS, SUB_NAME, SUB_NEWS, SUB_KEYS };
@@ -261,7 +267,8 @@ static int dsm_list(dsm_item *o)         /* the lines of what is on the screen *
             if (o) {
                 o[i].id = (short)(i < N_BTN ? MI_BTN0 + i : MI_BTN_RESET);
                 o[i].label = i < N_BTN ? dsm_btn[i] : "Back to the usual ones";
-                o[i].help = i < N_BTN ? "Left and right choose the button of the console." : "";
+                o[i].help = i < N_DSBTN ? "Left and right choose the button of the console." : i == BTN_STYLUS ? "Turns the stylus on and off. Any button but the D-pad and A, which the stylus uses." :
+                            i == BTN_SWAP ? "Changes which screen takes the main place. Any button but the D-pad and A, which the stylus uses." : "";
             }
         return N_BTN + 1;
     }
@@ -291,6 +298,12 @@ static void dsm_short_keys(int i, char *o, int n)
 {
     int sl = dsm_v_num(MI_SWAPL), sr = dsm_v_num(MI_SWAPR), k = 0;
     const char *p = dsm_short[i].keys;
+    if (!p[1] && (*p == '}' || *p == '>')) {           /* these two can be on any button */
+        char b[32];
+        dsm_v_text(MI_BTN0 + (*p == '}' ? BTN_SWAP : BTN_STYLUS), b, sizeof b);
+        snprintf(o, n, "%s", !strcmp(b, "L2") ? (sl ? "L" : "L2") : !strcmp(b, "R2") ? (sr ? "R" : "R2") : !strcmp(b, "L") ? (sl ? "L2" : "L") : !strcmp(b, "R") ? (sr ? "R2" : "R") : b);
+        return;
+    }
     if (*p == '#') {
         k = snprintf(o, n, "%s + ", dsm_v_num(MI_HOTKEY) ? "SELECT" : i ? "MENU" : "MENU + SELECT, MENU");
         p += 4;

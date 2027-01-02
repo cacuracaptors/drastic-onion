@@ -3,7 +3,24 @@
    their pixels, and almost none in the other games. The columns of the texture are worked out once for all the rows of the same
    width, the depth is one number for each row, and everything is done in one pass. Same pixels as f3d_v8.h.
    wc: one W for the whole polygon; zmode: depth by Z (zc: one for the whole polygon); wconst: W is constant (equal steps).
+   white: full light and not translucent, the colour of the texture goes as it is (the products below give the same number).
+   In high resolution a line of the texture is on two rows or more, so the colours of a row (texel and light, sh) are kept for the next
+   ones: cls says of each group of 8 pixels 1 nothing to draw, 2 mixed, 3 all opaque. f3d_level_row (f3d_rows.S) draws the row.
    f3d_level: -1 = the polygon is not one of these */
+struct f3d_lv {                              /* (the places are known to f3d_rows.S) */
+    u32 *dp, *cp;
+    const u32 *sh;
+    const u8 *cls;
+    u8 *mk;
+    u32 n, alpha, le, any, pad;
+    u32 w, arw, fogw, dn;
+    u8 tail[8];
+} __attribute__((aligned(8)));
+typedef char f3d_lv_size[sizeof(struct f3d_lv) == 64 ? 1 : -1];
+extern u32 f3d_level_row(struct f3d_lv *) HIDDEN;
+extern void f3d_level_line_32(u32 *, const unsigned short *, const void *, const u32 *, u8 *, u32, const u8 *) HIDDEN;
+extern void f3d_level_line_p(u32 *, const unsigned short *, const void *, const u32 *, u8 *, u32, const u8 *) HIDDEN;
+HIDDEN int f3d_fulll = 1;                    /* TEST: DSFAST_WHITE=0 off */
 static int f3d_is_level(const u8 *edge, u32 height, int zmode, int flatz, int wconst)
 {
     u32 r;
@@ -17,7 +34,7 @@ static int f3d_is_level(const u8 *edge, u32 height, int zmode, int flatz, int wc
     return 1;
 }
 static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids,
-                                                            const u32 *wc, int zmode, int wconst, const int alpha, const u32 pitch)
+                                                            const u32 *wc, int zmode, int wconst, const int alpha, const u32 pitch, const int white)
 {
     u32 attr = *(u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, pa = (attr >> 16) & 31, fog = attr & 0x8000, eq = attr & 0x4000;
     int le = !alpha && (rt == f3d_le_rt[0] || rt == f3d_le_rt[1]);
@@ -28,16 +45,26 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
     u32 ctl = *(u32 *)(f3d_v3dx(rt) + 0x40), emark = alpha ? 0 : ctl & 32, blend = ctl & 8, dbit = attr & 0x800;
     uint8x8_t any8 = vdup_n_u8(0), v1f = vdup_n_u8(31), v80 = vdup_n_u8(0x80), vpid8 = vdup_n_u8((u8)(pid >> 24)), vz8 = vdup_n_u8(0);
     uint8x8_t vcr = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x420) >> 3)), vcg = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x422) >> 3)),
-              vcb = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x582) >> 3)), vpa = vdup_n_u8((u8)pa),
-              varef = vdup_n_u8((u8)*(u32 *)(f3d_v3dx(rt) + 0x44)), vfog = vdup_n_u8(fog ? 0x80 : 0);
-    uint32x4_t m24 = vdupq_n_u32(0xffffff), c100 = vdupq_n_u32(0x100);
+              vcb = vdup_n_u8((u8)(*(unsigned short *)(edge + 0x582) >> 3)), vpa = vdup_n_u8((u8)pa);
+    u32 arl = *(u32 *)(f3d_v3dx(rt) + 0x44) & 255;
+    u32 c4[2] __attribute__((aligned(8)));
+    uint32x4_t m24 = vdupq_n_u32(0xffffff), c100 = vdupq_n_u32(0x100), vaw = vdupq_n_u32((*(u32 *)(f3d_v3dx(rt) + 0x44) << 24) | 0xffffff),
+               vfw = vdupq_n_u32(fog ? 0x80000000u : 0), vow = vdupq_n_u32(0x1effffff);
     static const u8 tail[16] = { 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0 };
     unsigned short sc[520] __attribute__((aligned(16)));
-    u8 mk[520];
-    u32 buf[8] __attribute__((aligned(16)));
+    u32 sh[528] __attribute__((aligned(16)));
+    u8 mk[528], cls[72];
+    struct f3d_lv lv;
     u32 r, anyfull = 0, sn = 0, su = 0, sdu = 0;
+    s32 stt = -1;
     u32 ec[528] __attribute__((aligned(16))), ed[528] __attribute__((aligned(16))), en = 0, *ecp = 0, *edp = 0;
     u8 ei[528] __attribute__((aligned(16))), *eip = 0;
+    c4[0] = c4[1] = (*(unsigned short *)(edge + 0x420) >> 3 & 255) | (*(unsigned short *)(edge + 0x422) >> 3 & 255) << 8 | (*(unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24;
+    lv.alpha = (u32)alpha;
+    lv.le = (u32)le;
+    lv.any = 0;
+    lv.arw = vgetq_lane_u32(vaw, 0);
+    lv.fogw = fog ? 0x80000000u : 0;
     for (r = 0; r < height; r++, color += pitch, depth += pitch, ids += pitch) {
         const u8 *e = edge + r * 4;
         u32 x0 = *(const unsigned short *)(e + 1408), n = *(const unsigned short *)(e + 1584), k, last;
@@ -68,6 +95,7 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
             static const s32 kk[4] = { 0, 1, 2, 3 };
             static const float k0[4] = { 0, 1, 2, 3 };
             sn = n; su = uv0 & 0xffff; sdu = (u32)du;
+            stt = -1;
             hi = vdupq_n_s32(0);
             if (wconst) {
                 s32 st = ((const s32 *)F3D_STEPS)[n];
@@ -103,11 +131,74 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
             tt = ~tt & (th - 1);
         row = data + (u32)tt * tw * (paletted ? 1 : 4);
         last = (n - 1) & ~7u;
+        if (tt != stt) {
+            stt = tt;
+            if (pa == 31 && arl < 31)            /* (an alpha of 31 always passes the test) */
+                (paletted ? f3d_level_line_p : f3d_level_line_32)(sh, sc, row, pal, cls, (n + 7) >> 3, white ? 0 : (const u8 *)&c4);
+            else for (k = 0; k < n; k += 8) {
+                const unsigned short *s = sc + k;
+                u32 *q = sh + k;
+                uint32x4_t B0, B1;
+                uint8x8_t am, ao;
+                if (paletted) {
+                    q[0] = pal[row[s[0]]]; q[1] = pal[row[s[1]]]; q[2] = pal[row[s[2]]]; q[3] = pal[row[s[3]]];
+                    q[4] = pal[row[s[4]]]; q[5] = pal[row[s[5]]]; q[6] = pal[row[s[6]]]; q[7] = pal[row[s[7]]];
+                } else {
+                    const u32 *t = (const u32 *)row;
+                    q[0] = t[s[0]]; q[1] = t[s[1]]; q[2] = t[s[2]]; q[3] = t[s[3]];
+                    q[4] = t[s[4]]; q[5] = t[s[5]]; q[6] = t[s[6]]; q[7] = t[s[7]];
+                }
+                if (!white) {
+                    uint8x8x4_t T = vld4_u8((const u8 *)q);
+                    T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
+                    T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
+                    T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
+                    T.val[3] = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
+                    vst4_u8((u8 *)q, T);
+                }
+                B0 = vld1q_u32(q);
+                B1 = vld1q_u32(q + 4);
+                am = vmovn_u16(vcombine_u16(vmovn_u32(vcgtq_u32(B0, vaw)), vmovn_u32(vcgtq_u32(B1, vaw))));
+                ao = vand_u8(am, vmovn_u16(vcombine_u16(vmovn_u32(vcgtq_u32(B0, vow)), vmovn_u32(vcgtq_u32(B1, vow)))));
+                cls[k >> 3] = !vget_lane_u64(vreinterpret_u64_u8(am), 0) ? 1 : vget_lane_u64(vreinterpret_u64_u8(ao), 0) == ~0ull ? 3 : 2;
+            }
+        }
+        lv.dp = dp;
+        lv.cp = cp;
+        lv.sh = sh;
+        lv.cls = cls;
+        lv.mk = mk;
+        lv.n = (n + 7) >> 3;
+        lv.w = w;
+        lv.dn = dn;
+        vst1_u8(lv.tail, vld1_u8(tail + 8 - (n - last)));
         for (k = 0; k < n; k += 8) {
-            uint32x4_t D0 = vld1q_u32(dp + k), D1 = vld1q_u32(dp + k + 4), z0 = vandq_u32(D0, m24), z1 = vandq_u32(D1, m24), m0, m1;
-            const unsigned short *s = sc + k;
+            uint32x4_t D0, D1, z0, z1, m0, m1, B0, B1;
             uint8x8_t am, ao;
             uint8x8x4_t T;
+            u32 c;
+            if (!eq) {
+                u32 left = lv.n ? f3d_level_row(&lv) : 0;
+                if (!left)
+                    break;
+                k = (((n + 7) >> 3) - left) * 8;
+                lv.dp += 8;
+                lv.cp += 8;
+                lv.sh += 8;
+                lv.cls++;
+                lv.mk += 8;
+                lv.n--;
+            }
+            c = cls[k >> 3];
+            if (c == 1) {
+                if (emark)
+                    vst1_u8(mk + k, vz8);
+                continue;
+            }
+#ifdef F3D_LPLD
+            __builtin_prefetch(dp + k + F3D_LPLD);      /* half the time of this loop was the wait for the depth */
+#endif
+            D0 = vld1q_u32(dp + k); D1 = vld1q_u32(dp + k + 4); z0 = vandq_u32(D0, m24); z1 = vandq_u32(D1, m24);
             if (eq) {
                 m0 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vreinterpretq_s32_u32(vsubq_u32(vw, z0)))), c100);
                 m1 = vcltq_u32(vreinterpretq_u32_s32(vabsq_s32(vreinterpretq_s32_u32(vsubq_u32(vw, z1)))), c100);
@@ -118,45 +209,26 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
                 m0 = vcgtq_u32(z0, vw);
                 m1 = vcgtq_u32(z1, vw);
             }
+            B0 = vld1q_u32(sh + k);
+            B1 = vld1q_u32(sh + k + 4);
+            if (c == 2) {
+                m0 = vandq_u32(m0, vcgtq_u32(B0, vaw));
+                m1 = vandq_u32(m1, vcgtq_u32(B1, vaw));
+            }
             am = vmovn_u16(vcombine_u16(vmovn_u32(m0), vmovn_u32(m1)));
             if (k == last)
                 am = vand_u8(am, vld1_u8(tail + 8 - (n - k)));
-            if (!vget_lane_u64(vreinterpret_u64_u8(am), 0)) {
-                if (emark)
-                    vst1_u8(mk + k, am);
-                continue;
-            }
-            if (paletted) {
-                buf[0] = pal[row[s[0]]]; buf[1] = pal[row[s[1]]]; buf[2] = pal[row[s[2]]]; buf[3] = pal[row[s[3]]];
-                buf[4] = pal[row[s[4]]]; buf[5] = pal[row[s[5]]]; buf[6] = pal[row[s[6]]]; buf[7] = pal[row[s[7]]];
-            } else {
-                const u32 *q = (const u32 *)row;
-                buf[0] = q[s[0]]; buf[1] = q[s[1]]; buf[2] = q[s[2]]; buf[3] = q[s[3]];
-                buf[4] = q[s[4]]; buf[5] = q[s[5]]; buf[6] = q[s[6]]; buf[7] = q[s[7]];
-            }
-            T = vld4_u8((const u8 *)buf);
-            ao = vshrn_n_u16(vmlal_u8(vaddl_u8(vpa, T.val[3]), vpa, T.val[3]), 5);
-            am = vand_u8(vcgt_u8(ao, varef), am);
             if (emark)
                 vst1_u8(mk + k, am);
             if (!vget_lane_u64(vreinterpret_u64_u8(am), 0))
                 continue;
-            T.val[0] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcr, T.val[0]), vcr, T.val[0]), 6);
-            T.val[1] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcg, T.val[1]), vcg, T.val[1]), 6);
-            T.val[2] = vshrn_n_u16(vmlal_u8(vaddl_u8(vcb, T.val[2]), vcb, T.val[2]), 6);
-            if (alpha) {
+            if (alpha && c == 2) {
+                T = vld4_u8((const u8 *)(sh + k));
+                ao = T.val[3];
                 uint8x8_t opq = vceq_u8(ao, v1f), da, oa, I, m2, w8;
                 uint8x8x4_t C;
                 int16x8_t o16, w16;
                 uint32x4_t o0, o1, w0, w1, N0 = vdn, N1 = vdn;
-                if (pa == 31 && vget_lane_u64(vreinterpret_u64_u8(vand_u8(am, opq)), 0) == ~0ull) {
-                    T.val[3] = vorr_u8(ao, vfog);
-                    vst4_u8((u8 *)(cp + k), T);
-                    vst1q_u32(dp + k, vdn);
-                    vst1q_u32(dp + k + 4, vdn);
-                    anyfull = 1;
-                    continue;
-                }
                 C = vld4_u8((u8 *)(cp + k));
                 da = vand_u8(C.val[3], v1f);
                 oa = vmax_u8(ao, da);
@@ -195,13 +267,9 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
                 vst1q_u32(dp + k + 4, vbslq_u32(w1, N1, D1));
                 continue;
             }
-            T.val[3] = vorr_u8(ao, vfog);
             anyfull = 1;
             {
-                uint8x8x2_t rg = vzip_u8(T.val[0], T.val[1]), ba = vzip_u8(T.val[2], T.val[3]);
-                uint16x4x2_t lo = vzip_u16(vreinterpret_u16_u8(rg.val[0]), vreinterpret_u16_u8(ba.val[0])),
-                             hh = vzip_u16(vreinterpret_u16_u8(rg.val[1]), vreinterpret_u16_u8(ba.val[1]));
-                uint32x4_t o0 = vreinterpretq_u32_u16(vcombine_u16(lo.val[0], lo.val[1])), o1 = vreinterpretq_u32_u16(vcombine_u16(hh.val[0], hh.val[1]));
+                uint32x4_t o0 = vorrq_u32(B0, vfw), o1 = vorrq_u32(B1, vfw);
                 if (vget_lane_u64(vreinterpret_u64_u8(am), 0) == ~0ull) {
                     vst1q_u32(cp + k, o0);
                     vst1q_u32(cp + k + 4, o1);
@@ -237,15 +305,16 @@ static inline __attribute__((always_inline)) int f3d_level_(u8 *rt, u8 *edge, u8
                 eip[k] = ei[k];
         }
     }
-    return anyfull || vget_lane_u64(vreinterpret_u64_u8(any8), 0) != 0;
+    return anyfull || lv.any || vget_lane_u64(vreinterpret_u64_u8(any8), 0) != 0;
 }
 HIDDEN int f3d_level(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, const u32 *wc, int zmode, int wconst, int alpha, int lo)
 {
     if (!f3d_is_level(edge, height, zmode, wc != 0, wconst))
         return -1;
-    if (lo)
-        return alpha ? f3d_level_(rt, edge, poly, height, color, depth, ids, wc, zmode, wconst, 1, 256)
-                     : f3d_level_(rt, edge, poly, height, color, depth, ids, wc, zmode, wconst, 0, 256);
-    return alpha ? f3d_level_(rt, edge, poly, height, color, depth, ids, wc, zmode, wconst, 1, 512)
-                 : f3d_level_(rt, edge, poly, height, color, depth, ids, wc, zmode, wconst, 0, 512);
+#define F3D_LV(a, p, w) f3d_level_(rt, edge, poly, height, color, depth, ids, wc, zmode, wconst, a, p, w)
+#define F3D_LVW(w) return lo ? (alpha ? F3D_LV(1, 256, w) : F3D_LV(0, 256, w)) : (alpha ? F3D_LV(1, 512, w) : F3D_LV(0, 512, w))
+    if (f3d_fulll && *(unsigned short *)(edge + 0x420) >> 3 == 63 && *(unsigned short *)(edge + 0x422) >> 3 == 63 &&
+        *(unsigned short *)(edge + 0x582) >> 3 == 63 && (*(u32 *)(poly + 4) >> 16 & 31) == 31)
+        F3D_LVW(1);
+    F3D_LVW(0);
 }

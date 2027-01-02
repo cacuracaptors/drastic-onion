@@ -43,7 +43,7 @@ extern uint32_t mmiyoo_keys(void);
 extern uint32_t mmiyoo_press(void);
 extern int dtr_fastforward(uint8_t v);
 
-#define DSM_VERSION "1.0"
+#define DSM_VERSION "1.1"
 
 /* ---- new versions over Wi-Fi: libs/dsfast_update.sh does it and answers in a file (see there) */
 #define UPD_W "/tmp/dsfast_upd"
@@ -133,6 +133,10 @@ static int dm_up_poll(void)                    /* 1: something to show changed *
 static uint16_t *dm_game[2], *dm_shot[2];      /* the picture of the game now; of a state */
 static int dm_shot_slot = -1, dm_shot_ok, dm_cfg_dirty, dm_local, dm_reset, dm_cheat_dirty;
 static uint32_t dm_clock, dm_clock0;
+/* the automatic clock is in libdsfast (clock.h). what 0: to the highest clock now (the menu shows that one), 1: on or off, 2: set;
+   -1 when it is not there */
+extern int dsfast_clock(int what, int v) __attribute__((weak));
+static int dm_autoclk(void) { return dsfast_clock ? dsfast_clock(1, 0) : -1; }
 static int dm_shot_want, dm_shot_go;           /* a picture is read from the card only when the player stops on it */
 
 static int dm_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
@@ -163,7 +167,47 @@ static int dm_no_cheats(void);
 static const uint8_t DM_MIN[] = { 0, 5, 10, 15, 30 };       /* save by itself: minutes */
 static const uint16_t DM_PCT[] = { 0, 50, 150, 200, 250, 300, 350, 400 };
 /* DraStic's codes for the keys this layer sends, in the order of dsm_btn */
-static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484 };
+/* DraStic's codes of the buttons of the console (dsm_keyn) */
+static const uint16_t DM_CODE[N_BTN] = { 338, 337, 336, 335, 32, 480, 481, 482, 101, 116, 13, 484, 9, 8 };
+/* The stylus is turned on and off here, not by DraStic (SDL_event_mmiyoo.c), but its button is kept with the others, in DraStic's
+   options, so that a game with its own options has its own buttons. Those of one game only have the first 18 controls, without the
+   swap of the screens: both are kept in the places of two controls nobody uses (touch cursor, right and press). There 65535 is
+   "never chosen": L2 and R2, as always; 65534, none; if not, the code + 0x8000, which is no key for DraStic. */
+#define DM_NOKEY 0xffffu
+#define K_KEPT(i) ((i) == BTN_STYLUS ? 17 : 16)
+#define K_SWAP 22
+static uint16_t dm_key_get(int i)
+{
+    const uint16_t *k = (const uint16_t *)(DS_CFG + C_KEYS);
+    uint16_t v;
+    if (i < N_DSBTN) return k[i];
+    v = k[K_KEPT(i)];
+    return v == 0xffff ? DM_CODE[i] : v & 0x8000 ? (v == 0xfffe ? DM_NOKEY : v & 0x7fff) : DM_CODE[i];
+}
+static void dm_key_set(int i, uint16_t v)
+{
+    uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
+    if (i < N_DSBTN) { k[i] = v; return; }
+    k[K_KEPT(i)] = v == DM_CODE[i] ? 0xffff : v == DM_NOKEY ? 0xfffe : v | 0x8000;
+    if (i == BTN_SWAP) k[K_SWAP] = v;
+}
+static int dm_key_at(uint16_t c)               /* which button of the console; -1: none */
+{
+    int i;
+    for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == c) return i;
+    return -1;
+}
+/* not for the stylus nor the swap: the D-pad moves the stylus and A touches; nor SELECT when it is the button of the shortcuts */
+#define DM_KEPT(row, at) ((row) >= N_DSBTN && (((at) >= 0 && (at) <= 4) || ((at) == 11 && nds.hotkey == HOTKEY_BIND_SELECT)))
+/* for SDL_event_mmiyoo.c: the button (MYKEY_...) of the stylus (0) or of the swap (1), -1 for none */
+int mmiyoo_bound_key(int swap)
+{
+    static const signed char my[N_BTN] = { MYKEY_UP, MYKEY_DOWN, MYKEY_LEFT, MYKEY_RIGHT, MYKEY_A, MYKEY_B, MYKEY_X, MYKEY_Y, MYKEY_L1, MYKEY_R1, MYKEY_START, MYKEY_SELECT, MYKEY_L2, MYKEY_R2 };
+    uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
+    int at = dm_key_at(dm_key_get(swap ? BTN_SWAP : BTN_STYLUS));
+    if (k[K_SWAP] != dm_key_get(BTN_SWAP)) k[K_SWAP] = dm_key_get(BTN_SWAP);         /* (the options of the game were just read) */
+    return at < 0 || DM_KEPT(BTN_STYLUS, at) ? -1 : my[at];
+}
 
 static uint32_t dm_cfg_off(int id)             /* the options that are a plain 0/1 of DraStic */
 {
@@ -216,6 +260,7 @@ static int dm_get(int id, int *lo, int *hi)
     case MI_SKIPTYPE: *hi = 2; return (int)DS_C(C_SKIPTYPE);
     case MI_SKIPVAL: *lo = 1; *hi = 9; return (int)DS_C(C_SKIPVAL);
     case MI_CPU: *lo = nds.mincpu / 50; *hi = nds.maxcpu / 50; return (int)((dm_clock + 25) / 50);
+    case MI_AUTOCLK: return dm_autoclk() > 0;
     case MI_FF: *lo = 1; *hi = 20; return nds.fast_forward;
     case MI_SPEED: *hi = 7; return dm_speed();
     case MI_ROTATE: *hi = 2; return nds.keys_rotate;
@@ -262,6 +307,7 @@ static void dm_set(int id, int v)
     case MI_SKIPTYPE: dm_cfg_set(C_SKIPTYPE, (uint32_t)v); break;
     case MI_SKIPVAL: dm_cfg_set(C_SKIPVAL, (uint32_t)v); break;
     case MI_CPU: dm_clock = (uint32_t)v * 50; break;
+    case MI_AUTOCLK: if (dsfast_clock) dsfast_clock(2, v); break;
     case MI_FF: nds.fast_forward = (uint8_t)v; dtr_fastforward(nds.fast_forward); break;
     case MI_SPEED: dm_cfg_set(C_INTERVAL, v ? 5000000u / DM_PCT[v] : 0); break;
     case MI_ROTATE: nds.keys_rotate = v; break;
@@ -285,6 +331,7 @@ static void dm_set(int id, int v)
 static int dsm_v_hidden(int id)
 {
     char b[MAX_PATH * 2];
+    if (id == MI_AUTOCLK) return dm_autoclk() < 0;
     switch (id) {
     case MI_OVERLAY: return nds.overlay.max <= 0;
     case MI_WALL: return nds.theme.max <= 0;
@@ -317,10 +364,8 @@ static void dsm_v_text(int id, char *o, int n)
     const char *s = NULL;
     o[0] = 0;
     if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {
-        uint16_t c = ((uint16_t *)(DS_CFG + C_KEYS))[id - MI_BTN0];
-        for (i = 0; i < N_BTN; i++)
-            if (DM_CODE[i] == c) s = dsm_btn[i];
-        snprintf(o, n, "%s", dsm_v_tr(s ? s : "None"));
+        i = dm_key_at(dm_key_get(id - MI_BTN0));
+        snprintf(o, n, "%s", dsm_v_tr(i >= 0 ? dsm_keyn[i] : "None"));
         return;
     }
     if (id == MI_USER) {
@@ -408,18 +453,31 @@ static int dsm_v_step(int id, int dir)
     if (id >= MI_BTN0 && id < MI_BTN0 + N_BTN) {      /* the button that had this key gets the one this had */
         static uint16_t base[N_BTN], last[N_BTN];     /* as they were before this one was changed: the ones passed on the way stay */
         static int whose = -1;
-        uint16_t *k = (uint16_t *)(DS_CFG + C_KEYS);
-        int i, at = 0;
-        if (whose != id || memcmp(k, last, sizeof(last))) {
-            memcpy(base, k, sizeof(base));
+        uint16_t now[N_BTN], old;
+        int i, j, row = id - MI_BTN0, at, n = row < N_DSBTN ? N_BTN : N_BTN + 1;      /* (the last one: none) */
+        for (i = 0; i < N_BTN; i++) now[i] = dm_key_get(i);
+        if (whose != id || memcmp(now, last, sizeof(last))) {
+            memcpy(base, now, sizeof(base));
             whose = id;
         }
-        for (i = 0; i < N_BTN; i++) if (DM_CODE[i] == k[id - MI_BTN0]) at = i;
-        at = (at + dir + N_BTN) % N_BTN;
-        memcpy(k, base, sizeof(base));
-        for (i = 0; i < N_BTN; i++) if (k[i] == DM_CODE[at]) k[i] = base[id - MI_BTN0];
-        k[id - MI_BTN0] = DM_CODE[at];
-        memcpy(last, k, sizeof(last));
+        at = dm_key_at(now[row]);
+        if (at < 0) at = row < N_DSBTN ? 0 : N_BTN;
+        do at = (at + dir + n) % n; while (DM_KEPT(row, at));
+        memcpy(now, base, sizeof(now));
+        old = base[row];
+        now[row] = at < N_BTN ? DM_CODE[at] : DM_NOKEY;
+        for (i = 0; i < N_BTN; i++)
+            if (i != row && at < N_BTN && base[i] == DM_CODE[at]) {
+                now[i] = DM_KEPT(i, dm_key_at(old)) ? DM_NOKEY : old;
+                if (now[i] == DM_NOKEY && i < N_DSBTN)           /* a DS button is never left without one: the one nobody has */
+                    for (at = 0; at < N_BTN; at++) {
+                        for (j = 0; j < N_BTN && (j == i || now[j] != DM_CODE[at]); j++) ;
+                        if (j == N_BTN) { now[i] = DM_CODE[at]; break; }
+                    }
+                break;
+            }
+        for (i = 0; i < N_BTN; i++) dm_key_set(i, now[i]);
+        for (i = 0; i < N_BTN; i++) last[i] = dm_key_get(i);
         dm_cfg_dirty = 1;
         return 1;
     }
@@ -444,7 +502,7 @@ static void dm_defaults(void)
     static const struct { short id, v; } D[] = {
         { MI_ALT, NDS_DIS_MODE_S0 }, { MI_SWAP, 1 }, { MI_FILTER, 1 }, { MI_ALPHA, NDS_ALPHA_MAX - 3 }, { MI_BORDER, 1 }, { MI_POSITION, 0 },
         { MI_OVERLAY, 0 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_SMALLHI, 0 }, { MI_SMALLSIZE, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
-        { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
+        { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_AUTOCLK, 0 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
         { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENSLOW, PEN_SLOW_DEF / 5 }, { MI_PENACC, PEN_ACCEL_DEF }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
         { MI_COMPRESS, 0 }, { MI_SNAPSHOT, 1 }, { MI_BACKUP, 0 }, { MI_CHEATSON, 1 }, { MI_UNZIP, 1 }
     };
@@ -456,7 +514,7 @@ static void dm_defaults(void)
     if (nds.hres_mode) pre_dis_mode = NDS_DIS_MODE_VH_S0;       /* the layout comes back with the low resolution */
     else nds.dis_mode = NDS_DIS_MODE_VH_S0;
     dm_clock = nds.maxcpu >= 1800 ? 1800 : 1600;
-    for (i = 0; i < N_BTN; i++) ((uint16_t *)(DS_CFG + C_KEYS))[i] = DM_CODE[i];
+    for (i = 0; i < N_BTN; i++) dm_key_set(i, DM_CODE[i]);
     dm_cfg_dirty = 1;
 }
 static int dm_cheat_flip(int k);
@@ -520,7 +578,7 @@ static int dsm_v_action(int id)
         return DR_STAY;
     }
     case MI_BTN_RESET:
-        for (i = 0; i < N_BTN; i++) ((uint16_t *)(DS_CFG + C_KEYS))[i] = DM_CODE[i];
+        for (i = 0; i < N_BTN; i++) dm_key_set(i, DM_CODE[i]);
         dm_cfg_dirty = 1;
         return DR_STAY;
     }
@@ -820,6 +878,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
     dm_cfg_dirty = dm_cheat_dirty = dm_reset = 0;
     dm_local_path(b, sizeof(b));
     dm_local = dm_exists(b);
+    if (dsfast_clock) dsfast_clock(0, 0);
     dm_clock = dm_clock0 = get_cpuclock();
     if (DS_C(C_SLOT) > 9) DS_C(C_SLOT) = 0;
     dsm_pg = dsm_sub = dsm_ask = 0;

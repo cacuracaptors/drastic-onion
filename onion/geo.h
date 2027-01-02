@@ -228,6 +228,7 @@ static void gt_frame(u8 *g)
 static u32 gt_load(u8 *g, u32 a, u32 b, u32 c)
 {
     u32 r, on = gt_p != 0;
+    es_stop();
     gt_end();
     r = ((gt_fn *)(void *)gt_t[8])(g, a, b, c);
     if (on)
@@ -237,6 +238,7 @@ static u32 gt_load(u8 *g, u32 a, u32 b, u32 c)
 static u32 gt_store(u8 *g, u32 a, u32 b, u32 c)
 {
     u32 r, on = gt_p != 0;
+    es_stop();
     gt_end();
     r = ((gt_fn *)(void *)gt_t[9])(g, a, b, c);
     if (on)
@@ -245,6 +247,7 @@ static u32 gt_store(u8 *g, u32 a, u32 b, u32 c)
 }
 static u32 gt_reset(u8 *g, u32 a, u32 b, u32 c)
 {
+    es_stop();
     gt_end();
     return ((gt_fn *)(void *)gt_t[10])(g, a, b, c);
 }

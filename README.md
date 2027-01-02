@@ -7,9 +7,9 @@ Since Beta 5.1 the zip also ships an updated build of steward-fu's SDL2 layer (b
 
 Result: full speed with **every frame drawn** in normal scenes and smooth frame pacing.
 
-## Status: 1.0
+## Status: 1.1
 
-This is the first full release. It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
+It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
 (Outrageous-Chef-8029, who also helped find the RC1 fix); the **Mini v2/v3 and Mini Flip are untested**.
 
 Please open an issue with your device, OnionOS/RedOnion version, the games you played and for how long, and
@@ -65,6 +65,8 @@ New functions (1.0), in the System page but for the stylus:
   02097454 00000064
   ```
 - **Second screen in high resolution** (3D page, off unless you turn it on): the other screen in a corner, see-through, over the high-resolution one. It takes 1 to 4 ms per frame: for the lighter games. **Small screen size** (Screen page): 170x128 to 256x192, also for the "Small on big" layout.
+- **Buttons** (Controls page, 1.1): every button but MENU can be changed, L2 and R2 included, and the stylus and the swap of the
+  screens can go on any button, or on none. The menu also opens with the stylus in use.
 - **Overlay**: drawn once per frame instead of twice, less than half the cost in low resolution.
 - **All options as they came**: every option and the buttons go back; saves, menu language and DS user stay.
 
@@ -226,6 +228,37 @@ All details, with the measurements behind each one, are in the comments at the t
     stayed 1 or 3 refreshes now and then. Changes of rhythm in 26 s with frameskip fixed at 1: Castlevania 344 -> 54, Ultimate
     Spider-Man 150 -> 42, Mario Kart DS 156 -> 43; Spirit Tracks with the automatic one 80 -> 41.
 
+43. **Shadows in functions of their own** (1.1): they are many and tiny, and the general drawing spent more time getting ready
+    for textures and lights they do not have than on their pixels. Same picture (`DSFAST_SHD=0` turns it off).
+44. **Covered ends of the rows left out** (1.1): 28 already left out whole polygons and rows; now each row that is left is drawn only
+    from where it can be seen to where it can (`DSFAST_CUT=0`).
+45. **Outlines** (edge marking, 1.1): 32 pixels without one are answered with a single question, and painted without looking for it again.
+46. **Upright polygons** (1.1): the depth is asked for 32 pixels ahead, and in full light the colour of the texture goes as it is
+    (`DSFAST_WHITE=0`).
+47. **Waits that sleep** (1.1): with the menu open DraStic kept a whole core busy, now it sleeps; and the wait for the next frame sleeps
+    until the last tick before it instead of looking at the clock (`DSFAST_TICK=0`).
+48. **The two DS Zeldas at an even rhythm** (1.1): Phantom Hourglass and Spirit Tracks made a 3D picture after 2, 2, 2, 2 and 3 frames,
+    over and over. With the emulated ARM9 slower they make one every 2 frames, and each frame costs less. Only in these two
+    games, and only while they go like that: scenes at 60 and late pictures get all of it (`onion/arm9.h`, `DSFAST_ARM9=0`).
+49. **Small polygons** (1.1): those up to a few pixels wide have a function of their own, without the work of the wide ones (`DSFAST_TINY=0`).
+50. **Memory asked for ahead** (1.1): the depth and the colour that is already there, a few pixels ahead, and the start of the row after the next.
+51. **Edges of the polygons in one pass** (1.1): DraStic went over each edge five times, writing and reading back in between (`DSFAST_EDGES=0`).
+    A million random polygons against DraStic's own functions: none different (`onion/bench/edges_test.c`).
+52. **The refresh to spare stays** (1.1): in games of 30 pictures a second, once one came late there is a refresh to spare, so that the
+    next ones do not show; it was lost again whenever only the 2D changed (a map, a text). GTA Chinatown Wars, 45 s: pictures whose time on
+    the screen was not the game's 51 -> 7. They get to the screen 9 ms later there on average, 5 in Spirit Tracks (`DSFAST_HOLD=1`: as before).
+53. **The 3D starts earlier** (1.1): the polygons of a picture are ready at line 192 of the DS and DraStic started on them at 215, with the second
+    core idle in between: 2 to 10 ms of each frame. Now it starts at once, and at 215 it is checked that the game has not changed a
+    texture or a register of the 3D meanwhile (then it is done again, as before). Same pictures, none later (`DSFAST_EARLY=0`; `3`: each one
+    drawn both ways and compared).
+54. **The rows of the polygons by hand** (1.1): in assembly (`onion/f3d_rows.S`), and put in the order in which the Cortex-A7 waits least by
+    `tools/sched_a7.py`, from what each instruction was measured to take on the device. The rows take 30 to 40% less time, the
+    pictures are the same (`DSFAST_HAND=0`: as before; `2`: each polygon drawn both ways and compared).
+55. **Fog in one pass** (1.1): the weights and the colours together, and where there is none to be seen the pixels are only copied.
+56. **Blended captures** (1.1): a picture mixed with the one before it (the opening of Pokemon White), 16 pixels at once (`DSFAST_CAP=0`).
+
+43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
+
 39 to 41 give the same picture as before: `DSFAST_L2X=2`, `DSFAST_K2D=2`, `DSFAST_HID=2` and `DSFAST_SAME=2` do both ways and count
 the differences in `dsfast.log` (none in the 19 to 21 games checked, but for the known one-level difference in the captured
 picture of Spirit Tracks' title).
@@ -258,9 +291,11 @@ clang (no libc headers needed):
 ```
 cd onion
 A="-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard"
+arm-linux-gnueabihf-gcc $A -c -o rows0.o f3d_rows.S
+python3 ../tools/sched_a7.py arm-linux-gnueabihf-objdump rows0.o rows.o          # the order for the Cortex-A7
 arm-linux-gnueabihf-gcc $A -marm -ffreestanding -O3 -fno-strict-aliasing -fno-stack-protector -fPIC -c -o f3d.o f3d_draw.c
 clang --target=armv7a-linux-gnueabihf $A -ffreestanding -O2 -fPIC -shared -nostdlib -fuse-ld=lld \
-      -o libdsfast.so dsfast.c dsfast_neon.S f3d.o <toolchain>/arm-linux-gnueabihf/libc/lib/libdl.so.2
+      -o libdsfast.so dsfast.c dsfast_neon.S rows.o f3d.o <toolchain>/arm-linux-gnueabihf/libc/lib/libdl.so.2
 ```
 
 The SDL2 layer (`sdl2/`) is built with the Miyoo Mini GCC 8.3 toolchain

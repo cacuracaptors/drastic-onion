@@ -179,8 +179,12 @@ static void sm_bin(u8 *rt, u32 bin, void (*draw)(u8 *, u32, void (*)(u8 *), int)
     c = thread_us();
     __builtin_memset(&h, 0, sizeof h);
     k2_add(&h, r + 0x40, 0x14);
-    k2_add(&h, g + 0x9960, 0xe0);            /* fog density, edge and toon colours */
-    k2_add(&h, g + 0x9a60, 0x20);            /* fog colour and offset */
+    {
+        u32 fog[2] = { *(u32 *)(g + 0x9a64), *(u32 *)(g + 0x9a70) };     /* fog colour and offset (the rest around them: early.h) */
+        k2_add(&h, fog, sizeof fog);
+    }
+    k2_add(&h, g + 0x9960, 0x20);            /* fog density */
+    k2_add(&h, g + 0x99a0, 0x78);            /* edge and toon colours */
     sm_list(&h, v, g, g[0x9a88] ^ 1u, bin, 0);
     sm_list(&h, v, g, g[0x9a88] ^ 1u, bin, 1);
     if ((s->ok & bit) && k2_same(&h, &s->h[bin]))

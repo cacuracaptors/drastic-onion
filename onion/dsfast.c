@@ -150,6 +150,7 @@ static void frame_ready(void)
     __sync_fetch_and_add(&frame_seq, 1);
     futex(&frame_seq, 1 | 128, 0x7fffffff, 0);   /* FUTEX_WAKE_PRIVATE */
 }
+static int copy_mode;
 /* the video thread has a frame in hand (from the hand-off until it asks for the next one); see vid_room */
 static volatile int vid_busy, vid_loops, vid_waiter;
 static u32 vid_waits, vid_wait_us;
@@ -173,9 +174,11 @@ int usleep(unsigned int us)
             raised = 1;
             sys3(97, 0, 0, -10);   /* setpriority(PRIO_PROCESS, this thread, -10) */
         }
-        if ((mono_us() - last_frame_us > 100000)) {
+        if (copy_mode != 3 && mono_us() - last_frame_us > 100000) {
             /* no emulated frame for 100 ms: a menu is open and draws without system_frame_sync, so nobody
-               would wake us; yield instead of sleeping (a sleep here lasts up to the next 10 ms tick) */
+               would wake us; yield instead of sleeping (a sleep here lasts up to the next 10 ms tick). With the
+               rebuilt SDL the hand-off wakes this thread in the menus too (dsfast_update_screen_wake): yielding there
+               only kept a whole core busy for as long as a menu was open */
             sys3(158, 0, 0, 0);   /* sched_yield */
             seen = frame_seq;
             return 0;
@@ -304,20 +307,61 @@ static int vs_wait(s64 end)
     }
 }
 
+/* This kernel wakes nobody between two ticks (10 ms): every sleep, however short, ends at the next one. The wait for the next
+   frame was spent looking at the clock unless more than 11 ms were left: 20 to 45% of the time of the emulation thread in
+   light games (Pokemon Black, LEGO Batman 2, Super Mario 64). The ticks always come at the same place of the clock, so it is
+   known when the next one is: if that is before the end, sleep until it, and only look at the clock for the rest. The end is
+   as exact as before. TEST: DSFAST_TICK=0. */
+#define TICK_US 10000
+static int tick_mode = 1, tick_ok;
+static s64 tick_at;                /* a moment when a tick came */
+static u32 alt_breaks, alt_again;
+static u32 tick_n, tick_bad, tick_slept10, tick_spun10;
+static void tick_sleep(s64 *t)
+{
+    s64 a = *t, b;
+    s32 d;
+    usleep(1);
+    b = mono_us();
+    *t = b;
+    tick_n++;
+    tick_slept10 += (u32)(b - a) / 10;
+    if (b - a > TICK_US + 500)
+        tick_bad++;                /* somebody else had the processor */
+    d = (s32)((u32)(b - tick_at) % TICK_US);
+    if (d > TICK_US / 2)
+        d -= TICK_US;
+    /* the earliest one is the right one: a thread can wake up late, never early; 1 us of slack for each, to follow */
+    if (!tick_ok || b - tick_at > 2000000000)
+        tick_at = b;
+    else
+        tick_at = d <= 0 ? b : b - d + 1;
+    tick_ok = 1;
+}
 static void wait_us(u32 us)
 {
-    s64 end, t;
+    s64 end, t, a;
     if (!us)
         return;
     end = mono_us() + us;
     if (vs_mode && vs_wait(end))
         return;
     t = mono_us();
-    if (end - t > 11000)
+    if (tick_mode) {
+        while (!tick_ok || end - t > TICK_US + 1000)     /* (the first time only to learn when they come) */
+            tick_sleep(&t);
+        if (tick_ok && end - t > 1500) {
+            u32 left = TICK_US - (u32)(t - tick_at) % TICK_US;       /* until the next tick */
+            if (left > 1000 && t + left + 300 < end)                 /* (right before or after one it is not certain which) */
+                tick_sleep(&t);
+        }
+    } else if (end - t > 11000)
         delay_us((u32)(end - t) - 11000);
+    a = t;
     do
         t = mono_us();
     while (t < end);
+    tick_spun10 += (u32)(t - a) / 10;
 }
 
 static u32 resync_n, resync_ms;   /* frames that fell >100 ms behind: debt dropped (dsfast.log) */
@@ -328,10 +372,24 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 tex_n, tex_us, eb_n;
+static u32 es_n, es_bad, es_late, es_gain;       /* section 53 */
+static volatile int es_on, es_abort;
+static int es_spoil, es_win, es_k, es_pred;
+static void es_start(void);
+static int es_mode4;
+static u32 es_why[56];
+static void es_twice(u8 *v);
+static char es_txt[1200];
+extern int snprintf(char *, unsigned int, const char *, ...);
+static void es_stop(void);
+static void es_check(const u8 *v);
+static u32 es_ncmp, es_ndif;
+static int es_keep(u8 *v3d, u32 arg);
 static u32 gt_batches, gt_frames, gt_on_n, gt_work_sum, gt_wait_sum, gt_windows, gt_offs;     /* section 26 */
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
+static int hold_mode = 2;          /* TEST: DSFAST_HOLD=0 never, 1 only while the frames take turns without a miss */
 static volatile int hold_on;       /* a picture for the screen every second frame, no more: 30-fps pairs, 3D on both screens */
 /* How even the speed of the game is: every 16 frames (about a quarter of a second), the real time they took. spd_hist: under 85%
    of the DS's speed, 85-92, 92-97, 97-103 (right), 103-108, over 108; spd_chg: change from one quarter to the next */
@@ -571,8 +629,16 @@ static int prof_on;                   /* section 17 */
 static u32 pf_2d, pf_wait3d, pf_lines;
 static u32 pd[2][6], pd_hist[2][64];
 static void prof_frame(u32 w, int counted, int drawn_next);
+/* the same by kind of scene: many games have some of 60 pictures per second and some of 30 (a long frame and a short one: two
+   refreshes for both) */
+static u32 md_n[2], md_late[2], md_chg[2], md_sum[2], md_prev;
 static void count_work(u32 w)
 {
+    int p = is_30fps;
+    md_n[p]++;
+    md_sum[p] += w / 10;
+    md_late[p] += p ? w + md_prev > 33500 : w > 16750;
+    md_prev = w;
     work_n++;
     work_ms[w / 1000 < 63 ? w / 1000 : 63]++;
     work_sum10 += w / 10;
@@ -624,13 +690,18 @@ static u32 thread_us(void);
 static u32 cpu_n, cpu_t0;
 static u64 cpu_us;            /* processor time of the emulation thread, without what it waits */
 static void alt_follow(void *sys);
+static void ck_frame(u32 work, int whole, int pair);
+static u32 ck_menu(u32 chip);
+static void ck_check(void);
 void dsfast_system_frame_sync(void *sys)
 {
     s64 t = mono_us();
     g_sys = sys;
     term_setup();
-    if (term_want)
+    if (term_want) {
+        es_stop();
         term_real(15);
+    }
     vs_setup();
     nice_follow();
     s64 work_us = sync_end_us ? t - sync_end_us - vid_wait_frame : 0;
@@ -639,7 +710,7 @@ void dsfast_system_frame_sync(void *sys)
     copy_setup_late();
     static s64 prev_t;
     if (prev_t && t - prev_t > 200000)   /* a menu or a load, wherever the emulation thread waited for it */
-        mhz_menu = cpu_mhz();    /* the menu's CPU value is set in the chip when it closes: one read per menu */
+        mhz_menu = ck_menu(cpu_mhz());    /* the menu's CPU value is set in the chip when it closes: one read per menu */
     prev_t = t;
     if (counted) {
         count_work((u32)work_us);
@@ -656,7 +727,10 @@ void dsfast_system_frame_sync(void *sys)
         rep_set = F(sys, SKIP_NEXT) = 0;
     frame_sync(sys, work_us);
     alt_follow(sys);
-    hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10;
+    ck_frame((u32)work_us, counted && !CFG(sys, FAST_FORWARD), is_30fps);
+    /* a picture every second frame, for the most part: now and then only the 2D changes (a text, a map) and there are pictures in
+       two or three frames in a row. Without holding right after those the refresh to spare was lost again each time */
+    hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10 || (hold_mode == 2 && __builtin_popcount(left_hist) >= 11);
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
     if (prof_on)
@@ -699,6 +773,7 @@ static void measure_vsync(void)
             flip_hist[d < 14000 ? 0 : d < 19500 ? 1 : d < 36000 ? 2 : 3]++;
             flip_ref[k < 5 ? k : 5]++;
             flip_chg += k != before;
+            md_chg[is_30fps] += k != before;
             before = k;
         }
     /* a game at 30 or 20 frames a second (or a fixed frameskip) never has two flips one refresh apart: without these
@@ -731,7 +806,8 @@ extern int pthread_cond_timedwait(pcond_t *c, pmutex_t *m, const struct timespec
 static volatile int flip_gen, flip_stop;
 static int flip_stuck;
 static u32 flip_stuck_n, flip_drop_n;
-static int hold_mode = 1;          /* TEST: DSFAST_HOLD=0 */
+static int copy_mode;
+static volatile u32 hand_frame;      /* the frame of the picture the video thread has in hand */
 static u32 pic_frame, shown_frame, hold_n;   /* the frame each picture is of (set by the hand-over, from pic_drawn) */
 static void *flip_thread(void *p)
 {
@@ -753,7 +829,20 @@ static void *flip_thread(void *p)
             shown_frame = pic_frame;
             if (hold_on && hold_mode && per > 15000 && (d == 2 || d == 3)) {
                 u32 on = (u32)(mono_us() - vs_last) / per + 1;       /* if it is flipped now */
-                if (on + 1 == d) {
+                s32 left = (s32)(on * per) - (s32)(u32)(mono_us() - vs_last);     /* until the next refresh */
+                if (on + 1 == d && hold_mode == 2 && left < 700) {
+                    /* so near that the page again might miss it and wait for the one after: let it go by, and flip */
+                    s64 to = mono_us() + left + 300;
+                    pthread_mutex_unlock(&fmtx);
+                    while (mono_us() < to)
+                        ;
+                    pthread_mutex_lock(&fmtx);
+                    hold_n++;
+                    if (gen != flip_gen) {
+                        pthread_mutex_unlock(&fmtx);
+                        return 0;
+                    }
+                } else if (on + 1 == d) {
                     vs_inflight = 1;
                     pthread_mutex_unlock(&fmtx);
                     real_ioctl(ffd, FBIOPAN_DISPLAY, &v);            /* the same page again: returns at the vsync */
@@ -845,7 +934,7 @@ static void flip_setup(int fd)
     fvar = cur;
     ffd = fd;
     if (getenv("DSFAST_HOLD"))
-        hold_mode = 0;
+        hold_mode = getenv("DSFAST_HOLD")[0] - '0';
     pthread_condattr_init(attr);
     pthread_condattr_setclock(attr, 1);     /* CLOCK_MONOTONIC, for flip_wait */
     pthread_cond_init(&fcond, attr);
@@ -886,7 +975,7 @@ int ioctl(int fd, unsigned long req, void *arg)
         }
     }
     pending = (int)(page * page_h);
-    pic_frame = pic_drawn;
+    pic_frame = copy_mode == 3 ? hand_frame : pic_drawn;     /* (by now the lines of the next one may be under way) */
     pthread_cond_broadcast(&fcond);
     pthread_mutex_unlock(&fmtx);
     /* the SDL layer does yoffset ^= height after this call: make that land on the next of the 3 pages */
@@ -953,6 +1042,7 @@ static u32 cpu_mhz(void)
     return mhz;
 }
 static u32 mhz_start;
+#include "clock.h"
 
 /* Settings of the SDL layer's menu that it does not save itself (section 15): the CPU clock chosen in its menu
    (set in the chip, read back here) and the screen the stylus is on (nds.pen.pos, MENU+UP/DOWN in stylus mode;
@@ -1001,6 +1091,9 @@ static int k2_t2ok;
 extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
+static void a9_write(void *f);
+static void a9_follow(void *sys, int made);
+static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px, hand_n, hand_chk, hand_bad;
 static void write_log(void)
 {
     void *f = log_fopen("dsfast.log", "w");
@@ -1011,7 +1104,7 @@ static void write_log(void)
     clock_gettime(1, &ts);
     secs = (u32)(ts.tv_sec - start_sec);
     fps10 = secs ? frames_n * 10 / secs : 0;
-    log_printf(f, "libdsfast 1.0\n");
+    log_printf(f, "libdsfast 1.1\n");
     log_printf(f, "screen: %ux%u, pages: %s\n", flip_xres, page_h, flip_state == 1 ? "3 (flip without blocking)" :
             flip_state == -1 ? "2 (plain flip)" : "not set up");
     log_printf(f, "panel refresh: %u.%02u Hz (%u vsyncs measured)\n", hz100 / 100, hz100 % 100, vsync_n);
@@ -1041,7 +1134,9 @@ static void write_log(void)
     ar_write(f);
     st_write(f);
     hid_write(f);
+    ck_write(f);
     sm_write(f);
+    a9_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
                    k2_mode, k2_frames, k2_kept, k2_new, k2_why[1], k2_why[2], k2_why[3], k2_why[4], k2_why[5], k2_why[6], k2_used, k2_left,
@@ -1061,9 +1156,13 @@ static void write_log(void)
     log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
                spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
+    if (es_n || es_mode4) log_printf(f, "3D started at line 192: %u pictures, %u of them done again at line 215 (left out %u); %u us ahead; compared %u, different %u%s\n", es_n, es_bad, es_late, es_n > es_bad ? es_gain / (es_n - es_bad) : 0, es_ncmp, es_ndif, es_txt);
+    if (es_n) { u32 i; log_printf(f, "3D started, registers changed:"); for (i = 0; i < 56; i++) if (es_why[i]) log_printf(f, " %u:%u", i, es_why[i]); log_printf(f, "\n"); }
     log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
+    log_printf(f, "polygons with a light, opaque: %u in their own functions, %u others by the usual ones; checked %u, different %u (%u pixels)\n", f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px);
+    log_printf(f, "polygons with their rows by hand: %u, checked %u, different %u\n", hand_n, hand_chk, hand_bad);
     if (flip_stuck_n)
         log_printf(f, "flips that did not come back from the driver in time: %u, pictures dropped meanwhile: %u, threads %u\n", flip_stuck_n, flip_drop_n, (u32)flip_gen + 1);
     log_printf(f, "3D split over both cores: %u of %u 3D frames\n", split_on, split_n);
@@ -1072,6 +1171,9 @@ static void write_log(void)
     if (vs_mode)
         log_printf(f, "vsync wake: waits %u, woken at the target by a flip %u, slept and spun %u\n",
                    vs_waits, vs_woke, vs_spun);
+    log_printf(f, "3D on both screens: turns missed %u times, frames put right at the start of a row %u\n", alt_breaks, alt_again);
+    log_printf(f, "wait for the next frame: slept %u ms (%u times until a tick, late %u), looking at the clock %u ms\n",
+               tick_slept10 / 100, tick_n, tick_bad, tick_spun10 / 100);
     if (work_n) {
         /* percentiles from the 1 ms histogram: the frame time that p% of the frames stay under */
         static const u32 pc[4] = { 500, 900, 990, 999 };   /* per mille */
@@ -1121,6 +1223,9 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
+    for (u32 i = 0; i < 2; i++)
+        if (md_n[i])
+            log_printf(f, "scenes of %s: frames %u, average %u us, over the time %u, changes of rhythm %u\n", i ? "30" : "60", md_n[i], md_sum[i] / md_n[i] * 10, md_late[i], md_chg[i]);
     log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 or 20 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us; engine B moved to the other core %u times\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us, eb_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
@@ -1410,6 +1515,8 @@ static void vid_room(void)
 static void dsfast_update_screen_wake(void)
 {
     vid_room();
+    if (!vid_busy)                       /* busy: the SDL layer throws this one away */
+        hand_frame = pic_drawn;
     vid_busy = 1;
     orig_update_screen();
     if (sync_count - handoff_sync <= 1) {
@@ -1497,6 +1604,9 @@ static int alt_mode = 1;
 /* 3: both screens in sight (or the first frames of such a scene): DraStic showed on each screen the 3D of the other one,
    a frame late. Its 3D is waited for before the lines that use it (early3d), as DraStic does without its 3D thread. */
 static int alt_cur, alt_pend, ov_mode = 1, ov_ok, ov_now;
+/* From the first frame in turns on: it used to be from the 4th one, and whenever a game missed a turn (Spirit Tracks' opening)
+   the 3D of the other screen could be seen for a frame. TEST: DSFAST_ALTN=4. */
+static u32 alt_min = 1;
 static u32 alt_run, alt_last_late;
 static u32 alt_pow;                /* the screen of engine A in the frame that begins (POWCNT1, bit 15) */
 static void alt_follow(void *sys)
@@ -1505,12 +1615,18 @@ static void alt_follow(void *sys)
     int last;
     u32 pow = *(unsigned short *)(io + 0x1b344) >> 15, cap = *(u32 *)(io + 0x1b0a4) >> 31, a;
     int h;
-    alt_run = pow != alt_pow && cap ? alt_run + 1 : 0;
+    if (pow != alt_pow && cap)
+        alt_run++;
+    else {
+        alt_breaks += alt_run >= 16;
+        alt_run = 0;
+    }
     alt_pow = pow;
     last = alt_cur;
     alt_cur = 0;
-    if (!alt_mode || alt_run < 4 || CFG(sys, FAST_FORWARD))
+    if (!alt_mode || alt_run < alt_min || CFG(sys, FAST_FORWARD))
         return;
+    alt_again += alt_run < 4;
     h = alt_mode == 2 ? -1 : hidden_screen();          /* TEST: 2, as with both screens in sight */
     if (h < 0 || alt_run < 16) {
         alt_cur = 3;
@@ -1797,6 +1913,20 @@ static void tex_remap(u8 *video, u32 a, u32 bank, u32 value)
         tex_n++;
         tex_us += (u32)(t - t0);
     }
+    if (es_win) {
+        volatile u32 *t = (volatile u32 *)(*(u8 **)(video + 0x35ab8c) + 0x4000);
+        u32 x = t[4], y = t[6];
+        ((void (*)(u8 *, u32, u32, u32))(void *)rv_tramp)(video, a, bank, value);
+        if (x != t[4] || y != t[6]) {                     /* textures */
+            es_k++;
+            if (es_on) {                                  /* the 3D that was started ahead of time (53.) is not to be shown */
+                es_spoil = es_abort = 1;
+                tex_changed(video);
+            } else if (es_k == es_pred)
+                es_start();
+        }
+        return;
+    }
     ((void (*)(u8 *, u32, u32, u32))(void *)rv_tramp)(video, a, bank, value);
 }
 static void tex_ready(void)              /* on the 3D thread */
@@ -1821,9 +1951,22 @@ static void tex_setup(void)
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     gt_sync();
+    es_win = 0;
+    es_pred = es_k;
+    if (es_on && es_keep((u8 *)v3d, arg)) {
+        int hid = hidden_screen();
+        pr_hist = pr_hist << 1 | 1;
+        a9_follow(g_sys, 1);
+        pr_now = 0;
+        tri_started = 1;
+        tri_tag = alt_pow;
+        hide3d_streak = hid >= 0 && hide_a && *(void **)(hide_a + 0x1c) == *(void **)(DS_SCREENS + 28 * hid + 4) && !(hide_a_cap && hide_a_cap[0x2d]);
+        return;
+    }
     u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
     int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
     pr_hist = pr_hist << 1 | (u32)chg;
+    a9_follow(g_sys, chg);
     pr_now = 0;
     if (pr_pend) {
         if (arg || (!chg && !alt_cur && !(dc & 0x4000))) {
@@ -1859,6 +2002,10 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
         hide3d_streak = 0;
     if (pr_mode && copy && !arg && !alt_cur && ((pr_hist & 0xff) == 0x55 || (pr_hist & 0x1ff) == 0x49) && pr_kept)
         pr_now = ov_now = 1;
+    if (es_mode4 && !arg && chg && !(dc & 0x4000) && !alt_cur && !pr_now) {     /* (test: twice at line 215, compared) */
+        ((void (*)(void *, u32))(void *)hide3d_tramp)(v3d, 0);
+        es_twice((u8 *)v3d);
+    }
     bins_sort();
     pic_new = 1;
     tex_busy = ov_ok && !arg && CFG(g_sys, CFG_THREADED_3D);
@@ -1912,6 +2059,7 @@ static void split_finish_rendering(void *v3d)
         }
     }
     wait3d(v3d);
+    es_check((u8 *)v3d - 0x103cc0);
     if (tri_mode)
         tri_there((u8 *)v3d);
     if (prof_on)
@@ -2045,8 +2193,7 @@ static void hide_setup(void)
     u8 *init = (u8 *)dlsym((void *)0, "SDL_Init");
     const char *noeb = getenv("DSFAST_NO_SKIPEB");
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
-    if (nop30 && nop30[0] == '1')
-        no_pair30 = 1;
+    ck_setup();
     if (getenv("DSFAST_LATE")) {
         char *q = getenv("DSFAST_LATE");
         late_lim = 0;
@@ -2238,14 +2385,17 @@ static void dsfast_render_bins_4x(u8 *rt)
         bin = __atomic_fetch_add(&dsfast_next_bin, 1, __ATOMIC_RELAXED);
         if (bin >= 12)
             break;
+        ck_check();
         bin = bin_order[bin];
         c = thread_us();
         rt[0x240aa] = (u8)bin;
-        if (sm_mode)
-            sm_bin(rt, bin, sm_draw_bin, orig);
-        else
-            sm_draw_bin(rt, bin, orig, 0);
-        bin_us[bin] = thread_us() - c;
+        if (!es_abort) {
+            if (sm_mode)
+                sm_bin(rt, bin, sm_draw_bin, orig);
+            else
+                sm_draw_bin(rt, bin, orig, 0);
+            bin_us[bin] = thread_us() - c;
+        }
         __atomic_fetch_add(&bins_us, bin_us[bin], __ATOMIC_RELAXED);
         __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);
     }
@@ -2257,6 +2407,7 @@ static void dsfast_render_bins_4x(u8 *rt)
         __sync_fetch_and_add(&pf_3d, (u32)(mono_us() - t));
 }
 
+#include "early.h"
 static void steal3d_setup(void)
 {
     const char *off = getenv("DSFAST_NO_STEAL"), *k = getenv("DSFAST_BINS");   /* TEST: DSFAST_BINS=0 none, 1 order, 2 gate */
@@ -2360,15 +2511,24 @@ HIDDEN extern void dsfast_render_scanline_set_3d_visibility(void);
 HIDDEN extern void dsfast_select_pixels_binary32(void);
 HIDDEN extern void dsfast_edge_mark_4x(void);
 HIDDEN extern void dsfast_edge_identify_4x(void);
+HIDDEN extern void dsfast_queue_copy(void);
 #undef HIDDEN
 
 /* fog (fog.h): in the place of the loop over the 32 rows, with the registers of video_3d_resolve_bin_fog_full_4x */
-extern void fog_bin_4x(void) __attribute__((visibility("hidden")));
+extern void fog_bin_4x(void) __attribute__((visibility("hidden"))), fog_weights_4x(void) __attribute__((visibility("hidden"))), fog_modulate_4x(void) __attribute__((visibility("hidden")));
 __attribute__((naked)) static void fog_stub(void)
 {
     __asm__("ldr r12, [r10, #2660]\n\tsub sp, sp, #8\n\tstr r8, [sp]\n\tstr r12, [sp, #4]\n\t"
             "mov r0, r4\n\tmov r1, r6\n\tmov r2, r5\n\tmov r3, r9\n\tbl fog_bin_4x\n\tadd sp, sp, #8\n\t"
             "movw r12, #0x709c\n\tmovt r12, #0x0807\n\tbx r12\n");
+}
+#include "capture.h"
+static void cap_setup(void)                                /* TEST: DSFAST_CAP=0 off */
+{
+    if (*(u32 *)0x080488d0u != 0xe16d42f4u || *(u32 *)0x08048a48u != 0xe16d42f4u || getenv("DSFAST_CAP"))
+        return;
+    patch(0x080488d0u, (void *)cap_blended);
+    patch(0x08048a48u, (void *)cap_blended_3d);
 }
 static void neon3d_setup(void)
 {
@@ -2382,6 +2542,7 @@ static void neon3d_setup(void)
         { 0x080bef80u, 0xe92d4010u, dsfast_select_pixels_binary32 },
         { 0x080c55a0u, 0xe92d4000u, dsfast_edge_mark_4x },
         { 0x080c5658u, 0xe92d4030u, dsfast_edge_identify_4x },
+        { 0x080830ccu, 0xe28c1010u, dsfast_queue_copy },
     };
     const char *off = getenv("DSFAST_NO_NEON3D");
     unsigned i;
@@ -2394,6 +2555,12 @@ static void neon3d_setup(void)
     if (!getenv("DSFAST_FOG") && *(u32 *)0x08077050u == 0xe1a00005u && *(u32 *)0x08077054u == 0xe1a03008u && *(u32 *)0x08077064u == 0xeb01383du &&
         *(u32 *)0x0807707cu == 0xeb0138b0u)
         patch(0x08077050u, (void *)fog_stub);   /* TEST: DSFAST_FOG=0 off */
+    /* the same where there are outlines too: its two functions on each row (the sizes and places were checked with the ones above) */
+    if (!getenv("DSFAST_FOG") && *(u32 *)0x080c5160u == 0xed2d8b10u && *(u32 *)0x080c5164u == 0xe1a0c823u && *(u32 *)0x080c5274u == 0xed2d8b10u &&
+        *(u32 *)0x080c5278u == 0xeeca3b90u && *(u32 *)0x080771c8u == 0xeb0137e4u && *(u32 *)0x080771dcu == 0xeb013824u) {
+        patch(0x080c5160u, (void *)fog_weights_4x);
+        patch(0x080c5274u, (void *)fog_modulate_4x);
+    }
 }
 
 /* ------------------------------------------------------------------ 18b. the drawing of the 3D polygons
@@ -2443,9 +2610,20 @@ static int f3d_ver = 9;
 static f3d_fn f3d_draw, f3d_white[2];
 extern f3d_fn f3d_hpick(int white, int lo) __attribute__((visibility("hidden")));
 extern f3d_fn f3d_wpick(int v, int lo) __attribute__((visibility("hidden")));
+extern f3d_fn f3d_litpick(int several, int holes, int lo) __attribute__((visibility("hidden")));
+static int f3d_lit;              /* the opaque polygons with a light in functions of their own */
+static u32 f3d_lit_n, f3d_usual_n;
+extern int f3d_fast(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, int, int, u8 *, const u32 *, int, int) __attribute__((visibility("hidden")));
+static int f3d_hand = 1;         /* their rows by hand (f3d_fast.h). TEST: DSFAST_HAND=0 off, 2 check */
+static u32 hand_n, hand_chk, hand_bad;
+extern int f3d_hand_small __attribute__((visibility("hidden")));
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
+extern f3d_xfn f3d_shpick(u8 *poly, int lo) __attribute__((visibility("hidden")));
+extern int f3d_tiny(u8 *, const u8 *, const u8 *, u32, u32 *, u32 *, int, int) __attribute__((visibility("hidden")));
+static int f3d_tn = 1;           /* small polygons in functions of their own. TEST: DSFAST_TINY=0 */
+static int f3d_sh = 1;           /* the shadows in functions of their own. TEST: DSFAST_SHD=0 */
 static f3d_xfn f3d_xdraw;        /* the kinds the usual one does not draw: toon, highlight, no texture, one depth */
 static f3d_fn f3d_draw1;         /* low resolution: rows of 256 */
 static f3d_xfn f3d_xdraw1;
@@ -2483,26 +2661,127 @@ static f3d_zfn f3d_zdraw[2];                 /* depth by Z instead of W; high, l
 static f3d_zxfn f3d_zxdraw[2];
 static volatile u32 f3d_zn[8][2], f3d_zbad[8][2];
 extern int f3d_level(u8 *, u8 *, u8 *, u32, u32 *, u32 *, u8 *, const u32 *, int, int, int, int) __attribute__((visibility("hidden")));
+extern int f3d_fulll __attribute__((visibility("hidden")));
 static int f3d_lev = 1;                      /* upright polygons, f3d_level.h. TEST: DSFAST_F3DL=0 off */
 /* the drawing of one of the kinds below. f4: 1 translucent, 2 textured, 4 one colour, 8 depth by W; ext: the extra kinds */
+/* TEST, DSFAST_LIT=2: every such polygon is also drawn twice in copies, in its own function and in the usual one, and compared */
+static u32 lit_chk, lit_bad, lit_px;
+__attribute__((noinline)) static void lit_check(u8 *rt, u8 *edge, u8 *poly, u32 height, const u32 *color, const u32 *depth, u8 *ids, int gour, int holes, const int lo)
+{
+    u32 w = lo ? 256 : 512, n = w * height, i, b = 0, r0, r1, core = rt == f3d_rts[1], was = f3d_hole[core], h0, h1;
+    u32 *m = (u32 *)malloc((n + 64) * 16);
+    if (!m)
+        return;
+    for (i = 0; i < 2; i++) {
+        memcpy(m + (n + 64) * i * 2, color, n * 4);
+        memcpy(m + (n + 64) * (i * 2 + 1), depth, n * 4);
+    }
+    f3d_hole[core] = 1;
+    r0 = (holes ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, m, m + n + 64, gour, 0, ids);
+    h0 = f3d_hole[core];
+    f3d_hole[core] = 1;
+    r1 = f3d_litpick(gour, holes, lo)(rt, edge, poly, height, m + (n + 64) * 2, m + (n + 64) * 3, gour, 0, ids);
+    h1 = f3d_hole[core];
+    f3d_hole[core] = was;
+    for (i = 0; i < n; i++)
+        b += m[i] != m[(n + 64) * 2 + i] || m[n + 64 + i] != m[(n + 64) * 3 + i];
+    __sync_fetch_and_add(&lit_chk, 1);
+    __sync_fetch_and_add(&lit_px, b);
+    if (b || !r0 != !r1 || h0 != h1)
+        __sync_fetch_and_add(&lit_bad, 1);
+    free(m);
+}
+/* DSFAST_HAND=2: every such polygon is also drawn twice in copies, by hand and as before, and compared */
+__attribute__((noinline)) static void hand_check(u8 *rt, u8 *edge, u8 *poly, u32 height, const u32 *color, const u32 *depth, const u8 *ids, int kind, int holes, const int lo, int alpha, const u32 *flat, int wconst, int zmode)
+{
+    u32 w = lo ? 256 : 512, n = w * height, m = n + 64, i, b = 0, core = rt == f3d_rts[1], was = f3d_hole[core], h[2];
+    int r[2];
+    u32 *q = (u32 *)calloc(m, 18);
+    if (!q)
+        return;
+    for (i = 0; i < 2; i++) {
+        u32 *c = q + m * 2 * i, *d = c + m;
+        u8 *id = (u8 *)(q + m * 4) + m * i;
+        memcpy(c, color, n * 4);
+        memcpy(d, depth, n * 4);
+        memcpy(id, ids, n);
+        f3d_hole[core] = 1;
+        if (i)
+            r[i] = f3d_fast(rt, edge, poly, height, c, d, kind, holes, lo, alpha, id, flat, wconst, zmode);
+        else if (zmode)
+            r[i] = f3d_zxdraw[lo](rt, edge, poly, height, c, d, kind == 2 || kind == 5, alpha, id, kind > 2, 0, flat, wconst);
+        else if (kind == 3)
+            r[i] = f3d_shpick(poly, lo)(rt, edge, poly, height, c, d, 0, 1, id, 1, 0);
+        else if (kind > 3 || flat || ((*(u32 *)(poly + 4) >> 4) & 3) == 2)
+            r[i] = (holes ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, c, d, kind == 2 || kind == 5, alpha, id, kind > 3, flat);
+        else
+            r[i] = (alpha ? holes ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw : kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_white[lo])
+                       (rt, edge, poly, height, c, d, kind == 2, alpha, id);
+        h[i] = f3d_hole[core];
+    }
+    f3d_hole[core] = was;
+    if (r[1] >= 0) {
+        for (i = 0; i < m * 2; i++)
+            b += q[i] != q[m * 2 + i];
+        for (i = 0; i < n; i++)
+            b += ((u8 *)(q + m * 4))[i] != ((u8 *)(q + m * 4))[m + i];
+        __sync_fetch_and_add(&hand_chk, 1);
+        if (b || !r[0] != !r[1] || h[0] != h[1])
+            __sync_fetch_and_add(&hand_bad, 1);
+    }
+    free(q);
+}
+/* f3d_fast.h, where it knows the kind (-1: not) */
+LO_INLINE int f3d_by_hand(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *flat, int ext, const int lo, int holes, int zmode)
+{
+    u32 pk = (*(u32 *)(poly + 4) >> 4) & 3;
+    int gour = !(flags & 4), alpha = flags & 1, h = holes && pk != 3, k,
+        kind = !(flags & 2) ? pk == 3 ? 3 : 4 + gour : gour ? 2 : alpha || ext || (*(u32 *)(edge + 0x420) & 0x01f801f8) != 0x01f801f8 || (*(unsigned short *)(edge + 0x582) & 0x1f8) != 0x1f8;
+    if (f3d_hand == 2)
+        hand_check(rt, edge, poly, height, color, depth, ids, kind, h, lo, alpha, flat, flags & 0x20, zmode);
+    if ((k = f3d_fast(rt, edge, poly, height, color, depth, kind, h, lo, alpha, ids, flat, flags & 0x20, zmode)) >= 0)
+        hand_n++;
+    return k;
+}
 LO_INLINE int f3d_go(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, u8 *ids, u32 flags, const u32 *a8, int ext, const int lo, int holes)
 {
     int gour = !(flags & 4), alpha = flags & 1, notex = !(flags & 2), level = f3d_lev && (flags & 6) == 6 && !(*(u32 *)(poly + 4) & 0x30) &&
-        (f3d_ver != 8 || (flags & 0x20)), k;   /* (the exact drawing: only the ones that DraStic also draws in equal steps) */
+        (f3d_ver != 8 || (flags & 0x20)), k, hand = f3d_hand && f3d_ver != 8 && (alpha || (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000);   /* (the exact drawing: only the ones that DraStic also draws in equal steps) */
     if (!(flags & 8)) {
         u32 z = flags & 0x10 ? (u32)*(const unsigned short *)((const u8 *)a8 + 8) << 9 : 0;      /* (a8: its first vertex) */
         const u32 *zc = flags & 0x10 ? &z : 0;
         if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, zc, 1, flags & 0x20, alpha, lo)) >= 0)
+            return k;
+        if (hand && (k = f3d_by_hand(rt, edge, poly, height, color, depth, ids, flags, zc, ext, lo, 0, 1)) >= 0)
             return k;
         return ext ? f3d_zxdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, notex, 0, zc, flags & 0x20)
                    : f3d_zdraw[lo](rt, edge, poly, height, color, depth, gour, alpha, ids, zc, flags & 0x20);
     }
     if (level && (k = f3d_level(rt, edge, poly, height, color, depth, ids, flags & 0x30 ? a8 : 0, 0, flags & 0x30, alpha, lo)) >= 0)
         return k;
+    /* opaque, with a texture, and no row longer than 8 pixels: f3d_tiny.h */
+    if (!ext && f3d_tn && (flags & 11) == 10 && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && f3d_ver != 8) {
+        int white = !gour && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 && (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8;
+        if ((k = f3d_tiny(rt, edge, poly, height, color, depth, gour ? 2 : !white, lo)) >= 0)
+            return k;
+    }
+    if (hand && (k = f3d_by_hand(rt, edge, poly, height, color, depth, ids, flags, flags & 0x30 ? a8 : 0, ext, lo, holes, 0)) >= 0)
+        return k;
     /* opaque, with the light at its full (82% of the pixels of Mario Kart DS, 30% in Trackmania and Spirit Tracks, 2% in GTA) */
     if (!ext && (flags & 15) == 14 && f3d_white[lo] && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000 && (*(u32 *)(edge + 0x420) & 0x01f801f8) == 0x01f801f8 &&
         (*(unsigned short *)(edge + 0x582) & 0x1f8) == 0x1f8)
         return (holes ? f3d_hpick(1, lo) : f3d_white[lo])(rt, edge, poly, height, color, depth, 0, 0, ids);
+    if (!ext && (flags & 11) == 10 && f3d_lit && (*(u32 *)(poly + 4) & 0x1f0000) == 0x1f0000) {
+        f3d_lit_n++;
+        if (f3d_lit == 2) {
+            lit_check(rt, edge, poly, height, color, depth, ids, gour, holes, lo);
+            return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
+        }
+        return f3d_litpick(gour, holes, lo)(rt, edge, poly, height, color, depth, gour, 0, ids);
+    }
+    if (f3d_sh && (flags & 7) == 5 && ((*(u32 *)(poly + 4) >> 4) & 3) == 3 && f3d_ver != 8)
+        return f3d_shpick(poly, lo)(rt, edge, poly, height, color, depth, 0, 1, ids, 1, flags & 0x30 ? a8 : 0);
+    f3d_usual_n++;
     return ext ? (holes && f3d_ver != 8 ? f3d_xhpick(lo) : lo ? f3d_xdraw1 : f3d_xdraw)(rt, edge, poly, height, color, depth, gour, alpha, ids, notex, flags & 0x30 ? a8 : 0)
                : (holes && f3d_ver != 8 ? f3d_hpick(0, lo) : lo ? f3d_draw1 : f3d_draw)(rt, edge, poly, height, color, depth, gour, alpha, ids);
 }
@@ -2538,6 +2817,8 @@ LO_INLINE int f3d_whole(u8 *rt, u8 *edge, u8 *poly, u32 scan, u32 height, u32 fl
     if (f3d_go(rt, edge, poly, height, (u32 *)(rt + (scan << (11 - lo))), (u32 *)(rt + 0x10000 + (scan << (11 - lo))), rt + 0x20000 + (scan << (9 - lo)),
                flags, (const u32 *)a8, ext, lo, s != 0) && (*(u32 *)(poly + 4) & 0x8000))
         *(u32 *)(rt + 0x24000 + 0xc) = 1;
+    if (hid_maps)
+        f3d_cutp[hid_st[0].rt != rt] = 0;
     if (s)
         hid_cover(s, edge, scan, height, flags, (const u32 *)a8, lo);
     return 1;
@@ -2664,6 +2945,7 @@ static int gl_mode = 1;
 static u32 gl_orig[(GL_AFTER - GL_LOOP) / 4 + 2] __attribute__((aligned(16)));
 static unsigned short gl_mine[80];
 #include "light.h"
+#include "arm9.h"
 __attribute__((used)) static void gl_c(u8 *sp)
 {
     gl_light(sp, (unsigned short *)(sp + 108));
@@ -2775,6 +3057,29 @@ __attribute__((naked)) static void pf_render_polygon_4x(void)
 }
 
 static int f3d_lo_on(void) { return f3d_draw1 != 0; }
+/* the edges of the polygons (dsfast_neon.S, f3d_edges.h): in one pass what DraStic does in nine. Bit by bit the same.
+   TEST: DSFAST_EDGES=0 */
+extern void dsfast_edge_left(void) __attribute__((visibility("hidden")));
+extern void dsfast_edge_right(void) __attribute__((visibility("hidden")));
+extern void dsfast_spans_stub(void) __attribute__((visibility("hidden")));
+extern void f3d_edge_marks(u8 *, int, u32) __attribute__((visibility("hidden")));
+static void f3d_edges_init(void)
+{
+    const char *e = getenv("DSFAST_EDGES");
+    if (e && e[0] == '0')
+        return;
+    if (*(u32 *)0x08075320u != 0xebffecd1u || *(u32 *)0x08075348u != 0xebffed90u || *(u32 *)0x080754c0u != 0xeb013eb0u ||
+        *(u32 *)0x080754d4u != 0xebffeffdu || *(u32 *)0x0807534cu != 0xe28a3d16u || *(u32 *)0x08075410u != 0xe28a3d16u ||
+        *(u32 *)0x08075440u != 0xe1a01007u || *(u32 *)0x080714d0u != 0xe16d42f4u || *(u32 *)0x08070694u != 0xe59d70d8u)
+        return;
+    patch(0x0807066cu, (void *)dsfast_edge_left);
+    patch(0x08070990u, (void *)dsfast_edge_right);
+    patch(0x080714d0u, (void *)f3d_edge_marks);
+    patch(0x0807534cu, (void *)dsfast_spans_stub);       /* the loop of the outlines and the order of the two edges together */
+    *(u32 *)0x08075410u = 0xea00000au;                    /* without outlines: a loop that the next function repeats (to 0x08075440) */
+    flush_icache((u32 *)0x08075410u, (u32 *)0x08075414u);
+}
+
 static void f3d_setup(void)
 {
     char *e = getenv("DSFAST_FAST3D");
@@ -2782,6 +3087,7 @@ static void f3d_setup(void)
         return;
     f3d_mode = *e - '0';
     f3d_lev = !(getenv("DSFAST_F3DL") && getenv("DSFAST_F3DL")[0] == '0');
+    f3d_fulll = !(getenv("DSFAST_WHITE") && getenv("DSFAST_WHITE")[0] == '0');
     f3d_chk_on = f3d_mode == 4;
     if (f3d_chk_on && getenv("DSFAST_F3DXS"))
         f3d_xsamp = getenv("DSFAST_F3DXS")[0] == '1' ? 16 : 5;
@@ -2791,6 +3097,22 @@ static void f3d_setup(void)
             f3d_ver = *k == '8' ? 8 : 9;
         f3d_xdraw = f3d_xpick(f3d_ver);
         f3d_draw = f3d_pick(f3d_ver);
+        k = getenv("DSFAST_ALTN");
+        if (k)
+            alt_min = (u32)(k[0] - '0');
+        k = getenv("DSFAST_TICK");
+        if (k)
+            tick_mode = k[0] != '0';
+        if (getenv("DSFAST_TINY"))
+            f3d_tn = 0;
+        if (getenv("DSFAST_SHD"))
+            f3d_sh = 0;
+        if (getenv("DSFAST_HAND")) {
+            f3d_hand = getenv("DSFAST_HAND")[0] - '0';
+            f3d_hand_small = f3d_hand != 0;
+        }
+        k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */
+        f3d_lit = f3d_ver != 9 ? 0 : k ? *k - '0' : 1;
         if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */
             f3d_white[0] = f3d_wpick(f3d_ver, 0);
             f3d_white[1] = f3d_wpick(f3d_ver, 1);
@@ -2830,6 +3152,7 @@ static void f3d_setup(void)
         flush_icache(su4_tramp, su4_tramp + 4);
         patch(FN_SETUP_4X, (void *)f3d_rows);
     }
+    f3d_edges_init();
     if (*(u32 *)FN_RENDER_POLYGON_4X == 0xe16d42f4u && *(u32 *)(FN_RENDER_POLYGON_4X + 4) == 0xe591c008u &&
         *(u32 *)0x08077e14 == 0xebfff4a7u && *(u32 *)0x08077ec8 == 0xebfff47au &&
         !(getenv("DSFAST_PFP") && getenv("DSFAST_PFP")[0] == '0')) {
@@ -3085,6 +3408,7 @@ static void dsfast_gamecard_command(void *card, u32 value)
 }
 static void dsfast_event_scanline_start(void *sys, void *arg)
 {
+    ck_check();
     if (ar_pending && !ar_test_held && (ar_done == ar_job || mono_us() - ar_t0 > 250000)) {
         if (ar_done != ar_job)
             ar_n_forced++;
@@ -3283,10 +3607,12 @@ __attribute__((constructor)) static void dsfast_init(void)
     k2_init();
     small_init();
     steal3d_setup();
+    es_setup();
     sm_setup();
     split_setup();
     copy3d_setup();
     neon3d_setup();
+    cap_setup();
     prof_setup();
     f3d_setup();
     if (steal3d_on)
@@ -3294,6 +3620,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     gl_setup();
     asyncrom_setup();
     state_setup();
+    a9_setup();
     blur_setup();
     mhz_start = cpu_mhz();
 }
