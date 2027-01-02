@@ -19,7 +19,7 @@ device model, real CPU clock, emulation time per frame and frames skipped).
 
 ## Install
 
-1. Download the zip of the latest release (`DraStic-dsfast-Onion-<version>.zip`) from the Releases page.
+1. Download the zip of the latest release (`DraStic-dsfast-OnionOS-RedOnion-<version>.zip`) from the Releases page.
 2. Unzip it to the root of the SD card, replacing files when asked. It contains only:
    - `Emu/NDS/launch.sh` (the Onion launcher with the changes below)
    - `Emu/NDS/libs/libdsfast.so`
