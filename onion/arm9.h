@@ -12,7 +12,7 @@
 #define FN_ARM9_SLICE 0x080ab17cu
 static struct { u32 part, rest; } a9_run __attribute__((used)) = { 65536, 0 };   /* part of the cycles, in 1/65536 */
 static int a9_mode, a9_on, a9_slow;      /* a9_mode: 0 off, 1 the games of the list, 2 always */
-static u32 a9_part = 65536 / 3, a9_iv, a9_hist[16], a9_hn, a9_rest = 120, a9_back, a9_since, a9_frames, a9_all, a9_ups, a9_heavy;
+static u32 a9_part = 65536 / 3, a9_iv, a9_hist[16], a9_hn, a9_rest = 120, a9_back, a9_since, a9_frames, a9_all, a9_ups, a9_heavy, a9_hurry;
 /* r0 = the cycles of the slice, sl = what the ARM9 has left, r4 = the system. The flags of the addition are used later */
 __attribute__((naked)) static void a9_slice(void)
 {
@@ -54,8 +54,16 @@ static void a9_follow(void *sys, int made)
     if (a9_since < 0xffff)
         a9_since++;
     a9_iv++;
-    if (!made)
+    if (!made) {
+        /* late already (something is being loaded, a speech balloon appears): all of the ARM9 until the picture is there */
+        if (a9_slow && a9_iv >= 2 && a9_run.part != 65536) {
+            a9_run.part = 65536;
+            a9_hurry++;
+        }
         return;
+    }
+    if (a9_slow)
+        a9_run.part = a9_part;
     a9_hist[a9_hn++ & 15] = a9_iv;
     a9_iv = 0;
     n = a9_hn < 16 ? a9_hn : 16;
@@ -99,5 +107,5 @@ static void a9_setup(void)
 static void a9_write(void *f)
 {
     if (a9_all || a9_mode == 2)
-        log_printf(f, "slower ARM9: mode %d, %u of %u frames, %u times, too slow for the scene %u\n", a9_mode, a9_frames, a9_all, a9_ups, a9_heavy);
+        log_printf(f, "slower ARM9: mode %d, %u of %u frames, %u times, too slow for the scene %u, late pictures hurried %u\n", a9_mode, a9_frames, a9_all, a9_ups, a9_heavy, a9_hurry);
 }
