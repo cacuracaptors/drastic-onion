@@ -363,9 +363,26 @@ static int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *dep
             }
             goto done_1a;
         }
-        /* where w changes more than that, up to a quarter (an eighth in rows of more than 64 pixels): t = x + x (x - 1) g, x = k / n, and
+        /* where w changes more than that, up to a quarter (an eighth in long rows): t = x + x (x - 1) g, x = k / n, and
            g = dw / (w1 - x dw) is nearly straight: the line through g at 0.5 -+ 0.2071 leaves t at most 1/100 of a pixel off, which is what its 15 bits
            are worth. So a cubic, three additions instead of a division per pixel. Not for the marks of shadows (f3d_rowa_div) */
+        if (F3D_CUBIC(n, ad, wl) && n > 256 && !(((attr >> 4) & 3) == 3 && !pid)) {
+            int32x4_t q[7], hi16 = vdupq_n_s32((s32)0xffff0000);
+            f3d_cubic8(w0f, dwf, n, kfrom, q);
+            if (kfrom) {
+                F3D_ZSKIP
+            }
+            for (k = kfrom; k + 4 < ne; k += 8) {
+                int32x4_t c0 = vandq_s32(vshlq_n_s32(q[0], 1), hi16), c1 = vandq_s32(vshlq_n_s32(q[1], 1), hi16);
+                f3d_cubic8_step(q);
+                F3D_1A_BODY
+            }
+            if (k < ne) {
+                int32x4_t c0 = vandq_s32(vshlq_n_s32(q[0], 1), hi16);
+                F3D_1A_TAIL
+            }
+            goto done_1a;
+        }
         if (F3D_CUBIC(n, ad, wl) && !(((attr >> 4) & 3) == 3 && !pid)) {
             int32x4_t T, D, E, F, hi16 = vdupq_n_s32((s32)0xffff0000);
             f3d_cubic(w0f, dwf, n, kfrom, &T, &D, &E, &F);

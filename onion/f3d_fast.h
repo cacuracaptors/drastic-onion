@@ -126,6 +126,7 @@ HIDDEN u32 f3d_row_c(struct f3d_rc *c)
             Z3 = vaddq_s64(Z0, vdupq_n_s64(6 * zs));
             Z8 = vdupq_n_s64(8 * zs);
         }
+        int32x4_t q8[7];
         if (c->wconst) {
             s32 st = ((const s32 *)F3D_STEPS)[n];
             T0 = vaddq_s32(vmulq_n_s32(vld1q_s32(kk), st), vdupq_n_s32(st * (s32)kfrom));
@@ -147,6 +148,9 @@ HIDDEN u32 f3d_row_c(struct f3d_rc *c)
                 D1 = vaddq_s32(D0, vshrq_n_s32(DD, 1));
                 T0 = vshlq_n_s32(T0, 1); T1 = vshlq_n_s32(T1, 1); D0 = vshlq_n_s32(D0, 1); D1 = vshlq_n_s32(D1, 1); DD = vshlq_n_s32(DD, 1);
                 mode = 0;
+            } else if (F3D_CUBIC(n, ad, wl) && n > 256) {
+                f3d_cubic8(w0f, dwf, n, kfrom, q8);
+                mode = 3;
             } else if (F3D_CUBIC(n, ad, wl)) {
                 f3d_cubic(w0f, dwf, n, kfrom, &T0, &D0, &T1, &D1);
                 mode = 2;
@@ -176,6 +180,10 @@ HIDDEN u32 f3d_row_c(struct f3d_rc *c)
                 c1 = vandq_s32(T1, hi16);
                 T0 = vaddq_s32(T0, D0); T1 = vaddq_s32(T1, D1);
                 D0 = vaddq_s32(D0, DD); D1 = vaddq_s32(D1, DD);
+            } else if (mode == 3) {
+                c0 = vandq_s32(vshlq_n_s32(q8[0], 1), hi16);
+                c1 = vandq_s32(vshlq_n_s32(q8[1], 1), hi16);
+                f3d_cubic8_step(q8);
             } else if (mode == 2) {                  /* T0, and its differences D0, T1, D1 */
                 c0 = vandq_s32(vshlq_n_s32(T0, 1), hi16);
                 T0 = vaddq_s32(T0, D0); D0 = vaddq_s32(D0, T1); T1 = vaddq_s32(T1, D1);

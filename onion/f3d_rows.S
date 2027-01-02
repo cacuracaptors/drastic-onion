@@ -370,15 +370,22 @@ f3d_rowset:
 9:  mov         r3, #0
     pop         {r12, pc}
 /* where w changes up to a quarter (an eighth in long rows): the cubic of f3d_v8.h, the same operations in the same order. s7: dw / (w in the middle) */
-70: sub         r9, r8, #9
+70:
+#ifdef F3D_NO_CUBIC
+    b           30f                     /* (to compare: a division in all of them) */
+#endif
+    cmp         r8, #8
     lsl         lr, r7, #2
-    cmp         r9, #248
-    bhs         30f
+    bls         30f
     cmp         r8, #64
+    addhi       lr, r7, r7, lsl #2
+    cmp         r8, #128
     lslhi       lr, r7, #3
     cmp         lr, r0
     bhi         30f
+    cmp         r8, #256
     ldr         r0, [r12, #RC_INV]
+    bhi         80f
     adr         lr, .Lrq
     vldr        s10, .Lrq + 96
     vmul.f32    s9, s7, s7
@@ -466,6 +473,153 @@ f3d_rowset:
     .float 0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 36.0, 49.0
     .float 0.0, 1.0, 8.0, 27.0, 64.0, 125.0, 216.0, 343.0
     .float 0.0429, 96.0, 32.0, 0.0
+/* rows of more than 256 pixels (f3d_cubic8): steps of 8 pixels, in q0 q1, q2 q4, q5 q6 and q7 */
+80: vpush       {d8-d15}
+    adr         lr, .Lrq8
+    vldr        s10, .Lrq8
+    add         r0, r0, r8, lsl #2
+    vldr        s8, [r0]                /* 1 / n */
+    vmul.f32    s9, s7, s7
+    vmov.f32    s11, s7
+    vldr        s6, .Lrq8 + 4           /* 384 */
+    vldr        s15, .Lrq8 + 8          /* 128 */
+    vmul.f32    s9, s9, s10
+    vmov.f32    s10, #8.0
+    vmul.f32    s14, s8, s8
+    vfma.f32    s11, s7, s9             /* G */
+    add         lr, lr, #16
+    vmov.f32    s13, s11
+    vmul.f32    s12, s11, s7            /* b */
+    vfms.f32    s13, s12, s2            /* a */
+    vmul.f32    s4, s12, s8
+    vsub.f32    s0, s3, s13
+    vsub.f32    s1, s13, s12
+    vmul.f32    s4, s4, s14             /* C */
+    vmul.f32    s0, s0, s8              /* A */
+    vmul.f32    s1, s1, s14             /* B */
+    vmul.f32    s5, s4, s6              /* 384 C */
+    vmul.f32    s7, s5, s10             /* 3072 C: the third difference */
+    vmul.f32    s6, s1, s15
+    vfma.f32    s6, s5, s10             /* 128 B + 3072 C: the second one, at 0 */
+    vld1.32     {d16-d19}, [lr]!        /* q8 0...3, q9 4...7 */
+    vdup.32     q5, d3[0]
+    vdup.32     q6, d3[0]
+    vdup.32     q7, d3[1]
+    vmla.f32    q5, q8, d2[1]
+    vmla.f32    q6, q9, d2[1]
+    vcvt.s32.f32 q7, q7, #30
+    vcvt.s32.f32 q5, q5, #30
+    vcvt.s32.f32 q6, q6, #30
+    vld1.32     {d20-d23}, [lr]!        /* 8...15 */
+    vmul.f32    q12, q8, d0[0]
+    vmul.f32    q13, q9, d0[0]
+    vmul.f32    q14, q10, d0[0]
+    vmul.f32    q15, q11, d0[0]
+    vld1.32     {d16-d19}, [lr]!        /* their squares */
+    vld1.32     {d20-d23}, [lr]!
+    vmla.f32    q12, q8, d0[1]
+    vmla.f32    q13, q9, d0[1]
+    vmla.f32    q14, q10, d0[1]
+    vmla.f32    q15, q11, d0[1]
+    vld1.32     {d16-d19}, [lr]!        /* and cubes */
+    vld1.32     {d20-d23}, [lr]!
+    vmla.f32    q12, q8, d2[0]
+    vmla.f32    q13, q9, d2[0]
+    vmla.f32    q14, q10, d2[0]
+    vmla.f32    q15, q11, d2[0]
+    vcvt.s32.f32 q0, q12, #30
+    vcvt.s32.f32 q1, q13, #30
+    vcvt.s32.f32 q2, q14, #30
+    vcvt.s32.f32 q4, q15, #30
+    cmp         r10, #0
+    vsub.i32    q2, q2, q0
+    vsub.i32    q4, q4, q1
+    beq         81f
+    lsr         r3, r10, #3
+    movw        r0, #0xaaab
+    sub         r9, r3, #1
+    movt        r0, #0xaaaa             /* (1 / 3 of a multiple of 3) */
+    mul         r9, r9, r3
+    sub         r7, r3, #2
+    lsr         r9, r9, #1
+    mul         r7, r7, r9
+    vdup.32     q13, r3
+    mul         r7, r7, r0
+    vdup.32     q14, r9
+    vdup.32     q15, r7
+    vmla.i32    q0, q2, q13
+    vmla.i32    q1, q4, q13
+    vmla.i32    q0, q5, q14
+    vmla.i32    q1, q6, q14
+    vmla.i32    q0, q7, q15
+    vmla.i32    q1, q7, q15
+    vmla.i32    q2, q5, q13
+    vmla.i32    q4, q6, q13
+    vmla.i32    q2, q7, q14
+    vmla.i32    q4, q7, q14
+    vmla.i32    q5, q7, q13
+    vmla.i32    q6, q7, q13
+81: add         lr, r6, #0xb0
+    vld1.32     {d6[], d7[]}, [r6]
+    sub         r9, r11, r10
+    vld1.32     {d16[], d17[]}, [lr]
+    add         lr, r12, #RC_PIDW
+    ldr         r3, [r12, #RC_LE]
+    add         r9, r9, #7
+    vld1.32     {d18[]}, [lr]
+    ldr         r7, [r12, #RC_REC]
+    add         r0, r2, r10, lsl #2
+    lsr         r9, r9, #3
+    vmov.i32    d23, #0xff000000
+    vorr        d6, d6, d18
+    vorr        d7, d7, d18
+    cmp         r3, #0
+    bne         82f
+.macro ROWL cmp
+4:  vshrn.i32   d20, q0, #15
+    vshrn.i32   d21, q1, #15
+    pld         [r0, #128]
+    vadd.i32    q0, q0, q2
+    vld1.32     {d28-d31}, [r0]!
+    vadd.i32    q1, q1, q4
+    vshll.i16   q12, d20, #16
+    vadd.i32    q2, q2, q5
+    vshll.i16   q13, d21, #16
+    vadd.i32    q4, q4, q6
+    vbit        d28, d18, d23
+    vqdmulh.s32 q12, q12, q8
+    vbit        d29, d18, d23
+    vbit        d30, d18, d23
+    vqdmulh.s32 q13, q13, q8
+    vbit        d31, d18, d23
+    vadd.i32    q5, q5, q7
+    vadd.i32    q12, q12, q3
+    subs        r9, r9, #1
+    vadd.i32    q13, q13, q3
+    vadd.i32    q6, q6, q7
+    \cmp        q14, q14, q12
+    \cmp        q15, q15, q13
+    vmovn.i32   d28, q14
+    vmovn.i32   d29, q15
+    vmovn.i16   d22, q14
+    vst1.64     {d20-d22}, [r7 :64]
+    add         r7, r7, #32
+    vst1.64     {d24-d27}, [r7 :64]!
+    bgt         4b
+    vpop        {d8-d15}
+    b           8b
+.endm
+    ROWL        vcgt.u32
+82: ROWL        vcge.u32
+    .p2align 4
+.Lrq8:
+    .float 0.0429, 384.0, 128.0, 0.0
+    .float 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0
+    .float 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0
+    .float 0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 36.0, 49.0
+    .float 64.0, 81.0, 100.0, 121.0, 144.0, 169.0, 196.0, 225.0
+    .float 0.0, 1.0, 8.0, 27.0, 64.0, 125.0, 216.0, 343.0
+    .float 512.0, 729.0, 1000.0, 1331.0, 1728.0, 2197.0, 2744.0, 3375.0
 /* t = k w0 / (w1 n - k dw), as in f3d_v8.h (the ground of Mario Kart DS: a quarter of its 3D): one Newton step, two in the last 4 pixels */
 30: ldr         r0, [r6]
     ldr         r3, [r6, #0xb0]
