@@ -2522,6 +2522,14 @@ __attribute__((naked)) static void fog_stub(void)
             "mov r0, r4\n\tmov r1, r6\n\tmov r2, r5\n\tmov r3, r9\n\tbl fog_bin_4x\n\tadd sp, sp, #8\n\t"
             "movw r12, #0x709c\n\tmovt r12, #0x0807\n\tbx r12\n");
 }
+#include "capture.h"
+static void cap_setup(void)                                /* TEST: DSFAST_CAP=0 off */
+{
+    if (*(u32 *)0x080488d0u != 0xe16d42f4u || *(u32 *)0x08048a48u != 0xe16d42f4u || getenv("DSFAST_CAP"))
+        return;
+    patch(0x080488d0u, (void *)cap_blended);
+    patch(0x08048a48u, (void *)cap_blended_3d);
+}
 static void neon3d_setup(void)
 {
     static const struct { u32 addr; u32 insn; void (*fn)(void); } k[] = {
@@ -3604,6 +3612,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     split_setup();
     copy3d_setup();
     neon3d_setup();
+    cap_setup();
     prof_setup();
     f3d_setup();
     if (steal3d_on)
