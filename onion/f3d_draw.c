@@ -262,6 +262,31 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #undef F3D_W
 #undef F3D_SHADOW
 #undef F3D_EXT
+/* the opaque ones with a texture, by hand (f3d_rows.S); the functions above are for the few that these do not take */
+#define F3D_W 512
+#define F3D_NAME f3d_fast0
+#include "f3d_fast.h"
+#undef F3D_NAME
+#define F3D_HOLES
+#define F3D_NAME f3d_fast0h
+#include "f3d_fast.h"
+#undef F3D_NAME
+#undef F3D_W
+#define F3D_W 256
+#define F3D_NAME f3d_fast1h
+#include "f3d_fast.h"
+#undef F3D_NAME
+#undef F3D_HOLES
+#define F3D_NAME f3d_fast1
+#include "f3d_fast.h"
+#undef F3D_NAME
+#undef F3D_W
+HIDDEN int f3d_fast(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int kind, int holes, int lo)
+{
+    typedef int (*fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int);
+    static const fn f[2][2] = { { f3d_fast0, f3d_fast0h }, { f3d_fast1, f3d_fast1h } };
+    return f[lo][holes](rt, edge, poly, height, color, depth, kind);
+}
 typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
 typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
 HIDDEN f3d_zfn f3d_zpick(int v, int lo) { return v == 8 ? lo ? f3d_z8_lo : f3d_z8 : lo ? f3d_z_lo : f3d_z; }

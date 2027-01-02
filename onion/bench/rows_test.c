@@ -1,0 +1,125 @@
+/* f3d_fast.h against f3d_v8.h on random polygons (rows_test fuzz N), and how long each takes (rows_test) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "../f3d_draw.c"
+static u32 rx = 12345;
+static u32 rn(void) { rx ^= rx << 13; rx ^= rx >> 17; rx ^= rx << 5; return rx; }
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e6 + t.tv_nsec / 1e3; }
+static u32 cb[33 * 512], db[33 * 512], c[2][33 * 512], d[2][33 * 512], e32[1024], pal[256], tex32[65536], buf[16];
+static u8 tex[65536], ids[33 * 512];
+int main(int ac, char **av)
+{
+    u8 *rt = calloc(1, 0x30000), *v = calloc(1, 0x34e000), *edge = (u8 *)e32, poly[32] __attribute__((aligned(8))) = { 0 }, tc[64] __attribute__((aligned(8))) = { 0 };
+    u32 it, bad = 0, taken = 0, px = 0, drawn = 0, k, big = 0;
+    f3d_v8_init();
+    *(u8 **)(rt + 0x24000) = v;
+    *(u8 **)(poly + 12) = tc;
+    *(u32 **)(tc + 16) = pal;
+    if (ac > 1) {
+        u32 nit = atoi(av[2]), kinds[3] = { 0 };
+        for (it = 0; it < nit; it++) {
+            u32 h = 1 + rn() % 32, kind = rn() % 3, holes = rn() & 1, lo = rn() & 1, W = 512 >> lo, pald = rn() & 1, easy = rn() & 1, ho[2], tw, th, i;
+            static unsigned short cut[64];
+            int r0, r1;
+            do { tw = 8u << rn() % 8; th = 8u << rn() % 8; } while (tw * th > 65536);
+            if (!(it & 15)) {
+                for (k = 0; k < 65536; k++) { tex[k] = rn(); tex32[k] = (rn() & 0x1f1f1f) | (easy || (rn() & 7) ? 31u << 24 : (rn() & 31) << 24); }
+                for (k = 0; k < 256; k++) pal[k] = (rn() & 0x3f3f3f) | (easy || (rn() & 7) ? 31u << 24 : (rn() & 31) << 24);
+            }
+            *(unsigned short *)(poly + 2) = rn() & 15;
+            *(u32 *)(poly + 4) = (rn() & ~0x4000u) | 31u << 16;
+            *(const u8 **)(tc + 12) = pald ? tex : (u8 *)tex32;
+            tc[0x2e] = pald; *(unsigned short *)(tc + 0x24) = tw; *(unsigned short *)(tc + 0x26) = th;
+            *(u32 *)(v + 0x34d040) = rn(); *(u32 *)(v + 0x34d044) = rn() & 1 ? 0 : rn() & 31;
+            f3d_le_rt[0] = rn() & 1 ? rt : 0;
+            f3d_rts[0] = 0; f3d_rts[1] = rt;
+            for (k = 0; k < 1024; k++) e32[k] = rn();
+            *(unsigned short *)(edge + 0x420) = rn() & 511; *(unsigned short *)(edge + 0x422) = rn() & 511; *(unsigned short *)(edge + 0x582) = rn() & 511;
+            /* r 0..31 of the three colours of the rows: 0..511, and the differences so that they stay there */
+            for (i = 0; i < 32; i++) {
+                u32 n = rn() % 10 == 0 ? 0 : 1 + rn() % (rn() & 3 ? 40 : W - 1), x0 = rn() % (W - n + 1);
+                s32 w0 = rn() & 0xffffff, w1;
+                switch (rn() & 3) { case 0: w1 = rn() & 0xffffff; break; case 1: w1 = w0; break;
+                    default: w1 = w0 + (s32)((double)w0 / (n + 1) * 2.0 * ((rn() % 2001) / 1000.0 - 1.0)); }
+                if (w1 > 0xffffff) w1 = 0xffffff;
+                if (!w0) w0 = 1;
+                if (w1 <= 0) w1 = 1;
+                *(s32 *)(edge + i * 4) = w0; *(s32 *)(edge + 0xb0 + i * 4) = w1 - w0;
+                if (i < 44) {
+                    *(unsigned short *)(edge + 1408 + i * 4) = x0; *(unsigned short *)(edge + 1584 + i * 4) = n;
+                    *(unsigned short *)(edge + 1760 + i * 4) = rn() % 4; *(unsigned short *)(edge + 1762 + i * 4) = rn() % 4;
+                    if (kind == 2) for (k = 0; k < 3; k++) {
+                        u32 a = rn() & 511, b = rn() & 511, at = k < 2 ? 1056 + 2 * k : 1410, dt = k < 2 ? 1232 + 2 * k : 1586;
+                        *(unsigned short *)(edge + at + i * 4) = a; *(unsigned short *)(edge + dt + i * 4) = b - a;
+                    }
+                }
+                cut[i] = 0; cut[i + 32] = 0xffff;
+                if (n > 8 && (rn() & 1)) { u32 a = (rn() % n) & ~7u, z = ((a + 8 + rn() % n) + 7) & ~7u; cut[i] = a; if (z < n) cut[i + 32] = z; }
+                if (i < h) px += n;
+            }
+            f3d_cutp[0] = 0; f3d_cutp[1] = holes && (rn() & 1) ? cut : 0;
+            for (k = 0; k < 33 * 512; k++) { cb[k] = rn() & 0x9f3f3f3f; db[k] = (rn() & 0xff000000) | (rn() & 3 ? 0xffffff : rn() & 0xffffff); }
+            if (rn() & 1) for (k = 0; k < 33 * 512; k += 1) db[k] = (k >> 6) * 2654435761u >> 8 | (db[k] & 0xff000000);
+            for (i = 0; i < 2; i++) { memcpy(c[i], cb, sizeof cb); memcpy(d[i], db, sizeof db); }
+            f3d_hole[0] = f3d_hole[1] = 1;
+            r0 = (kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_wpick(9, lo))(rt, edge, poly, h, c[0], d[0], kind == 2, 0, ids);
+            ho[0] = f3d_hole[1];
+            f3d_hole[0] = f3d_hole[1] = 1;
+            r1 = f3d_fast(rt, edge, poly, h, c[1], d[1], kind, holes, lo);
+            ho[1] = f3d_hole[1];
+            if (r1 < 0) { big++; continue; }
+            taken++; kinds[kind]++;
+            for (k = 0; k < 33 * 512; k++) drawn += d[0][k] != db[k];
+            if (!r0 != !r1 || ho[0] != ho[1] || memcmp(c[0], c[1], sizeof cb) || memcmp(d[0], d[1], sizeof db)) {
+                if (bad++ < 6) {
+                    for (k = 0; k < 33 * 512 && c[0][k] == c[1][k] && d[0][k] == d[1][k]; k++) ;
+                    printf("it %u kind %u holes %u lo %u pal %u rep %u tw %u th %u h %u cut %d | volta %d %d, furo %u %u | ponto %u,%u de linha x0 %u n %u: cor %08x %08x prof %08x %08x antes %08x\n", it, kind, holes, lo, pald,
+                           poly[2], tw, th, h, f3d_cutp[1] != 0, r0, r1, ho[0], ho[1], k / W, k % W, *(unsigned short *)(edge + 1408 + k / W * 4), *(unsigned short *)(edge + 1584 + k / W * 4), c[0][k], c[1][k], d[0][k], d[1][k], db[k]);
+                }
+            }
+        }
+        printf("%u poligonos (%u %u %u), %u pontos, %u desenhados, %u nao pegos: %u DIFERENTES\n", taken, kinds[0], kinds[1], kinds[2], px, drawn, big, bad);
+        return bad != 0;
+    }
+    {
+        static const u32 W[] = { 6, 12, 24, 48, 120 };
+        u32 kind, w, p, hid, q, f;
+        for (k = 0; k < 65536; k++) { tex[k] = rn(); tex32[k] = (rn() & 0x3f3f3f) | 31u << 24; }
+        for (k = 0; k < 256; k++) pal[k] = (rn() & 0x3f3f3f) | 31u << 24;
+        *(u32 *)(poly + 4) = 31u << 16;
+        *(unsigned short *)(poly + 2) = 3;
+        *(unsigned short *)(tc + 0x24) = *(unsigned short *)(tc + 0x26) = 64;
+        for (hid = 0; hid < 2; hid++) for (p = 0; p < 2; p++) for (kind = 0; kind < 3; kind++) for (w = 0; w < 5; w++) {
+            double best[2] = { 1e18, 1e18 };
+            u32 n = W[w], h = 22, rep = 100000 / (n * h) + 1;
+            *(const u8 **)(tc + 12) = p ? tex : (u8 *)tex32;
+            tc[0x2e] = p;
+            for (k = 0; k < h; k++) {
+                *(s32 *)(edge + k * 4) = 0x100000; *(s32 *)(edge + 0xb0 + k * 4) = 0x800;
+                *(unsigned short *)(edge + 1408 + k * 4) = 40 + k; *(unsigned short *)(edge + 1584 + k * 4) = n;
+                *(u32 *)(edge + 704 + k * 4) = k * 16 << 16; *(u32 *)(edge + 880 + k * 4) = n * 6 | n << 16;
+                *(u32 *)(edge + 1056 + k * 4) = 300 | 200 << 16; *(u32 *)(edge + 1232 + k * 4) = 100 | 50 << 16;
+                *(unsigned short *)(edge + 1410 + k * 4) = 250; *(unsigned short *)(edge + 1586 + k * 4) = 20;
+            }
+            *(unsigned short *)(edge + 0x420) = 300; *(unsigned short *)(edge + 0x422) = 200; *(unsigned short *)(edge + 0x582) = 250;
+            for (k = 0; k < 33 * 512; k++) db[k] = hid && (k & 16) ? 0x1000 : 0xffffff;       /* hid: half of the groups behind */
+            for (q = 0; q < 7; q++) for (f = 0; f < 2; f++) {
+                double t = 0;
+                u32 i;
+                for (i = 0; i < rep; i++) {
+                    memcpy(d[0], db, 22 * 2048);
+                    double a = now();
+                    if (f) f3d_fast(rt, edge, poly, h, cb, d[0], kind, 1, 0);
+                    else (kind ? f3d_litpick(kind == 2, 1, 0) : f3d_hpick(1, 0))(rt, edge, poly, h, cb, d[0], kind == 2, 0, ids);
+                    t += now() - a;
+                }
+                if (t < best[f]) best[f] = t;
+            }
+            printf("%s %s %s linhas de %3u: %5.1f -> %5.1f ns por ponto (%+.0f%%)\n", hid ? "metade escondida" : "tudo a vista    ", p ? "paleta " : "32 bits",
+                   kind == 0 ? "luz cheia   " : kind == 1 ? "uma cor     " : "varias cores", n, best[0] * 1e3 / rep / (n * h), best[1] * 1e3 / rep / (n * h), 100 * (best[1] / best[0] - 1));
+        }
+    }
+    return 0;
+}
