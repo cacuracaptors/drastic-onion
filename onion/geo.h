@@ -196,31 +196,9 @@ static u32 gt_clip(u8 *g, u32 a, u32 b, u32 c) { gt_sync(); return ((gt_fn *)(vo
 static u32 gt_dir(u8 *g, u32 a, u32 b, u32 c) { gt_sync(); return ((gt_fn *)(void *)gt_t[11])(g, a, b, c); }
 static u32 gt_polys(u8 *g, u32 a, u32 b, u32 c) { gt_sync(); return ((gt_fn *)(void *)gt_t[12])(g, a, b, c); }
 static u32 gt_verts(u8 *g, u32 a, u32 b, u32 c) { gt_sync(); return ((gt_fn *)(void *)gt_t[13])(g, a, b, c); }
-/* The last commands of the frame, before the emulation waits for the 3D (split_finish_rendering) and not after it, when DraStic would work through
-   them with the other core idle until the next picture starts (Ultimate Spider-Man: 2 of 21 ms). The lists being drawn are the other ones.
-   TEST: DSFAST_GEO1=0 off */
-static int gt_first = 1;
-
-static void gt_early(u8 *g)
-{
-    s64 t0;
-    const u32 *q = (const u32 *)(g + GT_PTRS);
-    if (!gt_first || !gt_t[0][3])
-        return;
-    t0 = mono_us();
-    if (gt_p) {
-        if (gt_g != g)
-            return;
-        gt_until(0);
-        gt_push(1);
-    } else if (q[0] != (u32)g + GT_CMDS)
-        gt_orig(g);
-    gt_early_us += (u32)(mono_us() - t0);
-}
 /* the end of the frame */
 static void gt_frame(u8 *g)
 {
-    s64 t_late = mono_us();
     if (gt_p) {
         gt_until(0);
         gt_push(1);
@@ -230,7 +208,6 @@ static void gt_frame(u8 *g)
         gt_s[GT_HELD] = 0;
     }
     ((void (*)(u8 *))(void *)gt_t[7])(g);
-    gt_late_us += (u32)(mono_us() - t_late);
     gt_frames++;
     gt_on_n += gt_p != 0;
     gt_busy += alt_cur == 1;
@@ -298,8 +275,6 @@ static void gt_setup(void)
     int i;
     if (e)
         gt_mode = e[0] - '0';
-    if (getenv("DSFAST_GEO1"))
-        gt_first = 0;
     if (!gt_mode)
         return;
     for (i = 0; i < GT_HOOKS; i++)

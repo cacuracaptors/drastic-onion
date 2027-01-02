@@ -372,7 +372,7 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 tex_n, tex_us, eb_n;
-static u32 gt_early_us, gt_late_us, gt_batches, gt_frames, gt_on_n, gt_work_sum, gt_wait_sum, gt_windows, gt_offs;     /* section 26 */
+static u32 gt_batches, gt_frames, gt_on_n, gt_work_sum, gt_wait_sum, gt_windows, gt_offs;     /* section 26 */
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
@@ -1141,7 +1141,6 @@ static void write_log(void)
     log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
                spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
-    if (gt_frames) log_printf(f, "geometry at the end of the frame: %u us before the wait for the 3D, %u us after it\n", gt_early_us / gt_frames, gt_late_us / gt_frames);
     log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
@@ -1976,7 +1975,6 @@ static u32 split_hist;
 static u32 batch3d_max = 3;
 static volatile int main_waits;                 /* section 18: the emulation is waiting for the 3D */
 static void helper_wake(void);
-static void gt_early(u8 *g);
 /* DraStic's wait for its 3D thread. main_waits: core 0's half of the picture is only drawn while the emulation waits */
 static void wait3d(void *v3d)
 {
@@ -2013,7 +2011,6 @@ static void split_finish_rendering(void *v3d)
                 tri_mode = 0;
         }
     }
-    gt_early((u8 *)v3d - 0x103cc0 + 0x351170);   /* ('geometry' and 'video_3d', both in 'video': update_frame) */
     wait3d(v3d);
     if (tri_mode)
         tri_there((u8 *)v3d);
