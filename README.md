@@ -255,6 +255,7 @@ All details, with the measurements behind each one, are in the comments at the t
     `tools/sched_a7.py`, from what each instruction was measured to take on the device. The rows take 30 to 40% less time, the
     pictures are the same (`DSFAST_HAND=0`: as before; `2`: each polygon drawn both ways and compared).
 55. **Fog in one pass** (1.1): the weights and the colours together, and where there is none to be seen the pixels are only copied.
+56. **Blended captures** (1.1): a picture mixed with the one before it (the opening of Pokemon White), 16 pixels at once (`DSFAST_CAP=0`).
 
 43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
 
