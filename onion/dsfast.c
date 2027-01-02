@@ -372,6 +372,13 @@ static u32 pair30_score, pair30_lent;
 static int no_pair30;
 static s32 late_lim = -66000;      /* TEST: DSFAST_LATE=ms */
 static u32 tex_n, tex_us, eb_n;
+static u32 es_n, es_bad, es_late, es_gain;       /* section 53 */
+static volatile int es_on, es_abort;
+static int es_spoil;
+static void es_stop(void);
+static void es_check(const u8 *v);
+static u32 es_ncmp, es_ndif;
+static int es_keep(u8 *v3d, u32 arg);
 static u32 gt_batches, gt_frames, gt_on_n, gt_work_sum, gt_wait_sum, gt_windows, gt_offs;     /* section 26 */
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
@@ -685,8 +692,10 @@ void dsfast_system_frame_sync(void *sys)
     s64 t = mono_us();
     g_sys = sys;
     term_setup();
-    if (term_want)
+    if (term_want) {
+        es_stop();
         term_real(15);
+    }
     vs_setup();
     nice_follow();
     s64 work_us = sync_end_us ? t - sync_end_us - vid_wait_frame : 0;
@@ -1141,6 +1150,7 @@ static void write_log(void)
     log_printf(f, "speed of the game, by quarter of a second: <85%% %u, 85-92%% %u, 92-97%% %u, 97-103%% %u, 103-108%% %u, >108%% %u; lowest %u.%u%%; average change from one to the next %u.%u%%\n",
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
                spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
+    if (es_n) log_printf(f, "3D started at line 192: %u pictures, %u of them done again at line 215 (left out %u); %u us ahead; compared %u, different %u\n", es_n, es_bad, es_late, es_n > es_bad ? es_gain / (es_n - es_bad) : 0, es_ncmp, es_ndif);
     log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);
@@ -1896,6 +1906,16 @@ static void tex_remap(u8 *video, u32 a, u32 bank, u32 value)
         tex_n++;
         tex_us += (u32)(t - t0);
     }
+    if (es_on) {
+        volatile u32 *t = (volatile u32 *)(*(u8 **)(video + 0x35ab8c) + 0x4000);
+        u32 x = t[4], y = t[6];
+        ((void (*)(u8 *, u32, u32, u32))(void *)rv_tramp)(video, a, bank, value);
+        if (x != t[4] || y != t[6]) {                     /* textures: the 3D that was started ahead of time (53.) is not to be shown */
+            es_spoil = es_abort = 1;
+            tex_changed(video);
+        }
+        return;
+    }
     ((void (*)(u8 *, u32, u32, u32))(void *)rv_tramp)(video, a, bank, value);
 }
 static void tex_ready(void)              /* on the 3D thread */
@@ -1920,6 +1940,16 @@ static void tex_setup(void)
 static void hide3d_start_rendering(void *v3d, u32 arg)
 {
     gt_sync();
+    if (es_on && es_keep((u8 *)v3d, arg)) {
+        int hid = hidden_screen();
+        pr_hist = pr_hist << 1 | 1;
+        a9_follow(g_sys, 1);
+        pr_now = 0;
+        tri_started = 1;
+        tri_tag = alt_pow;
+        hide3d_streak = hid >= 0 && hide_a && *(void **)(hide_a + 0x1c) == *(void **)(DS_SCREENS + 28 * hid + 4) && !(hide_a_cap && hide_a_cap[0x2d]);
+        return;
+    }
     u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
     int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
     pr_hist = pr_hist << 1 | (u32)chg;
@@ -2012,6 +2042,7 @@ static void split_finish_rendering(void *v3d)
         }
     }
     wait3d(v3d);
+    es_check((u8 *)v3d - 0x103cc0);
     if (tri_mode)
         tri_there((u8 *)v3d);
     if (prof_on)
@@ -2341,11 +2372,13 @@ static void dsfast_render_bins_4x(u8 *rt)
         bin = bin_order[bin];
         c = thread_us();
         rt[0x240aa] = (u8)bin;
-        if (sm_mode)
-            sm_bin(rt, bin, sm_draw_bin, orig);
-        else
-            sm_draw_bin(rt, bin, orig, 0);
-        bin_us[bin] = thread_us() - c;
+        if (!es_abort) {
+            if (sm_mode)
+                sm_bin(rt, bin, sm_draw_bin, orig);
+            else
+                sm_draw_bin(rt, bin, orig, 0);
+            bin_us[bin] = thread_us() - c;
+        }
         __atomic_fetch_add(&bins_us, bin_us[bin], __ATOMIC_RELAXED);
         __atomic_fetch_add(&bins_done, 1, __ATOMIC_RELEASE);
     }
@@ -2357,6 +2390,7 @@ static void dsfast_render_bins_4x(u8 *rt)
         __sync_fetch_and_add(&pf_3d, (u32)(mono_us() - t));
 }
 
+#include "early.h"
 static void steal3d_setup(void)
 {
     const char *off = getenv("DSFAST_NO_STEAL"), *k = getenv("DSFAST_BINS");   /* TEST: DSFAST_BINS=0 none, 1 order, 2 gate */
@@ -3548,6 +3582,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     k2_init();
     small_init();
     steal3d_setup();
+    es_setup();
     sm_setup();
     split_setup();
     copy3d_setup();
