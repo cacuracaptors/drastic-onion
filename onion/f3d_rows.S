@@ -35,7 +35,9 @@
 #define RC_PA31 116
 #define RC_COL 120
 #define RC_ARW 124
+#define RC_SET 128
 #define RC_REC 132
+#define RC_OUT 136
 #define RC_B0 152
 
 /* The next row that has something: its depth test, and the step t along it: t(k) = A k + B k^2 (f3d_v8.h says why).
@@ -49,6 +51,8 @@
 .Lrh:
     .float 0.5, 1.0
     .p2align 4
+    .global f3d_rowset
+    .hidden f3d_rowset
 f3d_rowset:
     push        {r12, lr}
 1:  ldrd        r6, r7, [r12, #RC_EDGE]
@@ -502,7 +506,8 @@ f3d_rowset:
 21: add         lr, pc, lr
     vld1.64     {d10, d11}, [lr]
     ldrd        r4, r5, [r0, #RC_DATA]
-30: bl          f3d_rowset
+30: ldr         lr, [r12, #RC_SET]      /* f3d_rowset, or f3d_rowset_c */
+    blx         lr
     cmp         r3, #0
     beq         40f
 1:  ldrd        r8, r9, [r0, #16]
@@ -716,7 +721,36 @@ f3d_rowset:
     bge         3b
     b           20f
   .else
-4:  FETCH1      \gen
+4:
+  .if \pal == 2                          /* no texture */
+  .if \kind == 2
+    vld1.16     {d0, d1}, [r0 :128]
+    COLOURS     d16, d17, d18, q6, q7, q12, q10, q11
+    vmov.i8     d19, #31
+    vmov.i8     d26, #2
+    vldr        d20, [r0, #16]
+    vorr        d19, d19, d30
+    vadd.i8     d27, d10, d26
+    vstr        d20, [r0, #24]
+    vadd.i8     d26, d11, d26
+    ldrd        r6, r7, [r0, #24]
+    vtbl.8      d20, {d16, d17, d18, d19}, d10
+    and         r8, r6, r7
+    vtbl.8      d21, {d16, d17, d18, d19}, d27
+    cmn         r8, #1
+    vtbl.8      d22, {d16, d17, d18, d19}, d11
+    vtbl.8      d23, {d16, d17, d18, d19}, d26
+  .else
+    vorr        d16, d12, d14
+    ldrd        r6, r7, [r0, #16]
+    vmov        d17, d16
+    and         r8, r6, r7
+    vmov        q9, q8
+    strd        r6, r7, [r0, #24]
+    cmn         r8, #1
+  .endif
+  .else
+    FETCH1      \gen
     FETCH2      \pal
   .if \kind == 2
     stm         sp, {r6, r7, r8, r9, r10, r11, r12, lr}
@@ -786,6 +820,7 @@ f3d_rowset:
     ldrd        r6, r7, [r0, #24]
     and         r8, r6, r7
     cmn         r8, #1
+  .endif
   .endif
   .endif
     bne         7f
@@ -881,6 +916,8 @@ f3d_rowset:
     RUN f3d_run_tg32g, 1, 2, 0, 1
     RUN f3d_run_tgpg, 1, 2, 1, 1
 
+    RUN f3d_run_cn, 0, 1, 2, 0
+    RUN f3d_run_gn, 0, 2, 2, 0
     RUN f3d_run_tcn, 1, 1, 2, 0
     RUN f3d_run_tgn, 1, 2, 2, 0
     RUN f3d_run_ts, 1, 1, 3, 0
@@ -900,6 +937,22 @@ f3d_run_mark:
     vpop        {d8-d15}
     pop         {r4, r5, r6, r7, r8, r9, r10, r11, pc}
     .size f3d_run_mark, .-f3d_run_mark
+/* in the place of f3d_rowset: a row by f3d_row_c (depth by Z, or one depth for the whole polygon) */
+    .global f3d_rowset_c
+    .hidden f3d_rowset_c
+    .type f3d_rowset_c, %function
+f3d_rowset_c:
+    push        {r12, lr}
+    mov         r0, r12
+    bl          f3d_row_c
+    pop         {r12, lr}
+    mov         r3, r0
+    ldr         r0, [r12, #RC_REC]
+    ldr         r1, [r12, #RC_OUT]
+    ldr         r2, [r12, #RC_OUT + 4]
+    ldr         r6, [r12, #RC_OUT + 8]
+    bx          lr
+    .size f3d_rowset_c, .-f3d_rowset_c
 /* u32 f3d_level_row(struct f3d_lv *): groups of 8 pixels of a row of f3d_level.h whose colours are ready (classes: 1 nothing, 2 mixed,
  * 3 all opaque). Gives back how many are left: a mixed group of a translucent polygon is for the C (which goes on after it) */
 #define LV_MK 16

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/mman.h>
 #include "../f3d_draw.c"
 static u32 rx = 12345;
 static u32 rn(void) { rx ^= rx << 13; rx ^= rx >> 17; rx ^= rx << 5; return rx; }
@@ -14,6 +15,8 @@ int main(int ac, char **av)
     u8 *rt = calloc(1, 0x30000), *v = calloc(1, 0x34e000), *edge = (u8 *)e32, poly[32] __attribute__((aligned(8))) = { 0 }, tc[64] __attribute__((aligned(8))) = { 0 };
     u32 it, bad = 0, taken = 0, px = 0, drawn = 0, k, big = 0;
     f3d_v8_init();
+    if (mmap((void *)0x0aed0000, 0x20000, 3, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != (void *)0x0aed0000) return 1;
+    for (k = 1; k <= 512; k++) { ((s32 *)0x0aedf120)[k] = (1 << 30) / k; ((s32 *)0x0aee0520)[k] = k == 1 ? 0x7fff0000 : (s32)(0x80000000u / k); }
     *(u8 **)(rt + 0x24000) = v;
     *(u8 **)(rt + 0x24004) = calloc(1, 0xa000);
     for (k = 0; k < 96; k++) (*(u8 **)(rt + 0x24004))[0x99b8 + k] = rn() & 63;
@@ -22,7 +25,7 @@ int main(int ac, char **av)
     if (ac > 1) {
         u32 nit = atoi(av[2]), kinds[6] = { 0 }, ka = 0;
         for (it = 0; it < nit; it++) {
-            u32 h = 1 + rn() % 32, alpha = rn() & 1, kind = alpha ? 1 + rn() % 5 : rn() % 3, holes = rn() & 1, lo = rn() & 1, W = 512 >> lo, pald = rn() & 1, easy = rn() & 1, ho[2], tw, th, i, toon;
+            u32 h = 1 + rn() % 32, alpha = rn() & 1, kind = alpha ? 1 + rn() % 5 : rn() % 5 == 0 ? 4 + rn() % 2 : rn() % 3, zm = rn() % 3, fl = zm && (rn() & 1), wco = zm && (rn() & 1), flv = rn() & 0xffffff, holes = rn() & 1, lo = rn() & 1, W = 512 >> lo, pald = rn() & 1, easy = rn() & 1, ho[2], tw, th, i, toon;
             static unsigned short cut[64];
             int r0, r1;
             do { tw = 8u << rn() % 8; th = 8u << rn() % 8; } while (tw * th > 65536);
@@ -75,13 +78,17 @@ int main(int ac, char **av)
             if (rn() & 1) for (k = 0; k < 33 * 512; k += 1) db[k] = (k >> 6) * 2654435761u >> 8 | (db[k] & 0xff000000);
             for (i = 0; i < 2; i++) { memcpy(c[i], cb, sizeof cb); memcpy(d[i], db, sizeof db); memcpy(id[i], ids, sizeof ids); }
             f3d_hole[0] = f3d_hole[1] = 1;
+            if (zm && !kind) { *(u32 *)(edge + 0x420) |= 0x01f801f8; *(unsigned short *)(edge + 0x582) |= 0x1f8; }
+            if (zm == 2) { fl = wco = 1; }          /* 1: depth by Z; 2: one W */
+            if (zm == 1) { holes = 0; f3d_cutp[1] = 0; for (k = 0; k < 32; k++) { s32 a = rn() & 0xffffff, q = rn() & 1 ? rn() & 0xffffff : a; *(s32 *)(edge + 0x160 + k * 4) = a; *(s32 *)(edge + 0x210 + k * 4) = q - a; } }
             if (toon) *(u32 *)(v + 0x34d040) &= ~2u;
             if (kind == 4) *(u32 *)(v + 0x34d040) &= ~2u;
-            r0 = kind == 3 ? f3d_shpick(poly, lo)(rt, edge, poly, h, c[0], d[0], 0, 1, id[0], 1, 0) :
-                 kind > 3 ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], kind == 5, 1, id[0], 1, 0) : toon ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], 0, alpha, id[0], 0, 0) : alpha ? (holes ? f3d_hpick(0, lo) : lo ? f3d_pick_lo(9) : f3d_pick(9))(rt, edge, poly, h, c[0], d[0], kind == 2, 1, id[0]) : (kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_wpick(9, lo))(rt, edge, poly, h, c[0], d[0], kind == 2, 0, ids);
+            r0 = zm == 1 ? f3d_zxpick(9, lo)(rt, edge, poly, h, c[0], d[0], kind == 2 || kind == 5, alpha, id[0], kind > 2, 0, fl ? &flv : 0, wco) :
+                 zm == 2 ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], kind == 2 || kind == 5, alpha, id[0], kind > 2, &flv) : kind == 3 ? f3d_shpick(poly, lo)(rt, edge, poly, h, c[0], d[0], 0, 1, id[0], 1, 0) :
+                 kind > 3 ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], kind == 5, alpha, id[0], 1, 0) : toon ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], 0, alpha, id[0], 0, 0) : alpha ? (holes ? f3d_hpick(0, lo) : lo ? f3d_pick_lo(9) : f3d_pick(9))(rt, edge, poly, h, c[0], d[0], kind == 2, 1, id[0]) : (kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_wpick(9, lo))(rt, edge, poly, h, c[0], d[0], kind == 2, 0, ids);
             ho[0] = f3d_hole[1];
             f3d_hole[0] = f3d_hole[1] = 1;
-            r1 = f3d_fast(rt, edge, poly, h, c[1], d[1], kind, holes, lo, alpha, id[1]);
+            r1 = f3d_fast(rt, edge, poly, h, c[1], d[1], kind, holes, lo, alpha, id[1], fl ? &flv : 0, wco, zm == 1);
             ho[1] = f3d_hole[1];
             if (r1 < 0) { big++; continue; }
             taken++; kinds[kind]++;
@@ -90,7 +97,7 @@ int main(int ac, char **av)
             if (!r0 != !r1 || ho[0] != ho[1] || memcmp(c[0], c[1], sizeof cb) || memcmp(d[0], d[1], sizeof db) || memcmp(id[0], id[1], sizeof ids)) {
                 if (bad++ < 6) {
                     for (k = 0; k < 33 * 512 && c[0][k] == c[1][k] && d[0][k] == d[1][k]; k++) ;
-                    printf("it %u alpha %u kind %u holes %u lo %u pal %u rep %u tw %u th %u h %u cut %d | volta %d %d, furo %u %u | ponto %u,%u de linha x0 %u n %u: cor %08x %08x prof %08x %08x antes %08x\n", it, alpha, kind, holes, lo, pald,
+                    printf("it %u zm %u fl %u wco %u alpha %u kind %u holes %u lo %u pal %u rep %u tw %u th %u h %u cut %d | volta %d %d, furo %u %u | ponto %u,%u de linha x0 %u n %u: cor %08x %08x prof %08x %08x antes %08x\n", it, zm, fl, wco, alpha, kind, holes, lo, pald,
                            poly[2], tw, th, h, f3d_cutp[1] != 0, r0, r1, ho[0], ho[1], k / W, k % W, *(unsigned short *)(edge + 1408 + k / W * 4), *(unsigned short *)(edge + 1584 + k / W * 4), c[0][k], c[1][k], d[0][k], d[1][k], db[k]);
                 }
             }
@@ -122,7 +129,7 @@ int main(int ac, char **av)
                     for (j = 0; j < rep; j++) {
                         *(u32 *)edge = 0x100000 - j * 16 - 16;
                         for (k = 1; k < h; k++) *(u32 *)(edge + k * 4) = *(u32 *)edge;
-                        if (f || i > 6) f3d_fast(rt, edge, poly, h, cb, db, z ? 1 : 2, 0, 0, 0, ids);
+                        if (f || i > 6) f3d_fast(rt, edge, poly, h, cb, db, z ? 1 : 2, 0, 0, 0, ids, 0, 0, 0);
                         else f3d_tiny(rt, edge, poly, h, cb, db, z ? 1 : 2, 0);
                     }
                     a = now() - a;
@@ -165,7 +172,7 @@ int main(int ac, char **av)
                     memcpy(d[0], db, 22 * 2048);
                     memset(ids, 0, 22 * 512);
                     double a = now();
-                    if (f) f3d_fast(rt, edge, poly, h, cb, d[0], kind, 1, 0, al > 0, ids);
+                    if (f) f3d_fast(rt, edge, poly, h, cb, d[0], kind, 1, 0, al > 0, ids, 0, 0, 0);
                     else if (al) f3d_hpick(0, 0)(rt, edge, poly, h, cb, d[0], kind == 2, 1, ids);
                     else (kind ? f3d_litpick(kind == 2, 1, 0) : f3d_hpick(1, 0))(rt, edge, poly, h, cb, d[0], kind == 2, 0, ids);
                     t += now() - a;

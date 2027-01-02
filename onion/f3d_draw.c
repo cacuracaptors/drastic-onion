@@ -281,11 +281,11 @@ static inline u8 *f3d_v3dx(u8 *rt) { return *(u8 **)(rt + 0x24000) + 0x34d000; }
 #include "f3d_fast.h"
 #undef F3D_NAME
 #undef F3D_W
-HIDDEN int f3d_fast(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int kind, int holes, int lo, int alpha, u8 *ids)
+HIDDEN int f3d_fast(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, int kind, int holes, int lo, int alpha, u8 *ids, const u32 *flat, int wconst, int zmode)
 {
-    typedef int (*fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *);
+    typedef int (*fn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int, int);
     static const fn f[2][2] = { { f3d_fast0, f3d_fast0h }, { f3d_fast1, f3d_fast1h } };
-    return f[lo][holes](rt, edge, poly, height, color, depth, kind, alpha, ids);
+    return f[lo][holes](rt, edge, poly, height, color, depth, kind, alpha, ids, flat, wconst, zmode);
 }
 typedef int (*f3d_zfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, const u32 *, int);
 typedef int (*f3d_zxfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *, const u32 *, int);
