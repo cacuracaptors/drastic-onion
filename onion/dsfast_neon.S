@@ -1188,5 +1188,36 @@ dsfast_edge_left:
     EDGE_ROWS 0
     .size dsfast_edge_left, .-dsfast_edge_left
 
+
+/* The data of a command word of the geometry queue (queue_geometry_command_packed_multi, 0x080830cc): r3 words from r2 to ip. DraStic's own
+   copies word by word up to 8 and asks for nothing ahead: the wait for the game's list was 1% of the emulation in Ultimate Spider-Man and
+   TrackMania. r4, r5, r9, fp, lr, r2, r3, ip stay; goes on at 0x080831f0 with r6 = bytes. */
+    .p2align 4
+    .global dsfast_queue_copy
+    .hidden dsfast_queue_copy
+    .type dsfast_queue_copy, %function
+dsfast_queue_copy:
+    pld     [r2, #64]
+    subs    r0, r3, #4
+    lsl     r6, r3, #2
+    pld     [r2, #128]
+    mov     r1, r2
+    mov     r7, ip
+    blt     2f
+1:  vld1.32 {d16-d17}, [r1]!
+    subs    r0, r0, #4
+    vst1.32 {d16-d17}, [r7]!
+    bge     1b
+2:  tst     r3, #2
+    ldrne   r0, [r1], #4
+    ldrne   r8, [r1], #4
+    strne   r0, [r7], #4
+    strne   r8, [r7], #4
+    tst     r3, #1
+    ldrne   r0, [r1]
+    strne   r0, [r7]
+    ldr     pc, 3f
+3:  .word   0x080831f0
+    .size dsfast_queue_copy, .-dsfast_queue_copy
     .section .note.GNU-stack,"",%progbits
 

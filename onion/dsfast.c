@@ -2460,6 +2460,7 @@ HIDDEN extern void dsfast_render_scanline_set_3d_visibility(void);
 HIDDEN extern void dsfast_select_pixels_binary32(void);
 HIDDEN extern void dsfast_edge_mark_4x(void);
 HIDDEN extern void dsfast_edge_identify_4x(void);
+HIDDEN extern void dsfast_queue_copy(void);
 #undef HIDDEN
 
 /* fog (fog.h): in the place of the loop over the 32 rows, with the registers of video_3d_resolve_bin_fog_full_4x */
@@ -2482,6 +2483,7 @@ static void neon3d_setup(void)
         { 0x080bef80u, 0xe92d4010u, dsfast_select_pixels_binary32 },
         { 0x080c55a0u, 0xe92d4000u, dsfast_edge_mark_4x },
         { 0x080c5658u, 0xe92d4030u, dsfast_edge_identify_4x },
+        { 0x080830ccu, 0xe28c1010u, dsfast_queue_copy },
     };
     const char *off = getenv("DSFAST_NO_NEON3D");
     unsigned i;
