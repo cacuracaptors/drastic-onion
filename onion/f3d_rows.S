@@ -793,4 +793,115 @@ f3d_rowset:
     RUN f3d_run_tgp, 1, 2, 1, 0
     RUN f3d_run_tg32g, 1, 2, 0, 1
     RUN f3d_run_tgpg, 1, 2, 1, 1
+
+/* u32 f3d_level_row(struct f3d_lv *): groups of 8 pixels of a row of f3d_level.h whose colours are ready (classes: 1 nothing, 2 mixed,
+ * 3 all opaque). Gives back how many are left: a mixed group of a translucent polygon is for the C (which goes on after it) */
+#define LV_MK 16
+#define LV_N 20
+#define LV_ALPHA 24
+#define LV_LE 28
+#define LV_ANY 32
+#define LV_W 40
+#define LV_TAIL 56
+.macro LVROW cmp
+1:  ldrb        r6, [r3], #1
+    cmp         r6, #2
+    blo         7f
+    bne         2f
+    cmp         r7, #0
+    bne         8f
+2:  vld1.32     {d16-d19}, [r0]
+    vld1.32     {d20-d23}, [r2]!
+    pld         [r0, #96]
+    vbic.i32    q8, #0xff000000
+    vbic.i32    q9, #0xff000000
+    \cmp        q8, q8, q0
+    \cmp        q9, q9, q0
+    bne         3f
+    vcgt.u32    q12, q10, q1            /* (mixed: the holes) */
+    vcgt.u32    q13, q11, q1
+    vand        q8, q8, q12
+    vand        q9, q9, q13
+3:  vmovn.i32   d24, q8
+    vmovn.i32   d25, q9
+    subs        r5, r5, #1
+    vmovn.i16   d24, q12
+    bne         4f
+    vand        d24, d24, d6            /* past the end of the row */
+    vmovl.s8    q13, d24
+    vmovl.s16   q8, d26
+    vmovl.s16   q9, d27
+4:  vst1.8      {d24}, [r4]
+    vorr        q10, q10, q2
+    ldrd        r8, r9, [r4], #8
+    vorr        q11, q11, q2
+    and         r12, r8, r9
+    cmn         r12, #1
+    bne         5f
+    vst1.32     {d20-d23}, [r1]!
+    orr         lr, lr, #1
+    vst1.32     {d28-d31}, [r0]!
+    cmp         r5, #0
+    bne         1b
+    b           9f
+5:  orrs        r12, r8, r9
+    beq         6f
+    vld1.32     {d24-d27}, [r1]
+    orr         lr, lr, #1
+    vbit        q12, q10, q8
+    vbit        q13, q11, q9
+    vst1.32     {d24-d27}, [r1]
+    vld1.32     {d20-d23}, [r0]
+    vbit        q10, q14, q8
+    vbit        q11, q14, q9
+    vst1.32     {d20-d23}, [r0]
+6:  add         r1, r1, #32
+    add         r0, r0, #32
+    cmp         r5, #0
+    bne         1b
+    b           9f
+7:  mov         r8, #0
+    mov         r9, #0
+    subs        r5, r5, #1
+    add         r0, r0, #32
+    strd        r8, r9, [r4], #8
+    add         r1, r1, #32
+    add         r2, r2, #32
+    bne         1b
+    b           9f
+8:  sub         r3, r3, #1
+    b           9f
+.endm
+    .global f3d_level_row
+    .hidden f3d_level_row
+    .type f3d_level_row, %function
+    .p2align 4
+f3d_level_row:
+    push        {r0, r4, r5, r6, r7, r8, r9, lr}
+    mov         r12, r0
+    add         lr, r12, #LV_W
+    vld1.32     {d0[], d1[]}, [lr]!
+    vld1.32     {d2[], d3[]}, [lr]!
+    vld1.32     {d4[], d5[]}, [lr]!
+    vld1.32     {d28[], d29[]}, [lr]!
+    vmov        q15, q14
+    vld1.8      {d6}, [lr]
+    ldr         lr, [r12, #LV_ANY]
+    ldr         r6, [r12, #LV_LE]
+    ldr         r7, [r12, #LV_ALPHA]
+    ldr         r5, [r12, #LV_N]
+    cmp         r6, #0
+    ldr         r4, [r12, #LV_MK]
+    ldm         r12, {r0, r1, r2, r3}
+    bne         20f
+    LVROW       vcgt.u32
+20: LVROW       vcge.u32
+9:  ldr         r12, [sp], #4
+    str         lr, [r12, #LV_ANY]
+    str         r5, [r12, #LV_N]
+    str         r4, [r12, #LV_MK]
+    stm         r12, {r0, r1, r2, r3}
+    mov         r0, r5
+    pop         {r4, r5, r6, r7, r8, r9, pc}
+    .size f3d_level_row, .-f3d_level_row
     .section .note.GNU-stack,"",%progbits
