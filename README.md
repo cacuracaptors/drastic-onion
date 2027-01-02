@@ -244,6 +244,9 @@ All details, with the measurements behind each one, are in the comments at the t
 50. **Memory asked for ahead** (1.1): the depth and the colour that is already there, a few pixels ahead, and the start of the row after the next.
 51. **Edges of the polygons in one pass** (1.1): DraStic went over each edge five times, writing and reading back in between (`DSFAST_EDGES=0`).
     A million random polygons against DraStic's own functions: none different (`onion/bench/edges_test.c`).
+52. **The refresh to spare stays** (1.1): in games of 30 pictures a second, once one came late there is a refresh to spare, so that the
+    next ones do not show; it was lost again whenever only the 2D changed (a map, a text). GTA Chinatown Wars, 45 s: pictures whose time on
+    the screen was not the game's 51 -> 7. They get to the screen 9 ms later there on average, 5 in Spirit Tracks (`DSFAST_HOLD=1`: as before).
 
 43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
 
