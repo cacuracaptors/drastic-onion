@@ -789,6 +789,8 @@ static volatile int flip_gen, flip_stop;
 static int flip_stuck;
 static u32 flip_stuck_n, flip_drop_n;
 static int hold_mode = 1;          /* TEST: DSFAST_HOLD=0 */
+static int copy_mode;
+static volatile u32 hand_frame;      /* the frame of the picture the video thread has in hand */
 static u32 pic_frame, shown_frame, hold_n;   /* the frame each picture is of (set by the hand-over, from pic_drawn) */
 static void *flip_thread(void *p)
 {
@@ -943,7 +945,7 @@ int ioctl(int fd, unsigned long req, void *arg)
         }
     }
     pending = (int)(page * page_h);
-    pic_frame = pic_drawn;
+    pic_frame = copy_mode == 3 ? hand_frame : pic_drawn;     /* (by now the lines of the next one may be under way) */
     pthread_cond_broadcast(&fcond);
     pthread_mutex_unlock(&fmtx);
     /* the SDL layer does yoffset ^= height after this call: make that land on the next of the 3 pages */
@@ -1060,6 +1062,7 @@ extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
 static void a9_write(void *f);
+static void a9_follow(void *sys, int made);
 static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px;
 static void write_log(void)
 {
@@ -1479,6 +1482,8 @@ static void vid_room(void)
 static void dsfast_update_screen_wake(void)
 {
     vid_room();
+    if (!vid_busy)                       /* busy: the SDL layer throws this one away */
+        hand_frame = pic_drawn;
     vid_busy = 1;
     orig_update_screen();
     if (sync_count - handoff_sync <= 1) {
@@ -1902,6 +1907,7 @@ static void hide3d_start_rendering(void *v3d, u32 arg)
     u32 dc = *(u32 *)((u8 *)v3d + 0x35abc0);
     int chg = *((u8 *)v3d + 0x35ac07) != 0, copy = ov_ok && !(dc & 0x4000) && CFG(g_sys, CFG_THREADED_3D);
     pr_hist = pr_hist << 1 | (u32)chg;
+    a9_follow(g_sys, chg);
     pr_now = 0;
     if (pr_pend) {
         if (arg || (!chg && !alt_cur && !(dc & 0x4000))) {
