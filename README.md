@@ -7,7 +7,7 @@ Since Beta 5.1 the zip also ships an updated build of steward-fu's SDL2 layer (b
 
 Result: full speed with **every frame drawn** in normal scenes and smooth frame pacing.
 
-## Status: 1.1
+## Status: 1.1.1
 
 It was developed and measured on a **Miyoo Mini Plus**; the **Mini v4** has been tested by a player
 (Outrageous-Chef-8029, who also helped find the RC1 fix); the **Mini v2/v3 and Mini Flip are untested**.
@@ -256,6 +256,8 @@ All details, with the measurements behind each one, are in the comments at the t
     pictures are the same (`DSFAST_HAND=0`: as before; `2`: each polygon drawn both ways and compared).
 55. **Fog in one pass** (1.1): the weights and the colours together, and where there is none to be seen the pixels are only copied.
 56. **Blended captures** (1.1): a picture mixed with the one before it (the opening of Pokemon White), 16 pixels at once (`DSFAST_CAP=0`).
+57. **Closing from the system** (1.1.1): keymon presses MENU+L1 once (`sendkeys`) and waits up to 30 s. That press is now kept until DraStic
+    closes: with the menu open, or with the shortcuts on SELECT, it was lost and DraStic stayed open.
 
 43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
 

@@ -31,6 +31,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <dirent.h>
+#include <signal.h>
+#include <time.h>
+#include <sys/ioctl.h>
 #include <linux/input.h>
 
 #include "../../events/SDL_events_c.h"
@@ -161,6 +164,24 @@ static uint32_t pre_keypad_bitmaps = 0;
 static int show_both = 0;       /* MENU is down: the menu may open, and it shows both screens (libdsfast then draws the hidden one too) */
 __attribute__((visibility("default"))) int *mmiyoo_get_show_both(void) { return &show_both; }
 static volatile uint32_t menu_q[32], menu_w = 0, menu_r = 0;    /* presses while the menu is open */
+/* Asked to close with MENU+L1. Onion's keymon closes DraStic like this (one press with sendkeys, and then it waits up
+   to 30 s without trying again), so it must not be lost: it is kept until DraStic closes. */
+static volatile uint32_t exit_want = 0;                         /* the time it was asked for (ms), 0: no */
+int mmiyoo_exit_wanted(void) { return exit_want != 0; }
+static uint32_t now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000) | 1;
+}
+/* MENU is down for the kernel (it drops a press of a button that is down already, sendkeys' too: we may not have seen it) */
+static int menu_is_down(void)
+{
+    uint8_t k[(KEY_MAX >> 3) + 1] = {0};
+
+    return (event_fd > 0) && (ioctl(event_fd, EVIOCGKEY(sizeof(k)), k) >= 0) && (k[MENU >> 3] & (1 << (MENU & 7)));
+}
 #endif
 
 extern int FB_W;
@@ -593,6 +614,19 @@ int EventUpdate(void *data)
 #endif
                     }
 
+#ifdef MMIYOO
+                    /* to close: also in the menu, with the shortcuts on SELECT, and with any other button down */
+                    if ((evt.keypad.bitmaps & ~was & (1u << MYKEY_L1)) && ((evt.keypad.bitmaps & (1u << MYKEY_MENU)) || menu_is_down())) {
+                        if (!exit_want) {
+                            exit_want = now_ms();
+                        }
+                        set_key(MYKEY_L1, 0);
+                        set_key(MYKEY_MENU, 0);
+                        if (hotkey_mask) {
+                            set_key(MYKEY_EXIT, 1);
+                        }
+                    }
+#endif
                     if (hotkey_mask && hit_hotkey(MYKEY_UP)) {
 #if defined(MMIYOO) || defined(QX1000)
                         if (evt.mode == MMIYOO_MOUSE_MODE) {
@@ -1210,6 +1244,16 @@ void MMIYOO_PumpEvents(_THIS)
     }
     SDL_SemPost(event_sem);
 #ifdef MMIYOO
+    /* still here a second after it: the key did not get to DraStic. The way the system's SIGTERM goes */
+    if (exit_want && !nds.menu.enable && ((now_ms() - exit_want) > 1000)) {
+        static int sent = 0;
+
+        if (!sent) {
+            sent = 1;
+            printf(PREFIX"exit: asked again\n");
+            kill(getpid(), SIGTERM);
+        }
+    }
     mmiyoo_autosave_tick(evt.keypad.bitmaps);
 #endif
 }
