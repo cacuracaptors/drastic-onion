@@ -247,6 +247,14 @@ All details, with the measurements behind each one, are in the comments at the t
 52. **The refresh to spare stays** (1.1): in games of 30 pictures a second, once one came late there is a refresh to spare, so that the
     next ones do not show; it was lost again whenever only the 2D changed (a map, a text). GTA Chinatown Wars, 45 s: pictures whose time on
     the screen was not the game's 51 -> 7. They get to the screen 9 ms later there on average, 5 in Spirit Tracks (`DSFAST_HOLD=1`: as before).
+53. **The 3D starts earlier** (1.1): the polygons of a picture are ready at line 192 of the DS and DraStic started on them at 215, with the second
+    core idle in between: 2 to 10 ms of each frame. Now it starts at once, and at 215 it is checked that the game has not changed a
+    texture or a register of the 3D meanwhile (then it is done again, as before). Same pictures, none later (`DSFAST_EARLY=0`; `3`: each one
+    drawn both ways and compared).
+54. **The rows of the polygons by hand** (1.1): in assembly (`onion/f3d_rows.S`), and put in the order in which the Cortex-A7 waits least by
+    `tools/sched_a7.py`, from what each instruction was measured to take on the device. The rows take 30 to 40% less time, the
+    pictures are the same (`DSFAST_HAND=0`: as before; `2`: each polygon drawn both ways and compared).
+55. **Fog in one pass** (1.1): the weights and the colours together, and where there is none to be seen the pixels are only copied.
 
 43 to 46 were checked with tens of thousands of random drawings against the earlier functions (`onion/bench`), none different.
 
@@ -282,9 +290,11 @@ clang (no libc headers needed):
 ```
 cd onion
 A="-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard"
+arm-linux-gnueabihf-gcc $A -c -o rows0.o f3d_rows.S
+python3 ../tools/sched_a7.py arm-linux-gnueabihf-objdump rows0.o rows.o          # the order for the Cortex-A7
 arm-linux-gnueabihf-gcc $A -marm -ffreestanding -O3 -fno-strict-aliasing -fno-stack-protector -fPIC -c -o f3d.o f3d_draw.c
 clang --target=armv7a-linux-gnueabihf $A -ffreestanding -O2 -fPIC -shared -nostdlib -fuse-ld=lld \
-      -o libdsfast.so dsfast.c dsfast_neon.S f3d.o <toolchain>/arm-linux-gnueabihf/libc/lib/libdl.so.2
+      -o libdsfast.so dsfast.c dsfast_neon.S rows.o f3d.o <toolchain>/arm-linux-gnueabihf/libc/lib/libdl.so.2
 ```
 
 The SDL2 layer (`sdl2/`) is built with the Miyoo Mini GCC 8.3 toolchain
