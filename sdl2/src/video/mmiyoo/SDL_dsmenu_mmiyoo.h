@@ -41,9 +41,10 @@ static int dm_cheat_fresh;                 /* the codes are to be written anew: 
 extern void mmiyoo_keys_clear(void);
 extern uint32_t mmiyoo_keys(void);
 extern uint32_t mmiyoo_press(void);
+extern int mmiyoo_exit_wanted(void);
 extern int dtr_fastforward(uint8_t v);
 
-#define DSM_VERSION "1.1"
+#define DSM_VERSION "1.1.1"
 
 /* ---- new versions over Wi-Fi: libs/dsfast_update.sh does it and answers in a file (see there) */
 #define UPD_W "/tmp/dsfast_upd"
@@ -312,7 +313,16 @@ static void dm_set(int id, int v)
     case MI_SPEED: dm_cfg_set(C_INTERVAL, v ? 5000000u / DM_PCT[v] : 0); break;
     case MI_ROTATE: nds.keys_rotate = v; break;
     case MI_HOTKEY: nds.hotkey = v; break;
-    case MI_SWAPL: nds.swap_l1l2 = v; break;
+    case MI_SWAPL:
+        nds.swap_l1l2 = v;
+        /* launch.sh leaves it for Onion's keymon, which closes DraStic with MENU and the button that is L1 here */
+        if (v) {
+            int fd = open("/tmp/drastic_swap_l1l2", O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+
+            if (fd >= 0) close(fd);
+        }
+        else unlink("/tmp/drastic_swap_l1l2");
+        break;
     case MI_SWAPR: nds.swap_r1r2 = v; break;
     case MI_PENSCREEN: nds.pen.pos = v; break;
     case MI_PENX: nds.pen.xv = (21 - v) * 5000; break;
@@ -932,6 +942,10 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
             dirty = 1;
         }
         prev = now;
+        if (mmiyoo_exit_wanted()) {                              /* the system (MENU, GameSwitcher) asks to close */
+            dm_reset = 2;
+            r = DR_CLOSE;
+        }
     }
     printf(PREFIX"menu: %u pictures, %u ms in all\n", (unsigned)draws, (unsigned)spent);
     if (dm_clock != dm_clock0) set_cpuclock(dm_clock);
