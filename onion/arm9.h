@@ -12,7 +12,7 @@
 #define FN_ARM9_SLICE 0x080ab17cu
 static struct { u32 part, rest; } a9_run __attribute__((used)) = { 65536, 0 };   /* part of the cycles, in 1/65536 */
 static int a9_mode, a9_on, a9_slow;      /* a9_mode: 0 off, 1 the games of the list, 2 always */
-static u32 a9_part = 65536 / 3, a9_iv, a9_hist[16], a9_hn, a9_rest = 120, a9_back, a9_since, a9_frames, a9_all, a9_ups, a9_heavy, a9_hurry;
+static u32 a9_part = 65536 / 3, a9_iv, a9_hist[16], a9_hn, a9_rest = 120, a9_back, a9_since, a9_frames, a9_all, a9_ups, a9_heavy, a9_hurry, a9_uneven, a9_pics;
 /* r0 = the cycles of the slice, sl = what the ARM9 has left, r4 = the system. The flags of the addition are used later */
 __attribute__((naked)) static void a9_slice(void)
 {
@@ -44,11 +44,8 @@ static void a9_follow(void *sys, int made)
         return;
     code = *(u32 *)((u8 *)sys + 0xa34) & 0xffffff;
     a9_on = code == ('A' | 'Z' << 8 | 'E' << 16) || code == ('B' | 'K' << 8 | 'I' << 16);
-    if (!a9_on) {
-        if (a9_slow)
-            a9_set(0);
-        return;
-    }
+    if (!a9_on && a9_slow)
+        a9_set(0);
     a9_all++;
     a9_frames += (u32)a9_slow;
     if (a9_since < 0xffff)
@@ -72,7 +69,10 @@ static void a9_follow(void *sys, int made)
         threes += a9_hist[i] >= 3;
     }
     if (!a9_slow) {
-        if (n == 16 && !ones && threes >= 2 && threes <= 5 && a9_since > a9_back) {
+        if (!a9_on) {                           /* any other game: only noted in the log, to find those that need it */
+            a9_uneven += n == 16 && !ones && threes >= 2 && threes <= 5;
+            a9_pics++;
+        } else if (n == 16 && !ones && threes >= 2 && threes <= 5 && a9_since > a9_back) {
             a9_set(1);
             a9_ups++;
         }
@@ -106,6 +106,8 @@ static void a9_setup(void)
 }
 static void a9_write(void *f)
 {
-    if (a9_all || a9_mode == 2)
+    if (a9_frames || a9_on || a9_mode == 2)
         log_printf(f, "slower ARM9: mode %d, %u of %u frames, %u times, too slow for the scene %u, late pictures hurried %u\n", a9_mode, a9_frames, a9_all, a9_ups, a9_heavy, a9_hurry);
+    else if (a9_pics)
+        log_printf(f, "3D pictures that came after 2, 2, 2, 2 and 3 frames (would a slower ARM9 help?): %u of %u\n", a9_uneven, a9_pics);
 }
