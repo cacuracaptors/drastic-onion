@@ -307,6 +307,12 @@ with the video, audio and input backends other than mmiyoo disabled, and `make`.
 through the `mmiyoo_get_nds`, `mmiyoo_get_dis_mode` and `mmiyoo_get_down_scale` exports (with the stock v1.8 layer
 it falls back to fixed offsets).
 
+## MinUI (experimental)
+
+`onion/minui/launch.sh` is the `NDS.pak` of MinUI for the Miyoo Mini, Mini Plus and Flip (`Emus/miyoomini/NDS.pak`, with DraStic's folder in
+`drastic/`). DraStic itself is not in the pak: the file goes in `Bios/NDS`. With `DSFAST_MINUI=1` a click on MENU opens the menu, and the volume
+is left to MinUI's keymon.
+
 ## Credits
 
 - DraStic by Exophase.
