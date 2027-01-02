@@ -440,13 +440,15 @@ dsfast_select_pixels_binary32:
     .p2align 4
 dsfast_edge_mark_4x:
     push    {lr}
-    vpush   {d8-d11}
+    vpush   {d8-d15}
     pld     [r1, #0]
     pld     [r1, #64]
     pld     [r2, #0]
     vld1.32 {d4-d5}, [r3 :128]!
     vld1.32 {d6}, [r3 :64]
+    adr     r3, .Lem_ix
     mov     ip, #512
+    vld1.64 {d12-d15}, [r3 :64]
     vmov.i8 d7, #31
     add     lr, r0, #1024
 .Lem_loop:
@@ -456,45 +458,29 @@ dsfast_edge_mark_4x:
     ldrb    r3, [r2]
     cmp     r3, #0xfe
     beq     .Lem_none
-    vld4.8  {d16, d18, d20, d22}, [r1 :128]!
-    vld4.8  {d17, d19, d21, d23}, [r1 :128]!
-    vld4.8  {d24, d26, d28, d30}, [r1 :128]!
-    vld4.8  {d25, d27, d29, d31}, [r1 :128]!
     vld1.32 {d8-d11}, [r2 :128]!
-    vshr.u8 q0, q4, #3
-    vshr.u8 q1, q5, #3
-    vtbx.8  d16, {d4}, d8
-    vtbx.8  d18, {d5}, d8
-    vtbx.8  d20, {d6}, d8
-    vbif    d22, d0, d7
-    vtbx.8  d17, {d4}, d9
-    vtbx.8  d19, {d5}, d9
-    vtbx.8  d21, {d6}, d9
-    vbif    d23, d1, d7
-    vtbx.8  d24, {d4}, d10
-    vtbx.8  d26, {d5}, d10
-    vtbx.8  d28, {d6}, d10
-    vbif    d30, d2, d7
-    vtbx.8  d25, {d4}, d11
-    vtbx.8  d27, {d5}, d11
-    vtbx.8  d29, {d6}, d11
-    vbif    d31, d3, d7
-    vuzp.8  d16, d17
-    vuzp.8  d24, d25
-    vuzp.8  d18, d19
-    vuzp.8  d26, d27
-    vuzp.8  d20, d21
-    vuzp.8  d28, d29
-    vuzp.8  d22, d23
-    vuzp.8  d30, d31
-    vst4.8  {d16, d18, d20, d22}, [r0 :128]!
-    vst4.8  {d17, d19, d21, d23}, [lr :128]!
-    vst4.8  {d24, d26, d28, d30}, [r0 :128]!
-    vst4.8  {d25, d27, d29, d31}, [lr :128]!
+    /* (vtbl, 2 cycles, puts the bytes of each pixel together and the even and odd columns apart: vuzp and vst4 took 26 for 8 pixels) */
+    .irp    d, d8, d9, d10, d11
+    vld4.8  {d16-d19}, [r1 :256]!
+    vtbx.8  d16, {d4}, \d
+    vtbx.8  d17, {d5}, \d
+    vtbx.8  d18, {d6}, \d
+    vand    d19, d19, d7
+    vtbl.8  d20, {d16-d19}, d12
+    vtbl.8  d21, {d16-d19}, d13
+    vtbl.8  d22, {d16-d19}, d14
+    vtbl.8  d23, {d16-d19}, d15
+    vst1.32 {d20-d21}, [r0 :128]!
+    vst1.32 {d22-d23}, [lr :128]!
+    .endr
     subs    ip, ip, #32
     bne     .Lem_loop
-    vpop    {d8-d11}
+    vpop    {d8-d15}
     pop     {pc}
+    .p2align 3
+.Lem_ix:
+    .byte   0, 8, 16, 24, 2, 10, 18, 26, 4, 12, 20, 28, 6, 14, 22, 30
+    .byte   1, 9, 17, 25, 3, 11, 19, 27, 5, 13, 21, 29, 7, 15, 23, 31
     .p2align 4
 .Lem_none:
     /* no outline in these 32 pixels (see dsfast_edge_identify_4x): they only lose the 3 top bits of their alpha */
@@ -522,7 +508,7 @@ dsfast_edge_mark_4x:
     vst1.32 {d30-d31}, [lr :128]!
     subs    ip, ip, #32
     bne     .Lem_loop
-    vpop    {d8-d11}
+    vpop    {d8-d15}
     pop     {pc}
     .size dsfast_edge_mark_4x, .-dsfast_edge_mark_4x
 

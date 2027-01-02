@@ -11,6 +11,8 @@ static void fog_row_4x(u32 *dst, const u32 *src, const u32 *d, const u8 *tb, u32
     uint8x8_t f0 = vdup_n_u8((u8)fc), f1 = vdup_n_u8((u8)(fc >> 8)), f2 = vdup_n_u8((u8)(fc >> 16)), f3 = vdup_n_u8((u8)(fc >> 24)), m7 = vdup_n_u8(127);
     uint32x4_t keep = vdupq_n_u32(0x7fffffffu);
     u32 *odd = dst + 256, k, none = tb[0] == 0;
+    static const u8 ix[32] = { 0, 8, 16, 24, 2, 10, 18, 26, 4, 12, 20, 28, 6, 14, 22, 30, 1, 9, 17, 25, 3, 11, 19, 27, 5, 13, 21, 29, 7, 15, 23, 31 };
+    uint8x8_t e0 = vld1_u8(ix), e1 = vld1_u8(ix + 8), o0 = vld1_u8(ix + 16), o1 = vld1_u8(ix + 24);
     B.val[0] = vld1_u8(tb); B.val[1] = vld1_u8(tb + 8); B.val[2] = vld1_u8(tb + 16); B.val[3] = vld1_u8(tb + 24);
     S.val[0] = vld1_u8(tb + 32); S.val[1] = vld1_u8(tb + 40); S.val[2] = vld1_u8(tb + 48); S.val[3] = vld1_u8(tb + 56);
     for (k = 0; k < 512; k += 32, src += 32, d += 32, dst += 16, odd += 16) {
@@ -34,8 +36,6 @@ static void fog_row_4x(u32 *dst, const u32 *src, const u32 *d, const u8 *tb, u32
             uint8x8_t ix = vshr_n_u8(vreinterpret_u8_s8(vshrn_n_s16(y, 8)), 2), w, fg;
             int8x8_t nw;
             uint8x8x4_t c = vld4_u8((const u8 *)(src + i * 8));
-            uint8x8x2_t p, q;
-            uint32x4x2_t o;
             w = vadd_u8(vtbl4_u8(B, ix), vreinterpret_u8_s8(vmovn_s16(vqdmulhq_s16(vshll_n_s8(vreinterpret_s8_u8(vtbl4_u8(S, ix)), 5), fr))));
             fg = vcgt_u8(c.val[3], m7);
             nw = vreinterpret_s8_u8(vand_u8(vadd_u8(vreinterpret_u8_s8(vneg_s8(vreinterpret_s8_u8(w))), vceq_u8(w, m7)), fg));
@@ -44,14 +44,9 @@ static void fog_row_4x(u32 *dst, const u32 *src, const u32 *d, const u8 *tb, u32
 #define FOG1(j, f) c.val[j] = vreinterpret_u8_u16(vadd_u16(vreinterpret_u16_u8(c.val[j]), vreinterpret_u16_s8(vshrn_n_s16(vmull_s8(vreinterpret_s8_u8(vsub_u8(c.val[j], f)), nw), 7))))
             FOG1(0, f0); FOG1(1, f1); FOG1(2, f2); FOG1(3, f3);
 #undef FOG1
-            p = vzip_u8(c.val[0], c.val[1]);
-            q = vzip_u8(c.val[2], c.val[3]);
-            {
-                uint16x4x2_t l = vzip_u16(vreinterpret_u16_u8(p.val[0]), vreinterpret_u16_u8(q.val[0])), h = vzip_u16(vreinterpret_u16_u8(p.val[1]), vreinterpret_u16_u8(q.val[1]));
-                o = vuzpq_u32(vreinterpretq_u32_u16(vcombine_u16(l.val[0], l.val[1])), vreinterpretq_u32_u16(vcombine_u16(h.val[0], h.val[1])));
-            }
-            vst1q_u32(dst + i * 4, o.val[0]);
-            vst1q_u32(odd + i * 4, o.val[1]);
+            /* (vtbl: 2 cycles for each 2 pixels, against 26 of vzip and vuzp for 8) */
+            vst1q_u8((u8 *)(dst + i * 4), vcombine_u8(vtbl4_u8(c, e0), vtbl4_u8(c, e1)));
+            vst1q_u8((u8 *)(odd + i * 4), vcombine_u8(vtbl4_u8(c, o0), vtbl4_u8(c, o1)));
         }
     }
 }
@@ -96,6 +91,8 @@ HIDDEN void fog_modulate_4x(u32 *dst, const u32 *src, const u8 *tmp, u32 fc)
     const u32 *d = n->d;
     const u8 *tb = n->tb;
     u32 par = n->par, k, none = tb[0] == 0;
+    static const u8 ix[16] = { 0, 8, 16, 24, 1, 9, 17, 25, 4, 12, 20, 28, 5, 13, 21, 29 };
+    uint8x8_t t0 = vld1_u8(ix), t4 = vld1_u8(ix + 8), two = vdup_n_u8(2);
     uint8x8x4_t B, S;
     uint16x8_t off = vdupq_n_u16((unsigned short)(par >> 16));
     int16x8_t sh = vdupq_n_s16((short)par);
@@ -139,7 +136,8 @@ HIDDEN void fog_modulate_4x(u32 *dst, const u32 *src, const u8 *tmp, u32 fc)
 #define FOG1(j, f) c.val[j] = vreinterpret_u8_u16(vadd_u16(vreinterpret_u16_u8(c.val[j]), vreinterpret_u16_s8(vshrn_n_s16(vmull_s8(vreinterpret_s8_u8(vsub_u8(c.val[j], f)), nw), 7))))
             FOG1(0, f0); FOG1(1, f1); FOG1(2, f2); FOG1(3, f3);
 #undef FOG1
-            vst4_u8((u8 *)(dst + i * 8), c);
+            vst1q_u8((u8 *)(dst + i * 8), vcombine_u8(vtbl4_u8(c, t0), vtbl4_u8(c, vadd_u8(t0, two))));
+            vst1q_u8((u8 *)(dst + i * 8 + 4), vcombine_u8(vtbl4_u8(c, t4), vtbl4_u8(c, vadd_u8(t4, two))));
         }
     }
 }
