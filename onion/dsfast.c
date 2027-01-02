@@ -376,6 +376,7 @@ static u32 gt_batches, gt_frames, gt_on_n, gt_work_sum, gt_wait_sum, gt_windows,
 static u32 vrj_calls, vrj_pages, vrj_split, tri_n;
 static u32 alt_off_n, alt_late_n, ov_n, bins_us, pr_n, pr_miss, rep_n, pr_hist;
 static int alt_cur;                /* section 24 */
+static int hold_mode = 2;          /* TEST: DSFAST_HOLD=0 never, 1 only while the frames take turns without a miss */
 static volatile int hold_on;       /* a picture for the screen every second frame, no more: 30-fps pairs, 3D on both screens */
 /* How even the speed of the game is: every 16 frames (about a quarter of a second), the real time they took. spd_hist: under 85%
    of the DS's speed, 85-92, 92-97, 97-103 (right), 103-108, over 108; spd_chg: change from one quarter to the next */
@@ -712,7 +713,9 @@ void dsfast_system_frame_sync(void *sys)
     frame_sync(sys, work_us);
     alt_follow(sys);
     ck_frame((u32)work_us, counted && !CFG(sys, FAST_FORWARD), is_30fps);
-    hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10;
+    /* a picture every second frame, for the most part: now and then only the 2D changes (a text, a map) and there are pictures in
+       two or three frames in a row. Without holding right after those the refresh to spare was lost again each time */
+    hold_on = (left_hist & 15) == 5 || (left_hist & 15) == 10 || (hold_mode == 2 && __builtin_popcount(left_hist) >= 11);
     if (F(sys, SKIP_NEXT))
         undrawn_n++;
     if (prof_on)
@@ -788,7 +791,6 @@ extern int pthread_cond_timedwait(pcond_t *c, pmutex_t *m, const struct timespec
 static volatile int flip_gen, flip_stop;
 static int flip_stuck;
 static u32 flip_stuck_n, flip_drop_n;
-static int hold_mode = 1;          /* TEST: DSFAST_HOLD=0 */
 static int copy_mode;
 static volatile u32 hand_frame;      /* the frame of the picture the video thread has in hand */
 static u32 pic_frame, shown_frame, hold_n;   /* the frame each picture is of (set by the hand-over, from pic_drawn) */
@@ -812,7 +814,20 @@ static void *flip_thread(void *p)
             shown_frame = pic_frame;
             if (hold_on && hold_mode && per > 15000 && (d == 2 || d == 3)) {
                 u32 on = (u32)(mono_us() - vs_last) / per + 1;       /* if it is flipped now */
-                if (on + 1 == d) {
+                s32 left = (s32)(on * per) - (s32)(u32)(mono_us() - vs_last);     /* until the next refresh */
+                if (on + 1 == d && hold_mode == 2 && left < 700) {
+                    /* so near that the page again might miss it and wait for the one after: let it go by, and flip */
+                    s64 to = mono_us() + left + 300;
+                    pthread_mutex_unlock(&fmtx);
+                    while (mono_us() < to)
+                        ;
+                    pthread_mutex_lock(&fmtx);
+                    hold_n++;
+                    if (gen != flip_gen) {
+                        pthread_mutex_unlock(&fmtx);
+                        return 0;
+                    }
+                } else if (on + 1 == d) {
                     vs_inflight = 1;
                     pthread_mutex_unlock(&fmtx);
                     real_ioctl(ffd, FBIOPAN_DISPLAY, &v);            /* the same page again: returns at the vsync */
@@ -904,7 +919,7 @@ static void flip_setup(int fd)
     fvar = cur;
     ffd = fd;
     if (getenv("DSFAST_HOLD"))
-        hold_mode = 0;
+        hold_mode = getenv("DSFAST_HOLD")[0] - '0';
     pthread_condattr_init(attr);
     pthread_condattr_setclock(attr, 1);     /* CLOCK_MONOTONIC, for flip_wait */
     pthread_cond_init(&fcond, attr);
