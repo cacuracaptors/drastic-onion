@@ -937,6 +937,457 @@ f3d_run_mark:
     vpop        {d8-d15}
     pop         {r4, r5, r6, r7, r8, r9, r10, r11, pc}
     .size f3d_run_mark, .-f3d_run_mark
+/* Opaque polygons with a texture whose rows have 8 pixels at most (2.7 on average in Ultimate Spider-Man): f3d_tiny.h says why they are apart. Groups
+ * of 4, in one pass, the 4 bytes of each pixel together; a row of one pixel without NEON's division.
+ * r4 texture, r5 palette, r6 edge, r7 pixels of the row, r8 r9 the picture's rows, r10 r11 the row's pixels, r12 struct f3d_rc;
+ * d2 the steps of u v and the width, d3 of the colours, q2 U0, q5 V0, d8 d9 the sides, d12 the light, d13 something drawn, q7 fog, q14 id, q15 alpha */
+    .p2align 4
+.Lsl:   /* so many pixels */
+    .word 0, 0, 0, 0, -1, 0, 0, 0, -1, -1, 0, 0, -1, -1, -1, 0, -1, -1, -1, -1
+.Lsf:
+    .float 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0
+.Lsk:
+    .word 0, 1, 2, 3, 0, 1, 4, 9, 16, 24, 32, 40
+/* 4 pixels from the k-th: t in q\tq */
+.macro SBODY tq k kind pal gen
+    vshl.i32    q8, q\tq, #16
+    add         r0, r6, #0xb0
+    vld1.32     {d18[], d19[]}, [r0]
+    vqdmulh.s32 q8, q8, q9
+    vld1.32     {d20[], d21[]}, [r6]
+  .if \k
+    add         r1, r11, #16
+    vld1.32     {d22, d23}, [r1]
+    sub         r3, r7, #4
+  .else
+    vld1.32     {d22, d23}, [r11]
+    cmp         r7, #4
+    mov         r3, r7
+    movhi       r3, #4
+  .endif
+    ldr         r2, [r12, #RC_LE]
+    vadd.i32    q8, q8, q10             /* w */
+    vdup.32     q12, r2
+    ldr         lr, [r12, #RC_SET]      /* .Lsl */
+    add         lr, lr, r3, lsl #4
+    vmov        q9, q11
+    vsub.i32    q12, q8, q12            /* ("nearer or equal": farther than w - 1) */
+    vbic.i32    q9, #0xff000000
+    vld1.32     {d20, d21}, [lr :128]
+    vcgt.s32    q9, q9, q12
+    vand        q9, q9, q10             /* what is to be drawn */
+    vorr        d20, d18, d19
+    vst1.32     {d20}, [sp :64]
+    ldrd        r0, r1, [sp]
+    orrs        r0, r0, r1
+    beq         66f
+    vorr        q8, q8, q14
+    ldr         r0, [r12, #RC_EMARK]
+    cmp         r0, #0
+    beq         61f
+    ldr         r0, [r6, #1760]         /* edge marking: the first lo and the last hi pixels */
+    ldr         lr, [r12, #RC_SET]      /* .Lsl */
+    uxth        r1, r0
+    subs        r2, r7, r0, lsr #16
+    movlo       r2, r7
+  .if \k
+    subs        r1, r1, #4
+    movlt       r1, #0
+    subs        r2, r2, #4
+    movlt       r2, #0
+  .endif
+    cmp         r1, #4
+    movhi       r1, #4
+    cmp         r2, #4
+    movhi       r2, #4
+    add         r1, lr, r1, lsl #4
+    add         r2, lr, r2, lsl #4
+    vld1.32     {d20, d21}, [r1 :128]
+    vld1.32     {d24, d25}, [r2 :128]
+    vorn        q10, q10, q12
+    vmov.i32    q12, #0x40000000
+    vand        q10, q10, q12
+    vorr        q8, q8, q10
+61: vmovn.i32   d20, q\tq
+    vmull.s16   q12, d20, d2[0]
+    vmull.s16   q13, d20, d2[1]
+    vaddhn.i32  d21, q12, q2
+    vaddhn.i32  d24, q13, q5
+    vshr.s16    d21, d21, #3
+  .if \gen
+    vshr.s16    d24, d24, #3
+    ldr         r0, [r12, #RC_MODE]
+    add         r1, r12, #RC_WB
+    vld1.16     {d25[]}, [r1]!
+    vld1.16     {d26[]}, [r1]
+    vmov.i16    d27, #0
+    tst         r0, #1
+    beq         62f
+    vmax.s16    d21, d21, d27
+    vmin.s16    d21, d21, d8
+    b           63f
+62: vtst.16     d25, d21, d25
+    veor        d21, d21, d25
+    vand        d21, d21, d8
+63: tst         r0, #2
+    beq         64f
+    vmax.s16    d24, d24, d27
+    vmin.s16    d24, d24, d9
+    b           65f
+64: vtst.16     d26, d24, d26
+    veor        d24, d24, d26
+    vand        d24, d24, d9
+65:
+  .else
+    vand        d21, d21, d8
+    vand        d24, d24, d9
+  .endif
+    vmla.i16    d21, d24, d2[2]
+    vst1.16     {d21}, [sp :64]
+    ldrd        r0, r1, [sp]
+  .if \pal
+    add         r3, r4, r1, lsr #16
+    uxtah       r2, r4, r1
+    add         r1, r4, r0, lsr #16
+    uxtah       r0, r4, r0
+    ldrb        r3, [r3]
+    ldrb        r2, [r2]
+    ldrb        r1, [r1]
+    ldrb        r0, [r0]
+    ldr         r3, [r5, r3, lsl #2]
+    ldr         r2, [r5, r2, lsl #2]
+    ldr         r1, [r5, r1, lsl #2]
+    ldr         r0, [r5, r0, lsl #2]
+  .else
+    lsr         r3, r1, #16
+    uxth        r2, r1
+    lsr         r1, r0, #16
+    uxth        r0, r0
+    ldr         r3, [r4, r3, lsl #2]
+    ldr         r2, [r4, r2, lsl #2]
+    ldr         r1, [r4, r1, lsl #2]
+    ldr         r0, [r4, r0, lsl #2]
+  .endif
+    vmov        d25, r2, r3
+    vmov        d24, r0, r1
+    vcgt.u32    q13, q12, q15
+    vand        q9, q9, q13
+  .if \kind == 1
+    vaddl.u8    q10, d24, d12
+    vaddl.u8    q13, d25, d12
+    vmlal.u8    q10, d24, d12
+    vmlal.u8    q13, d25, d12
+    vshrn.i16   d24, q10, #6
+    vshrn.i16   d25, q13, #6
+  .elseif \kind == 2
+    vmov        d27, d20                /* t */
+    vdup.16     d20, d27[0]
+    vdup.16     d21, d27[1]
+    vqdmulh.s16 d20, d20, d3
+    vqdmulh.s16 d21, d21, d3
+    vdup.16     d26, d27[2]
+    vdup.16     d27, d27[3]
+    vadd.i16    d20, d20, d12
+    vadd.i16    d21, d21, d12
+    vqdmulh.s16 d26, d26, d3
+    vqdmulh.s16 d27, d27, d3
+    vshrn.i16   d20, q10, #3            /* the light of two pixels: r g b 63 */
+    vadd.i16    d26, d26, d12
+    vadd.i16    d27, d27, d12
+    vshrn.i16   d21, q13, #3
+    vaddl.u8    q13, d24, d20
+    vmlal.u8    q13, d24, d20
+    vshrn.i16   d24, q13, #6
+    vaddl.u8    q13, d25, d21
+    vmlal.u8    q13, d25, d21
+    vshrn.i16   d25, q13, #6
+  .endif
+    vorr        d20, d18, d19
+    vorr        q12, q12, q7
+    vorr        d13, d13, d20
+  .if \k
+    add         r1, r10, #16
+    vld1.32     {d26, d27}, [r1]
+    vbit        q13, q12, q9
+    vst1.32     {d26, d27}, [r1]
+    vbit        q11, q8, q9
+    add         r1, r11, #16
+    vst1.32     {d22, d23}, [r1]
+  .else
+    vld1.32     {d26, d27}, [r10]
+    vbit        q13, q12, q9
+    vst1.32     {d26, d27}, [r10]
+    vbit        q11, q8, q9
+    vst1.32     {d22, d23}, [r11]
+  .endif
+66:
+.endm
+.macro SMALL name kind pal gen
+    .global \name
+    .hidden \name
+    .type \name, %function
+    .p2align 4
+\name:
+    push        {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    vpush       {d8-d15}
+    sub         sp, sp, #12
+    mov         r12, r0
+    add         lr, r0, #RC_WM1
+    vld1.16     {d8[]}, [lr]!
+    vld1.16     {d9[]}, [lr]!
+    vld1.32     {d14[], d15[]}, [lr]
+    add         lr, r0, #RC_ARW
+    vmov.i32    d13, #0
+    vld1.32     {d30[], d31[]}, [lr]
+    add         lr, r0, #RC_COL
+    vld1.32     {d12[]}, [lr]
+    add         lr, r0, #RC_PIDW
+    vld1.32     {d28[], d29[]}, [lr]
+    ldrd        r4, r5, [r0, #RC_DATA]
+    ldrd        r8, r9, [r0, #RC_COLOR]
+    ldr         r6, [r0, #RC_EDGE]
+    sub         r6, r6, #4
+    movw        lr, #:lower16:(.Lsl - 49f - 8)
+    movt        lr, #:upper16:(.Lsl - 49f - 8)
+49: add         lr, pc, lr
+    str         lr, [r12, #RC_SET]
+    b           51f
+    .p2align 3
+50: ldr         r0, [r12, #RC_PITCH]
+    add         r8, r8, r0
+    add         r9, r9, r0
+51: ldr         r1, [r12, #RC_EDGE + 4]
+    add         r6, r6, #4
+    subs        r1, r1, #1
+    blt         59f
+    str         r1, [r12, #RC_EDGE + 4]
+    ldr         r7, [r6, #1584]
+    ldr         r0, [r6, #1408]
+    cmp         r1, #2
+    ldr         r2, [r6, #1416]
+    uxth        r0, r0
+    uxth        r2, r2
+    movlo       r2, r0
+    add         r10, r8, r0, lsl #2
+    add         r11, r9, r0, lsl #2
+    ldr         r0, [r12, #RC_PITCH]
+    add         r1, r9, r0, lsl #1
+    pld         [r1, r2, lsl #2]
+    add         r1, r8, r0, lsl #1
+    pldw        [r1, r2, lsl #2]
+    uxth        r7, r7
+    vldr        s4, [r6, #880]
+    vldr        s0, [r6, #704]
+    cmp         r7, #1
+    blo         50b
+  .if \gen == 0
+    beq         55f
+  .endif
+    vldr        s5, [r12, #RC_LANE + 4]
+    vcgt.s16    d1, d2, #0
+    vshll.s16   q8, d0, #15
+    vshll.s16   q9, d1, #10
+    vsub.i32    q8, q8, q9
+  .if \kind == 2
+    ldr         r0, [r6, #1584]
+    ldr         r1, [r6, #1408]
+    ldr         r2, [r6, #1232]
+    ldr         r3, [r6, #1056]
+    lsr         r0, r0, #16
+    lsr         r1, r1, #16
+    vmov        d3, r2, r0              /* dr dg db 0 */
+    orr         r1, r1, #0x1f80000      /* 63 << 3, for the alpha */
+    vmov        d12, r3, r1             /* r g b */
+  .endif
+    vdup.32     q2, d16[0]
+    vdup.32     q5, d16[1]
+    cmp         r7, #1
+    vmov.i32    q0, #0
+    beq         54f
+    vldr        s0, [r6]
+    vldr        s1, [r6, #0xb0]
+    cmp         r7, #5
+    ldr         r0, [r6]
+    ldr         r1, [r6, #0xb0]
+    ldr         lr, [r12, #RC_SET]
+    vcvt.f32.s32 d0, d0
+    add         lr, lr, #80             /* .Lsf */
+    blo         52f
+    cmp         r1, #0
+    mov         r2, r1
+    rsblt       r2, r1, #0
+    mov         r3, r0
+    addlt       r3, r0, r1
+    umull       r2, r1, r2, r7
+    cmp         r1, #0
+    bne         53f
+    cmp         r2, r3
+    bhi         53f
+    vmov.f32    s4, #0.5                /* (d2 is needed again below) */
+    vmov.f32    s6, #1.0
+    vmov.f32    s7, s0
+    ldr         r2, [r12, #RC_INV]
+    vfma.f32    s7, s1, s4
+    add         r2, r2, r7, lsl #2
+    add         lr, lr, #32             /* .Lsk */
+    vdiv.f32    s7, s1, s7
+    vld1.32     {d16-d19}, [lr :128]!
+    vldr        s5, [r2]
+    vld1.32     {d20, d21}, [lr :128]
+    vsub.f32    s0, s6, s7
+    vmul.f32    s1, s7, s5
+    vmul.f32    s0, s0, s5
+    vmul.f32    s1, s1, s5
+    vcvt.s32.f32 d0, d0, #30            /* t(k) = A k + B k^2 */
+    vdup.32     q11, d0[0]
+    vdup.32     q12, d0[1]
+    vmul.i32    q0, q8, q11
+    vmul.i32    q13, q10, q12
+    vshl.i32    q11, q11, #2
+    vmla.i32    q0, q9, q12
+    vadd.i32    q13, q13, q11
+    vadd.i32    q3, q0, q13
+    vshr.s32    q0, q0, #15
+    vshr.s32    q3, q3, #15
+    b           56f
+53: ldr         r1, [r6, #0xb0]         /* 5 to 8 pixels, by a division */
+    add         r0, r0, r1
+    vmov        d20, r0, r7
+    vld1.32     {d16-d19}, [lr]
+    vcvt.f32.s32 d20, d20
+    vrev64.32   d21, d20
+    vmul.f32    d20, d20, d21
+    vdup.32     q10, d20[0]
+    vmov        q11, q10
+    vmls.f32    q10, q8, d0[1]
+    vmls.f32    q11, q9, d0[1]
+    vmul.f32    q8, q8, d0[0]
+    vmul.f32    q9, q9, d0[0]
+    vrecpe.f32  q12, q10
+    vrecpe.f32  q13, q11
+    vrecps.f32  q0, q12, q10
+    vrecps.f32  q3, q13, q11
+    vmul.f32    q12, q12, q0
+    vmul.f32    q13, q13, q3
+    vmul.f32    q0, q8, q12
+    vmul.f32    q3, q9, q13
+    vcvt.s32.f32 q0, q0, #15
+    vcvt.s32.f32 q3, q3, #15
+    b           56f
+52: add         r0, r0, r1              /* 2 to 4 */
+    vmov        d20, r0, r7
+    vld1.32     {d16, d17}, [lr]
+    vcvt.f32.s32 d20, d20
+    vmul.f32    q9, q8, d0[0]
+    vrev64.32   d21, d20
+    vmul.f32    d20, d20, d21           /* w1 n */
+    vdup.32     q10, d20[0]
+    vmls.f32    q10, q8, d0[1]
+    vrecpe.f32  q11, q10
+    vrecps.f32  q12, q11, q10
+    vmul.f32    q11, q11, q12
+    vrecps.f32  q12, q11, q10
+    vmul.f32    q11, q11, q12
+    vmul.f32    q9, q9, q11
+    vcvt.s32.f32 q0, q9, #15
+    b           54f
+56: vldr        s4, [r6, #880]          /* (the steps again) */
+    vldr        s5, [r12, #RC_LANE + 4]
+  .if \kind == 2
+    ldr         r0, [r6, #1584]
+    ldr         r2, [r6, #1232]
+    lsr         r0, r0, #16
+    vmov        d3, r2, r0
+  .endif
+54: SBODY       0, 0, \kind, \pal, \gen
+    cmp         r7, #4
+    bls         50b
+    SBODY       3, 1, \kind, \pal, \gen
+    b           50b
+  .if \gen == 0
+55: ldr         r0, [r11]               /* one pixel: t = 0 */
+    ldr         r1, [r6]
+    ldr         r2, [r12, #RC_LE]
+    bic         r0, r0, #0xff000000
+    sub         r3, r1, r2
+    cmp         r0, r3
+    ble         50b
+    ldr         r2, [r6, #704]
+    ldrh        r3, [r12, #RC_WM1]
+    ldrh        lr, [r12, #RC_WM1 + 2]
+    and         r3, r3, r2, lsr #4
+    and         lr, lr, r2, lsr #17
+    ldr         r2, [r12, #RC_LANE + 4]
+    mla         r3, lr, r2, r3
+  .if \pal
+    ldrb        r3, [r4, r3]
+    ldr         r2, [r5, r3, lsl #2]
+  .else
+    ldr         r2, [r4, r3, lsl #2]
+  .endif
+    ldr         lr, [r12, #RC_ARW]
+    cmp         r2, lr
+    bls         50b
+    vmov        s0, r2
+  .if \kind == 1
+    vaddl.u8    q8, d0, d12
+    vmlal.u8    q8, d0, d12
+    vshrn.i16   d0, q8, #6
+  .elseif \kind == 2
+    ldr         r3, [r6, #1408]
+    ldr         r2, [r6, #1056]
+    lsr         r3, r3, #16
+    orr         r3, r3, #0x1f80000
+    vmov        d6, r2, r3
+    vshrn.i16   d6, q3, #3
+    vaddl.u8    q8, d0, d6
+    vmlal.u8    q8, d0, d6
+    vshrn.i16   d0, q8, #6
+  .endif
+    ldr         r0, [r12, #RC_PIDW]
+    ldr         r2, [r12, #RC_EMARK]
+    orr         r1, r1, r0
+    cmp         r2, #0
+    beq         57f
+    ldr         r0, [r6, #1760]
+    lsl         r2, r0, #16
+    lsr         r0, r0, #16
+    cmp         r0, #1
+    cmpne       r2, #0
+    beq         58f
+    orr         r1, r1, #0x40000000
+    b           57f
+58: cmp         r0, #1
+    orreq       r1, r1, #0x40000000
+57: vorr        d0, d0, d14
+    str         r1, [r11]
+    vmov.i8     d13, #1
+    vst1.32     {d0[0]}, [r10]
+    b           50b
+  .endif
+59: vst1.32     {d13}, [sp :64]
+    ldrd        r0, r1, [sp]
+    ldr         r2, [r12, #RC_FLAGS]
+    orrs        r0, r0, r1
+    orrne       r2, r2, #1
+    str         r2, [r12, #RC_FLAGS]
+    add         sp, sp, #12
+    vpop        {d8-d15}
+    pop         {r4, r5, r6, r7, r8, r9, r10, r11, pc}
+    .size \name, .-\name
+.endm
+    SMALL f3d_small_w32, 0, 0, 0
+    SMALL f3d_small_wp, 0, 1, 0
+    SMALL f3d_small_c32, 1, 0, 0
+    SMALL f3d_small_cp, 1, 1, 0
+    SMALL f3d_small_g32, 2, 0, 0
+    SMALL f3d_small_gp, 2, 1, 0
+    SMALL f3d_small_w32g, 0, 0, 1
+    SMALL f3d_small_wpg, 0, 1, 1
+    SMALL f3d_small_c32g, 1, 0, 1
+    SMALL f3d_small_cpg, 1, 1, 1
+    SMALL f3d_small_g32g, 2, 0, 1
+    SMALL f3d_small_gpg, 2, 1, 1
 /* in the place of f3d_rowset: a row by f3d_row_c (depth by Z, or one depth for the whole polygon) */
     .global f3d_rowset_c
     .hidden f3d_rowset_c

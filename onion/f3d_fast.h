@@ -39,7 +39,7 @@ typedef char f3d_rc_size[sizeof(struct f3d_rc) == 176 ? 1 : -1];
 typedef char f3d_rec_size[sizeof(struct f3d_rec) == 64 ? 1 : -1];
 typedef void (*f3d_runfn)(struct f3d_rc *);
 #define F3D_RB(n) extern void n##32(struct f3d_rc *) HIDDEN, n##p(struct f3d_rc *) HIDDEN, n##32g(struct f3d_rc *) HIDDEN, n##pg(struct f3d_rc *) HIDDEN;
-F3D_RB(f3d_run_w) F3D_RB(f3d_run_c) F3D_RB(f3d_run_g) F3D_RB(f3d_run_tc) F3D_RB(f3d_run_tg)
+F3D_RB(f3d_run_w) F3D_RB(f3d_run_c) F3D_RB(f3d_run_g) F3D_RB(f3d_run_tc) F3D_RB(f3d_run_tg) F3D_RB(f3d_small_w) F3D_RB(f3d_small_c) F3D_RB(f3d_small_g)
 extern void f3d_rowset(void) HIDDEN, f3d_rowset_c(void) HIDDEN, f3d_run_cn(struct f3d_rc *) HIDDEN, f3d_run_gn(struct f3d_rc *) HIDDEN;
 extern void f3d_run_tcn(struct f3d_rc *) HIDDEN, f3d_run_tgn(struct f3d_rc *) HIDDEN, f3d_run_ts(struct f3d_rc *) HIDDEN, f3d_run_mark(struct f3d_rc *) HIDDEN;
 /* the few rows where w changes so much (or so short) that the step is a division: f3d_v8.h's own way, n pixels from kfrom to ne */
@@ -240,6 +240,7 @@ static void f3d_rowmark_div(struct f3d_rec *rec, const u32 *dp, s32 w0, s32 dw, 
 static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, const int kind, const int alpha, u8 *ids, const u32 *flat, int wconst, int zmode)
 {
 #define F3D_R4(n) { n##32, n##p, n##32g, n##pg }
+    static const f3d_runfn fs[3][4] = { F3D_R4(f3d_small_w), F3D_R4(f3d_small_c), F3D_R4(f3d_small_g) };
     static const f3d_runfn fb[5][4] = { F3D_R4(f3d_run_w), F3D_R4(f3d_run_c), F3D_R4(f3d_run_g), F3D_R4(f3d_run_tc), F3D_R4(f3d_run_tg) };
 #undef F3D_R4
     struct f3d_rec rec[66];
@@ -285,11 +286,11 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
     c.arw = aref << 24 | 0xffffff;
     c.rec = rec;
     c.set = f3d_rowset;
-    c.zmode = (u32)zmode;
+    c.zmode = zmode > 0;
     c.wconst = (u32)wconst;
     c.flat = flat != 0;
     c.flatv = flat ? *flat : 0;
-    if (zmode || wconst || flat)
+    if (zmode > 0 || wconst || flat)
         c.set = f3d_rowset_c;
     vst1_u8(c.aref8, vdup_n_u8((u8)aref));
     vst1_u8(c.fog8, vdup_n_u8(attr & 0x8000 ? 0x80 : 0));
@@ -309,6 +310,10 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
 #else
     c.cut = 0;
 #endif
+    if (zmode < 0) {                     /* f3d_tiny.h: no row above 8 pixels, and it may write a little further */
+        fs[kind][(tc[0x2e] != 0) + (rep == 3 ? 0 : 2)](&c);
+        return c.flags & 1;
+    }
     if (kind < 3)
         run = fb[alpha ? 2 + kind : kind][(tc[0x2e] != 0) + (rep == 3 ? 0 : 2)];
     else if (!alpha) {                       /* (31: always above the alpha test, or this is not for here) */

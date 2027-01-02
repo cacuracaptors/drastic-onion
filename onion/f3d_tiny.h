@@ -162,6 +162,7 @@ static inline __attribute__((always_inline)) int f3d_tiny_(u8 *rt, const u8 *edg
     }
     return done || (vgetq_lane_u32(any, 0) | vgetq_lane_u32(any, 1) | vgetq_lane_u32(any, 2) | vgetq_lane_u32(any, 3)) != 0;
 }
+HIDDEN int f3d_hand_small = 1;                /* by hand too (f3d_rows.S). TEST: DSFAST_HAND=0 off */
 #ifndef F3D_TINY_ROW
 #define F3D_TINY_ROW 7
 #endif
@@ -187,5 +188,9 @@ HIDDEN int f3d_tiny(u8 *rt, const u8 *edge, const u8 *poly, u32 height, u32 *col
     /* groups of 4 may reach past the end of the last row into a row of the other core (see f3d_v8.h) */
     if (*(const unsigned short *)(edge + 1408 + (height - 1) * 4) + 8u > 512u >> lo)
         return -1;
+#ifndef F3D_TINY_C
+    if (f3d_hand_small && (r = (u32)f3d_fast(rt, (u8 *)edge, (u8 *)poly, height, color, depth, kind, 0, lo, 0, 0, 0, 0, -1)) != ~0u)
+        return (int)r;
+#endif
     return f[lo][kind](rt, edge, poly, height, color, depth);
 }

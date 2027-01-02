@@ -2557,6 +2557,7 @@ static u32 f3d_lit_n, f3d_usual_n;
 extern int f3d_fast(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, int, int, u8 *, const u32 *, int, int) __attribute__((visibility("hidden")));
 static int f3d_hand = 1;         /* their rows by hand (f3d_fast.h). TEST: DSFAST_HAND=0 off, 2 check */
 static u32 hand_n, hand_chk, hand_bad;
+extern int f3d_hand_small __attribute__((visibility("hidden")));
 typedef int (*f3d_xfn)(u8 *, u8 *, u8 *, u32, u32 *, u32 *, int, int, u8 *, int, const u32 *);
 extern f3d_xfn f3d_xpick(int v) __attribute__((visibility("hidden")));
 extern f3d_xfn f3d_xhpick(int lo) __attribute__((visibility("hidden")));
@@ -3047,8 +3048,10 @@ static void f3d_setup(void)
             f3d_tn = 0;
         if (getenv("DSFAST_SHD"))
             f3d_sh = 0;
-        if (getenv("DSFAST_HAND"))
+        if (getenv("DSFAST_HAND")) {
             f3d_hand = getenv("DSFAST_HAND")[0] - '0';
+            f3d_hand_small = f3d_hand != 0;
+        }
         k = getenv("DSFAST_LIT");            /* TEST: DSFAST_LIT=0 off, 2 check */
         f3d_lit = f3d_ver != 9 ? 0 : k ? *k - '0' : 1;
         if (!getenv("DSFAST_WHITE")) {       /* TEST: DSFAST_WHITE=0 off */
