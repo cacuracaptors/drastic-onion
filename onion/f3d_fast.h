@@ -88,7 +88,7 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
     u32 rep = *(const unsigned short *)(poly + 2) & 15, ctl = *(const u32 *)(f3d_v3dx(rt) + 0x40), aref = (u8)*(const u32 *)(f3d_v3dx(rt) + 0x44), x0, n;
     const u8 *last = edge + (height - 1) * 4;
     f3d_runfn run;
-    if ((attr & 0x4000) || tw * th > 65536 || (alpha && ((attr & 0x800) || !(ctl & 8))))
+    if ((attr & 0x4000) || (tw & 7) || tw * th > 65536 || (alpha && ((attr & 0x800) || !(ctl & 8))))
         return -1;
     c.edge = edge;
     c.rows = (s32)height;
@@ -104,15 +104,20 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
     c.mode = (~rep) & 3;
     c.wb = rep & 4 ? (short)tw : 0;
     c.hb = rep & 8 ? (short)th : 0;
-    c.tw = tw;
     c.wm1 = (short)(tw - 1);
-    c.hm1 = (short)(th - 1);
+    if (rep == 3) {                      /* (v with the 3 bits after its point: one shift less in each group) */
+        c.tw = tw >> 3;
+        c.hm1 = (short)((th - 1) << 3);
+    } else {
+        c.tw = tw;
+        c.hm1 = (short)(th - 1);
+    }
     c.fogw = attr & 0x8000 ? 0x80000000u : 0;
     c.arw = aref << 24 | 0xffffff;
     c.rec = rec;
     vst1_u8(c.aref8, vdup_n_u8((u8)aref));
     vst1_u8(c.fog8, vdup_n_u8(attr & 0x8000 ? 0x80 : 0));
-    *(u32 *)(void *)c.col = (*(const unsigned short *)(edge + 0x420) >> 3 & 255) | (*(const unsigned short *)(edge + 0x422) >> 3 & 255) << 8 | (*(const unsigned short *)(edge + 0x582) >> 3 & 255) << 16;
+    *(u32 *)(void *)c.col = (*(const unsigned short *)(edge + 0x420) >> 3 & 255) | (*(const unsigned short *)(edge + 0x422) >> 3 & 255) << 8 | (*(const unsigned short *)(edge + 0x582) >> 3 & 255) << 16 | 63u << 24;
     if (alpha) {
         c.emark = 0;
         c.le = 0;

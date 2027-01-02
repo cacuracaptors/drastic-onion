@@ -149,7 +149,10 @@ f3d_rowset:
     vld1.32     {d16[], d17[]}, [lr]
     add         lr, r12, #RC_PIDW
     ldr         r3, [r12, #RC_LE]
-    vld1.32     {d18[], d19[]}, [lr]
+    vld1.32     {d18[]}, [lr]
+    vmov        d19, d18
+    vmov.i32    d23, #0xff000000
+    vorr        q3, q3, q9              /* the id of the polygon goes along with w, and takes the place of the top byte of what is there */
     cmp         r3, #0
     bne         5f
 .macro ROWA cmp
@@ -162,23 +165,23 @@ f3d_rowset:
     vshrn.i32   d21, q0, #15
     vadd.i32    q0, q0, q1
     vadd.i32    q1, q1, q2
+    vbit        d28, d18, d23
     vqdmulh.s32 q12, q12, q8
+    vbit        d29, d18, d23
     vshll.i16   q13, d21, #16
-    vbic.i32    q14, #0xff000000
+    vbit        d30, d18, d23
     vqdmulh.s32 q13, q13, q8
-    vbic.i32    q15, #0xff000000
+    vbit        d31, d18, d23
     vadd.i32    q12, q12, q3
     subs        r9, r9, #1
     vadd.i32    q13, q13, q3
     \cmp        q14, q14, q12
-    vorr        q12, q12, q9
     \cmp        q15, q15, q13
-    vorr        q13, q13, q9
-    vmovn.i32   d22, q14
-    vmovn.i32   d23, q15
-    vmovn.i16   d22, q11
-    vmov.i32    d23, #0
-    vst1.64     {d20-d23}, [r7 :64]!
+    vmovn.i32   d28, q14
+    vmovn.i32   d29, q15
+    vmovn.i16   d22, q14
+    vst1.64     {d20-d22}, [r7 :64]
+    add         r7, r7, #32
     vst1.64     {d24-d27}, [r7 :64]!
     bgt         4b
 .endm
@@ -279,10 +282,12 @@ f3d_rowmark:
     mov         r7, r9
     b           1b
 
-/* the texels of 8 pixels (d16-d19, FETCH1 and FETCH2), out of t (r0), U0 (q2), V0 (q3), the steps and the width (d2), the sides (q4, q5), the texture (r4)
-   and its palette (r5); d21: what passed the depth test */
+/* What the instructions cost on a Cortex-A7 (measured on the device) decides how this is written: a value taken out of NEON stops everything
+ * for 5 cycles and through the memory it does not; vzip / vuzp take 5 or 6 and vst4 16, vtbl only 2; ldrb with lsr #16 3, add + ldrb 2. */
+/* the places in the texture (TMP, s16 x 8) of 8 pixels out of t (r0), U0 (q2), V0 (q3), the steps and the width (d2), the sides (d8, d9:
+ * d9 and the width are for v with its 3 bits after the point, but for the textures that stop or are mirrored) */
 .macro FETCH1 gen
-vld1.16     {d0, d1}, [r0 :64]
+    vld1.16     {d0, d1}, [r0 :128]
     pld         [r1, #64]
     vmull.s16   q8, d0, d2[0]
     vmull.s16   q9, d1, d2[0]
@@ -293,9 +298,9 @@ vld1.16     {d0, d1}, [r0 :64]
     vaddhn.i32  d18, q10, q3
     vaddhn.i32  d19, q11, q3
     vshr.s16    q8, q8, #3
-    vshr.s16    q9, q9, #3
   .if \gen
-    ldr         r12, [sp]
+    vshr.s16    q9, q9, #3
+    ldr         r12, [sp, #32]
     ldr         r6, [r12, #RC_MODE]
     add         r12, r12, #RC_WB
     vld1.16     {d20[], d21[]}, [r12]!
@@ -304,93 +309,96 @@ vld1.16     {d0, d1}, [r0 :64]
     beq         9f
     vmov.i16    q10, #0
     vmax.s16    q8, q8, q10
-    vmin.s16    q8, q8, q4
+    vmin.s16    d16, d16, d8
+    vmin.s16    d17, d17, d8
     b           10f
 9:  vtst.16     q10, q8, q10
     veor        q8, q8, q10
-    vand        q8, q8, q4
+    vand        d16, d16, d8
+    vand        d17, d17, d8
 10: tst         r6, #2
     beq         9f
     vmov.i16    q11, #0
     vmax.s16    q9, q9, q11
-    vmin.s16    q9, q9, q5
+    vmin.s16    d18, d18, d9
+    vmin.s16    d19, d19, d9
     b           10f
 9:  vtst.16     q11, q9, q11
     veor        q9, q9, q11
-    vand        q9, q9, q5
+    vand        d18, d18, d9
+    vand        d19, d19, d9
 10:
   .else
-    vand        q8, q8, q4
-    vand        q9, q9, q5
+    vand        d16, d16, d8
+    vand        d17, d17, d8
+    vand        d18, d18, d9
+    vand        d19, d19, d9
   .endif
     vmla.i16    q8, q9, d2[2]
-    vmov        r6, r7, d16
-    vmov        r8, r9, d17
+    vst1.16     {d16, d17}, [sp :64]
 .endm
-/* (apart: what comes out of NEON takes a while, so there is other work in between where there is any) */
+/* the texels: r6-r12, lr */
 .macro FETCH2 pal
+    ldm         sp, {r6, r7, r8, r9}
   .if \pal
-    uxtah       r10, r4, r6
-    uxtah       r11, r4, r7
-    uxtah       r12, r4, r8
-    uxtah       lr, r4, r9
-    ldrb        r10, [r10]
-    ldrb        r6, [r4, r6, lsr #16]
-    ldrb        r11, [r11]
-    ldrb        r7, [r4, r7, lsr #16]
-    ldrb        r12, [r12]
-    ldr         r10, [r5, r10, lsl #2]
-    ldr         r6, [r5, r6, lsl #2]
-    ldrb        r8, [r4, r8, lsr #16]
-    ldr         r11, [r5, r11, lsl #2]
+    add         lr, r4, r9, lsr #16
+    uxtah       r12, r4, r9
+    add         r11, r4, r8, lsr #16
+    uxtah       r10, r4, r8
     ldrb        lr, [lr]
-    ldr         r7, [r5, r7, lsl #2]
-    ldrb        r9, [r4, r9, lsr #16]
-    ldr         r12, [r5, r12, lsl #2]
-    ldr         r8, [r5, r8, lsl #2]
+    ldrb        r12, [r12]
+    add         r9, r4, r7, lsr #16
+    uxtah       r8, r4, r7
+    ldrb        r11, [r11]
+    ldrb        r10, [r10]
+    add         r7, r4, r6, lsr #16
+    uxtah       r6, r4, r6
+    ldrb        r9, [r9]
+    ldrb        r8, [r8]
+    ldrb        r7, [r7]
+    ldrb        r6, [r6]
     ldr         lr, [r5, lr, lsl #2]
+    ldr         r12, [r5, r12, lsl #2]
+    ldr         r11, [r5, r11, lsl #2]
+    ldr         r10, [r5, r10, lsl #2]
     ldr         r9, [r5, r9, lsl #2]
+    ldr         r8, [r5, r8, lsl #2]
+    ldr         r7, [r5, r7, lsl #2]
+    ldr         r6, [r5, r6, lsl #2]
   .else
-    uxth        r10, r6
-    lsr         r6, r6, #16
-    uxth        r11, r7
-    lsr         r7, r7, #16
-    ldr         r10, [r4, r10, lsl #2]
-    uxth        r12, r8
-    ldr         r6, [r4, r6, lsl #2]
-    lsr         r8, r8, #16
-    ldr         r11, [r4, r11, lsl #2]
-    uxth        lr, r9
-    ldr         r7, [r4, r7, lsl #2]
-    lsr         r9, r9, #16
-    ldr         r12, [r4, r12, lsl #2]
-    ldr         r8, [r4, r8, lsl #2]
+    lsr         lr, r9, #16
+    uxth        r12, r9
+    lsr         r11, r8, #16
+    uxth        r10, r8
     ldr         lr, [r4, lr, lsl #2]
+    ldr         r12, [r4, r12, lsl #2]
+    lsr         r9, r7, #16
+    uxth        r8, r7
+    ldr         r11, [r4, r11, lsl #2]
+    ldr         r10, [r4, r10, lsl #2]
+    lsr         r7, r6, #16
+    uxth        r6, r6
     ldr         r9, [r4, r9, lsl #2]
+    ldr         r8, [r4, r8, lsl #2]
+    ldr         r7, [r4, r7, lsl #2]
+    ldr         r6, [r4, r6, lsl #2]
   .endif
-    vmov        d16, r10, r6
-    vmov        d17, r11, r7
-    vmov        d18, r12, r8
-    vldr        d21, [r0, #16]
-    vmov        d19, lr, r9
 .endm
-/* the light: (c + T + c T) >> 6 for the three colours, then the pixels put together again (d16 R, d18 G, d17 B, d19 A) */
-.macro SHADE cr cg cb
-    vaddl.u8    q14, \cr, d16
-    vaddl.u8    q10, \cg, d18
-    vmlal.u8    q14, \cr, d16
-    vmlal.u8    q10, \cg, d18
-    vaddl.u8    q11, \cb, d17
-    vshrn.i16   d16, q14, #6
-    vmlal.u8    q11, \cb, d17
-    vshrn.i16   d18, q10, #6
-    vorr        d19, d19, d30
-    vshrn.i16   d17, q11, #6
-    vzip.8      d18, d19
-    vzip.8      d16, d17
-    vzip.8      q8, q9
+/* several colours: the three of each of the 8 pixels (r, g, b), out of t (q0), the bases br, bg, bb and the steps (d3). Two other q: x, y */
+.macro COLOURS r g b br bg bb x y
+    vqdmulh.s16 \x, q0, d3[0]
+    vqdmulh.s16 \y, q0, d3[1]
+    vqdmulh.s16 q0, q0, d3[3]
+    vadd.i16    \x, \x, \br
+    vadd.i16    \y, \y, \bg
+    vadd.i16    q0, q0, \bb
+    vshrn.i16   \r, \x, #3
+    vshrn.i16   \g, \y, #3
+    vshrn.i16   \b, q0, #3
 .endm
-
+    .p2align 3
+.Lrp:
+    .byte 0, 8, 16, 24, 1, 9, 17, 25, 4, 12, 20, 28, 5, 13, 21, 29
 .macro RUN name alpha kind pal gen
     .global \name
     .hidden \name
@@ -399,19 +407,25 @@ vld1.16     {d0, d1}, [r0 :64]
 \name:
     push        {r4, r5, r6, r7, r8, r9, r10, r11, lr}
     vpush       {d8-d15}
-    push        {r0}                    /* (the stack is a multiple of 8 here) */
+    push        {r0}                    /* [sp, #32]: the struct; [sp] to [sp, #31]: what goes through the memory (a multiple of 8) */
+    sub         sp, sp, #32
     mov         r12, r0
     add         lr, r0, #RC_WM1
-    vld1.16     {d8[], d9[]}, [lr]!
-    vld1.16     {d10[], d11[]}, [lr]!
-  .if \kind == 0
-    vld1.32     {d12[], d13[]}, [lr]
-  .elseif \kind == 1
+    vld1.16     {d8[]}, [lr]!
+    vld1.16     {d9[]}, [lr]!
+    vld1.32     {d14[], d15[]}, [lr]    /* the fog's bit */
+  .if \kind == 1
     add         lr, r0, #RC_COL
+  .if \alpha
     vld1.8      {d12[]}, [lr]!
     vld1.8      {d13[]}, [lr]!
     vld1.8      {d14[]}, [lr]
+  .else
+    vld1.32     {d12[]}, [lr]           /* r g b 63 */
   .endif
+  .endif
+    adr         lr, .Lrp
+    vld1.64     {d10, d11}, [lr]
     ldrd        r4, r5, [r0, #RC_DATA]
 30: bl          f3d_rowset
     cmp         r3, #0
@@ -420,6 +434,7 @@ vld1.16     {d0, d1}, [r0 :64]
     orrs        lr, r8, r9
     bne         2f
     sub         r3, r3, #4
+    strd        r8, r9, [r0, #24]       /* (nothing: 0) */
     add         r0, r0, #64
     cmp         r3, #4
     add         r1, r1, #32
@@ -452,7 +467,7 @@ vld1.16     {d0, d1}, [r0 :64]
     vdup.32     q3, d16[1]
   .if \alpha
     vmov.i8     d31, #31
-  .elseif \kind
+  .elseif \kind == 2
     vldr        d30, [r12, #RC_FOG8]
     vldr        d31, [r12, #RC_AREF]
   .else
@@ -466,57 +481,49 @@ vld1.16     {d0, d1}, [r0 :64]
     beq         8f
   .if \alpha
 4:  FETCH1      \gen
+    FETCH2      \pal
+    stm         sp, {r6, r7, r8, r9, r10, r11, r12, lr}
+    ldr         r12, [sp, #32]
   .if \kind == 2
-    ldr         r12, [sp]
     vldr        d24, [r12, #RC_B0]
     vmov        d25, d24
-    vqdmulh.s16 q13, q0, d3[0]
-    vqdmulh.s16 q14, q0, d3[1]
-    vqdmulh.s16 q0, q0, d3[3]
-    vadd.i16    q13, q13, q6
-    vadd.i16    q14, q14, q7
-    vadd.i16    q0, q0, q12
-    vshrn.i16   d26, q13, #3
-    vshrn.i16   d27, q14, #3
-    vshrn.i16   d28, q0, #3
+    COLOURS     d26, d27, d28, q6, q7, q12, q13, q14
   .endif
-    FETCH2      \pal
-    ldr         r12, [sp]
-    vuzp.8      q8, q9
+    vld4.8      {d16, d17, d18, d19}, [sp :64]     /* R G B A */
     vldr        d22, [r12, #RC_PA]
-    vuzp.8      d16, d17
     vldr        d23, [r12, #RC_AREF]
-    vuzp.8      d18, d19
+    vldr        d21, [r0, #16]
     vaddl.u8    q12, d22, d19
     vmlal.u8    q12, d22, d19
     vshrn.i16   d19, q12, #5            /* its alpha, with the polygon's */
     vcgt.u8     d20, d19, d23
     vceq.i8     d22, d19, d31           /* opaque */
     vand        d20, d20, d21
-    vmov        r6, r7, d20
+    vstr        d20, [r0, #24]
+    ldrd        r6, r7, [r0, #24]
     orrs        r8, r6, r7
     beq         8f
   .if \kind == 2
     vaddl.u8    q0, d26, d16
-    vaddl.u8    q12, d27, d18
+    vaddl.u8    q12, d27, d17
     vmlal.u8    q0, d26, d16
-    vmlal.u8    q12, d27, d18
-    vaddl.u8    q15, d28, d17
+    vmlal.u8    q12, d27, d17
+    vaddl.u8    q15, d28, d18
     vshrn.i16   d16, q0, #6
-    vmlal.u8    q15, d28, d17
-    vshrn.i16   d18, q12, #6
-    vshrn.i16   d17, q15, #6
+    vmlal.u8    q15, d28, d18
+    vshrn.i16   d17, q12, #6
+    vshrn.i16   d18, q15, #6
     vmov.i8     d31, #31
   .else
     vaddl.u8    q0, d12, d16
-    vaddl.u8    q12, d13, d18
+    vaddl.u8    q12, d13, d17
     vmlal.u8    q0, d12, d16
-    vmlal.u8    q12, d13, d18
-    vaddl.u8    q13, d14, d17
+    vmlal.u8    q12, d13, d17
+    vaddl.u8    q13, d14, d18
     vshrn.i16   d16, q0, #6
-    vmlal.u8    q13, d14, d17
-    vshrn.i16   d18, q12, #6
-    vshrn.i16   d17, q13, #6
+    vmlal.u8    q13, d14, d18
+    vshrn.i16   d17, q12, #6
+    vshrn.i16   d18, q13, #6
   .endif
     ldrd        r8, r9, [r12, #RC_IDK]  /* r9: the polygon's alpha is 31, so its pixels can be opaque */
     vldr        d21, [r12, #RC_FOG8]
@@ -524,14 +531,12 @@ vld1.16     {d0, d1}, [r0 :64]
     cmp         r9, #0
     beq         5f
     vand        d23, d20, d22
-    vmov        r6, r7, d23
+    vstr        d23, [r0, #24]
+    ldrd        r6, r7, [r0, #24]
     and         r6, r6, r7
     cmn         r6, #1
     bne         5f
     vorr        d19, d19, d21           /* all opaque: stored as they are */
-    vmov        d21, d17
-    vmov        d17, d18
-    vmov        d18, d21
     add         r12, r0, #32
     vst4.8      {d16, d17, d18, d19}, [r1]!
     vld1.64     {d24-d27}, [r12 :64]
@@ -551,13 +556,13 @@ vld1.16     {d0, d1}, [r0 :64]
     vmull.u8    q0, d16, d29
     vmlal.u8    q0, d24, d30
     vshrn.i16   d16, q0, #5
-    vmull.u8    q0, d18, d29
-    vmlal.u8    q0, d25, d30
-    vshrn.i16   d18, q0, #5
     vmull.u8    q0, d17, d29
+    vmlal.u8    q0, d25, d30
+    vshrn.i16   d17, q0, #5
+    vmull.u8    q0, d18, d29
     vmlal.u8    q0, d26, d30
     vld1.8      {d30}, [r8]
-    vshrn.i16   d17, q0, #5
+    vshrn.i16   d18, q0, #5
     vldr        d0, [r12, #RC_PID]
     vceq.i8     d28, d30, d0
     vorr        d29, d27, d22
@@ -566,8 +571,8 @@ vld1.16     {d0, d1}, [r0 :64]
     vbic        d20, d20, d28           /* the same translucent polygon is there already: not again */
     vorr        d23, d23, d29
     vbit        d24, d16, d20
-    vbit        d25, d18, d20
-    vbit        d26, d17, d20
+    vbit        d25, d17, d20
+    vbit        d26, d18, d20
     vbit        d27, d23, d20
     vbic        d29, d20, d22
     vst4.8      {d24, d25, d26, d27}, [r1]!
@@ -600,88 +605,141 @@ vld1.16     {d0, d1}, [r0 :64]
     b           20f
   .else
 4:  FETCH1      \gen
-  .if \kind == 2
-    vqdmulh.s16 q11, q0, d3[0]
-    vqdmulh.s16 q13, q0, d3[1]
-    vqdmulh.s16 q14, q0, d3[3]
-    vadd.i16    q11, q11, q6
-    vadd.i16    q13, q13, q7
-    vadd.i16    q14, q14, q12
-    vshrn.i16   d0, q11, #3
-    vshrn.i16   d1, q13, #3
-    vshrn.i16   d26, q14, #3
-  .endif
     FETCH2      \pal
-  .if \kind
-    vuzp.8      q8, q9                  /* q8 = R B R B..., q9 = G A G A... */
-    vuzp.8      d16, d17
-    vuzp.8      d18, d19
+  .if \kind == 2
+    stm         sp, {r6, r7, r8, r9, r10, r11, r12, lr}
+    COLOURS     d28, d29, d0, q6, q7, q12, q10, q11
+    vld4.8      {d16, d17, d18, d19}, [sp :64]     /* R G B A */
+    vldr        d21, [r0, #16]
     vcgt.u8     d20, d19, d31
+    vaddl.u8    q11, d28, d16
+    vaddl.u8    q13, d29, d17
+    vand        d20, d20, d21
+    vmlal.u8    q11, d28, d16
+    vmlal.u8    q13, d29, d17
+    vaddl.u8    q14, d0, d18
+    vstr        d20, [r0, #24]
+    vmlal.u8    q14, d0, d18
+    vshrn.i16   d16, q11, #6            /* the light: (c + T + c T) >> 6 */
+    vshrn.i16   d17, q13, #6
+    vmov.i8     d26, #2
+    vshrn.i16   d18, q14, #6
+    vorr        d19, d19, d30
+    vadd.i8     d27, d10, d26
+    ldrd        r6, r7, [r0, #24]
+    vadd.i8     d26, d11, d26
+    vtbl.8      d20, {d16, d17, d18, d19}, d10     /* the pixels put together again */
+    and         r8, r6, r7
+    vtbl.8      d21, {d16, d17, d18, d19}, d27
+    cmn         r8, #1
+    vtbl.8      d22, {d16, d17, d18, d19}, d11
+    vtbl.8      d23, {d16, d17, d18, d19}, d26
   .else
+    vmov        d16, r6, r7
+    vmov        d17, r8, r9
+    vmov        d18, r10, r11
+    vmov        d19, r12, lr
+    vldr        d21, [r0, #16]
     vcgt.u32    q11, q8, q15
     vcgt.u32    q13, q9, q15
-    vorr        q8, q8, q6
     vmovn.i32   d22, q11
-    vorr        q9, q9, q6
     vmovn.i32   d23, q13
+  .if \kind == 1
+    vaddl.u8    q0, d16, d12            /* the 4 bytes of each pixel together: the alpha, times 63, stays as it is */
     vmovn.i16   d20, q11
-  .endif
+    vaddl.u8    q11, d17, d12
     vand        d20, d20, d21
-    vmov        r6, r7, d20
+    vaddl.u8    q13, d18, d12
+    vaddl.u8    q14, d19, d12
     vstr        d20, [r0, #24]
-  .if \kind == 2
-    SHADE       d0, d1, d26
-  .elseif \kind == 1
-    SHADE       d12, d13, d14
-  .endif
+    vmlal.u8    q0, d16, d12
+    vmlal.u8    q11, d17, d12
+    vmlal.u8    q13, d18, d12
+    ldrd        r6, r7, [r0, #24]
+    vmlal.u8    q14, d19, d12
+    vshrn.i16   d16, q0, #6
+    vshrn.i16   d17, q11, #6
+    vshrn.i16   d18, q13, #6
+    vshrn.i16   d19, q14, #6
+    and         r8, r6, r7
+    vorr        q8, q8, q7
+    cmn         r8, #1
+    vorr        q9, q9, q7
+  .else
+    vmovn.i16   d20, q11
+    vorr        q8, q8, q7
+    vand        d20, d20, d21
+    vorr        q9, q9, q7
+    vstr        d20, [r0, #24]
+    ldrd        r6, r7, [r0, #24]
     and         r8, r6, r7
     cmn         r8, #1
+  .endif
+  .endif
     bne         7f
     add         r12, r0, #32
     orr         r3, r3, #1
-    vld1.64     {d20-d23}, [r12 :64]
+  .if \kind == 2
+    vst1.32     {d20-d23}, [r1]!
+    vld1.64     {d16-d19}, [r12 :128]
+    vst1.32     {d16-d19}, [r2]!
+  .else
     vst1.32     {d16-d19}, [r1]!
+    vld1.64     {d20-d23}, [r12 :128]
     vst1.32     {d20-d23}, [r2]!
+  .endif
 6:  sub         r3, r3, #4
     add         r0, r0, #64
     cmp         r3, #4
     bge         3b
     b           20f
 8:  sub         r3, r3, #4
-    add         r0, r0, #64
+    strd        r6, r7, [r0, #24]       /* (nothing: 0) */
+18: add         r0, r0, #64
     cmp         r3, #4
     add         r1, r1, #32
     add         r2, r2, #32
     bge         3b
     b           20f
-7:  vldr        d20, [r0, #24]          /* only a part of them */
-    vldr        d21, [r0, #16]
-    vbic        d21, d21, d20
-    orrs        r8, r6, r7
-    vmov        r6, r7, d21
-    orreq       r3, r3, #2
-    beq         8b
-    orrs        r6, r6, r7
-    orr         r3, r3, #1
+7:  ldrd        r8, r9, [r0, #16]       /* only a part of them */
+    bic         r8, r8, r6
+    bic         r9, r9, r7
+    orrs        r8, r8, r9
     orrne       r3, r3, #2
-    vldr        d20, [r0, #24]
+    orrs        r6, r6, r7
+    subeq       r3, r3, #4
+    beq         18b
+    orr         r3, r3, #1
+    vldr        d26, [r0, #24]
     add         r12, r0, #32
-    vmovl.s8    q10, d20
-    vld1.32     {d26-d29}, [r1]
-    vmovl.s16   q11, d21
-    vmovl.s16   q10, d20
-    vbit        q14, q9, q11
-    vbit        q13, q8, q10
-    vst1.32     {d26-d29}, [r1]!
-    vld1.64     {d16-d19}, [r12 :64]
-    vld1.32     {d26-d29}, [r2]
-    vbit        q13, q8, q10
-    vbit        q14, q9, q11
-    vst1.32     {d26-d29}, [r2]!
+    vmovl.s8    q14, d26
+    vmovl.s16   q13, d28
+    vmovl.s16   q14, d29
+  .if \kind == 2
+    vld1.32     {d16-d19}, [r1]
+    vbit        q8, q10, q13
+    vbit        q9, q11, q14
+    vst1.32     {d16-d19}, [r1]!
+    vld1.64     {d20-d23}, [r12 :128]
+    vld1.32     {d16-d19}, [r2]
+    vbit        q8, q10, q13
+    vbit        q9, q11, q14
+    vst1.32     {d16-d19}, [r2]!
+  .else
+    vld1.32     {d20-d23}, [r1]
+    vbit        q10, q8, q13
+    vbit        q11, q9, q14
+    vst1.32     {d20-d23}, [r1]!
+    vld1.64     {d16-d19}, [r12 :128]
+    vld1.32     {d20-d23}, [r2]
+    vbit        q10, q8, q13
+    vbit        q11, q9, q14
+    vst1.32     {d20-d23}, [r2]!
+  .endif
     b           6b
   .endif
     .p2align 2
-20: ldr         r12, [sp]
+20: ldr         r12, [sp, #32]
     ldr         lr, [r12, #RC_FLAGS]
     ldr         r6, [r12, #RC_EMARK]
     orr         lr, lr, r3
@@ -691,7 +749,7 @@ vld1.16     {d0, d1}, [r0 :64]
     beq         30b
     bl          f3d_rowmark
     b           30b
-40: add         sp, sp, #4
+40: add         sp, sp, #36
     vpop        {d8-d15}
     pop         {r4, r5, r6, r7, r8, r9, r10, r11, pc}
     .size \name, .-\name
