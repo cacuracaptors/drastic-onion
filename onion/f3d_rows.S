@@ -279,9 +279,9 @@ f3d_rowmark:
     mov         r7, r9
     b           1b
 
-/* the texels of 8 pixels (d16-d19), out of t (r0), U0 (q2), V0 (q3), the steps and the width (d2), the sides (q4, q5), the texture (r4)
+/* the texels of 8 pixels (d16-d19, FETCH1 and FETCH2), out of t (r0), U0 (q2), V0 (q3), the steps and the width (d2), the sides (q4, q5), the texture (r4)
    and its palette (r5); d21: what passed the depth test */
-.macro FETCH pal gen
+.macro FETCH1 gen
 vld1.16     {d0, d1}, [r0 :64]
     pld         [r1, #64]
     vmull.s16   q8, d0, d2[0]
@@ -326,6 +326,9 @@ vld1.16     {d0, d1}, [r0 :64]
     vmla.i16    q8, q9, d2[2]
     vmov        r6, r7, d16
     vmov        r8, r9, d17
+.endm
+/* (apart: what comes out of NEON takes a while, so there is other work in between where there is any) */
+.macro FETCH2 pal
   .if \pal
     uxtah       r10, r4, r6
     uxtah       r11, r4, r7
@@ -462,7 +465,22 @@ vld1.16     {d0, d1}, [r0 :64]
     orrs        r12, r6, r7
     beq         8f
   .if \alpha
-4:  FETCH       \pal, \gen
+4:  FETCH1      \gen
+  .if \kind == 2
+    ldr         r12, [sp]
+    vldr        d24, [r12, #RC_B0]
+    vmov        d25, d24
+    vqdmulh.s16 q13, q0, d3[0]
+    vqdmulh.s16 q14, q0, d3[1]
+    vqdmulh.s16 q0, q0, d3[3]
+    vadd.i16    q13, q13, q6
+    vadd.i16    q14, q14, q7
+    vadd.i16    q0, q0, q12
+    vshrn.i16   d26, q13, #3
+    vshrn.i16   d27, q14, #3
+    vshrn.i16   d28, q0, #3
+  .endif
+    FETCH2      \pal
     ldr         r12, [sp]
     vuzp.8      q8, q9
     vldr        d22, [r12, #RC_PA]
@@ -479,17 +497,6 @@ vld1.16     {d0, d1}, [r0 :64]
     orrs        r8, r6, r7
     beq         8f
   .if \kind == 2
-    vldr        d24, [r12, #RC_B0]
-    vmov        d25, d24
-    vqdmulh.s16 q13, q0, d3[0]
-    vqdmulh.s16 q14, q0, d3[1]
-    vqdmulh.s16 q0, q0, d3[3]
-    vadd.i16    q13, q13, q6
-    vadd.i16    q14, q14, q7
-    vadd.i16    q0, q0, q12
-    vshrn.i16   d26, q13, #3
-    vshrn.i16   d27, q14, #3
-    vshrn.i16   d28, q0, #3
     vaddl.u8    q0, d26, d16
     vaddl.u8    q12, d27, d18
     vmlal.u8    q0, d26, d16
@@ -592,7 +599,19 @@ vld1.16     {d0, d1}, [r0 :64]
     bge         3b
     b           20f
   .else
-4:  FETCH       \pal, \gen
+4:  FETCH1      \gen
+  .if \kind == 2
+    vqdmulh.s16 q11, q0, d3[0]
+    vqdmulh.s16 q13, q0, d3[1]
+    vqdmulh.s16 q14, q0, d3[3]
+    vadd.i16    q11, q11, q6
+    vadd.i16    q13, q13, q7
+    vadd.i16    q14, q14, q12
+    vshrn.i16   d0, q11, #3
+    vshrn.i16   d1, q13, #3
+    vshrn.i16   d26, q14, #3
+  .endif
+    FETCH2      \pal
   .if \kind
     vuzp.8      q8, q9                  /* q8 = R B R B..., q9 = G A G A... */
     vuzp.8      d16, d17
@@ -611,24 +630,13 @@ vld1.16     {d0, d1}, [r0 :64]
     vmov        r6, r7, d20
     vstr        d20, [r0, #24]
   .if \kind == 2
-    vqdmulh.s16 q11, q0, d3[0]
-    vqdmulh.s16 q13, q0, d3[1]
-    vqdmulh.s16 q14, q0, d3[3]
-    vadd.i16    q11, q11, q6
-    vadd.i16    q13, q13, q7
-    vadd.i16    q14, q14, q12
-    vshrn.i16   d0, q11, #3
-    vshrn.i16   d1, q13, #3
-    vshrn.i16   d26, q14, #3
-  .endif
-    and         r8, r6, r7
-    cmn         r8, #1
-    bne         7f
-  .if \kind == 2
     SHADE       d0, d1, d26
   .elseif \kind == 1
     SHADE       d12, d13, d14
   .endif
+    and         r8, r6, r7
+    cmn         r8, #1
+    bne         7f
     add         r12, r0, #32
     orr         r3, r3, #1
     vld1.64     {d20-d23}, [r12 :64]
@@ -646,7 +654,9 @@ vld1.16     {d0, d1}, [r0 :64]
     add         r2, r2, #32
     bge         3b
     b           20f
-7:  vbic        d21, d21, d20           /* only a part of them */
+7:  vldr        d20, [r0, #24]          /* only a part of them */
+    vldr        d21, [r0, #16]
+    vbic        d21, d21, d20
     orrs        r8, r6, r7
     vmov        r6, r7, d21
     orreq       r3, r3, #2
@@ -654,11 +664,6 @@ vld1.16     {d0, d1}, [r0 :64]
     orrs        r6, r6, r7
     orr         r3, r3, #1
     orrne       r3, r3, #2
-  .if \kind == 2
-    SHADE       d0, d1, d26
-  .elseif \kind == 1
-    SHADE       d12, d13, d14
-  .endif
     vldr        d20, [r0, #24]
     add         r12, r0, #32
     vmovl.s8    q10, d20

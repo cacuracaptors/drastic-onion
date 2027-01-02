@@ -90,6 +90,40 @@ int main(int ac, char **av)
         return bad != 0;
     }
     {
+        if (ac == 1) {                   /* the small ones: f3d_tiny.h x f3d_fast.h; and how much of the time is the memory (few rows: all in the first cache) */
+            static const u32 Wt[] = { 1, 2, 3, 4, 5, 6, 8, 24, 120, 24, 120, 24, 120, 200 }, Ht[] = { 8, 8, 8, 8, 8, 8, 8, 2, 2, 8, 8, 31, 31, 31 };
+            u32 i, q, f, h, n, rep, j, z;
+            for (k = 0; k < 65536; k++) tex32[k] = (rn() & 0x3f3f3f) | 31u << 24;
+            *(u32 *)(poly + 4) = 31u << 16; *(unsigned short *)(poly + 2) = 3; *(unsigned short *)(tc + 0x24) = *(unsigned short *)(tc + 0x26) = 64;
+            *(const u8 **)(tc + 12) = (u8 *)tex32; tc[0x2e] = 0; *(u32 *)(v + 0x34d040) = 32;
+            for (i = 0; i < 14; i++) for (z = 0; z < 2; z++) {
+                double best[2] = { 1e18, 1e18 };
+                n = Wt[i]; h = Ht[i]; rep = 60000 / (n * h) + 1;
+                if (z && i > 6) continue;
+                for (k = 0; k < h; k++) {
+                    *(s32 *)(edge + k * 4) = 0x100000; *(s32 *)(edge + 0xb0 + k * 4) = 0x800;
+                    *(unsigned short *)(edge + 1408 + k * 4) = 40 + k; *(unsigned short *)(edge + 1584 + k * 4) = n;
+                    *(u32 *)(edge + 704 + k * 4) = k * 16 << 16; *(u32 *)(edge + 880 + k * 4) = n * 6 | n << 16;
+                    *(u32 *)(edge + 1056 + k * 4) = 300 | 200 << 16; *(u32 *)(edge + 1232 + k * 4) = 100 | 50 << 16;
+                    *(unsigned short *)(edge + 1410 + k * 4) = 250; *(unsigned short *)(edge + 1586 + k * 4) = 20; *(u32 *)(edge + 1760 + k * 4) = 1 | 1 << 16;
+                }
+                for (k = 0; k < 33 * 512; k++) db[k] = 0xffffff;
+                for (q = 0; q < 9; q++) for (f = 0; f < 2; f++) {
+                    double a = now();
+                    for (j = 0; j < rep; j++) {
+                        *(u32 *)edge = 0x100000 - j * 16 - 16;
+                        for (k = 1; k < h; k++) *(u32 *)(edge + k * 4) = *(u32 *)edge;
+                        if (f || i > 6) f3d_fast(rt, edge, poly, h, cb, db, z ? 1 : 2, 0, 0, 0, ids);
+                        else f3d_tiny(rt, edge, poly, h, cb, db, z ? 1 : 2, 0);
+                    }
+                    a = now() - a;
+                    if (a < best[f]) best[f] = a;
+                    for (k = 0; k < 33 * 512; k++) db[k] = 0xffffff;
+                }
+                printf("pequenos %s: %u linhas de %u: tiny %.0f -> fast %.0f ns por linha (%.1f por ponto)\n", z ? "uma cor" : "varias", h, n, best[0] * 1e3 / rep / h, best[1] * 1e3 / rep / h, best[1] * 1e3 / rep / h / n);
+            }
+            *(u32 *)(v + 0x34d040) = 0;
+        }
         static const u32 W[] = { 6, 12, 24, 48, 120 };
         u32 kind, w, p, hid, q, f, al;
         for (k = 0; k < 65536; k++) { tex[k] = rn(); tex32[k] = (rn() & 0x3f3f3f) | 31u << 24; }
