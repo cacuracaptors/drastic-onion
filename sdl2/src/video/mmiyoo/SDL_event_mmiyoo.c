@@ -167,6 +167,9 @@ static volatile uint32_t menu_q[32], menu_w = 0, menu_r = 0;    /* presses while
 /* Asked to close with MENU+L1. Onion's keymon closes DraStic like this (one press with sendkeys, and then it waits up
    to 30 s without trying again), so it must not be lost: it is kept until DraStic closes. */
 static volatile uint32_t exit_want = 0;                         /* the time it was asked for (ms), 0: no */
+/* MinUI (DSFAST_MINUI, set by its NDS.pak): nothing of the system answers to MENU, so a click on it opens the menu */
+static int on_minui = 0;
+static int menu_alone = 0;                                      /* MENU is down and nothing was pressed with it */
 int mmiyoo_exit_wanted(void) { return exit_want != 0; }
 static uint32_t now_ms(void)
 {
@@ -543,6 +546,11 @@ int EventUpdate(void *data)
                     seen[seen_n++] = ev.code;
                 }
                 was = evt.keypad.bitmaps;
+#ifdef MMIYOO
+                if (on_minui && (ev.type == EV_KEY) && (ev.value == 1)) {
+                    menu_alone = (ev.code == MENU) && !nds.menu.enable && !nds.menu.drastic.enable;
+                }
+#endif
                 if ((ev.type == EV_KEY) && (ev.value != 2)) {
                     //printf(PREFIX"code:%d, value:%d\n", ev.code, ev.value);
                     if (ev.code == l1)      { set_key(MYKEY_L1,    ev.value); }
@@ -601,6 +609,10 @@ int EventUpdate(void *data)
 
                     hotkey_mask = 1;
 #ifdef MMIYOO
+                    if (menu_alone && (ev.code == MENU) && (ev.value == 0)) {
+                        menu_alone = 0;
+                        set_key(MYKEY_MENU_ONION, 1);
+                    }
                     show_both = !!(evt.keypad.bitmaps & (1u << MYKEY_MENU));
 #endif
                     if (nds.menu.enable || nds.menu.drastic.enable) {
@@ -1038,8 +1050,14 @@ void MMIYOO_EventInit(void)
     }
 
 #ifdef MMIYOO
+    on_minui = getenv("DSFAST_MINUI") != NULL;
     dir = opendir("/mnt/SDCARD/.tmp_update");
-    if (dir) {
+    if (on_minui) {                             /* its keymon changes the volume */
+        if (dir) {
+            closedir(dir);
+        }
+    }
+    else if (dir) {
         closedir(dir);
     }
     else {
