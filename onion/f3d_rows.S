@@ -424,7 +424,9 @@ f3d_rowmark:
     vld1.32     {d12[]}, [lr]           /* r g b 63 */
   .endif
   .endif
-    adr         lr, .Lrp
+    movw        lr, #:lower16:(.Lrp - 21f - 8)
+    movt        lr, #:upper16:(.Lrp - 21f - 8)
+21: add         lr, pc, lr
     vld1.64     {d10, d11}, [lr]
     ldrd        r4, r5, [r0, #RC_DATA]
 30: bl          f3d_rowset
