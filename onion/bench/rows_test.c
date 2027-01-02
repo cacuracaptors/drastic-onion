@@ -20,9 +20,9 @@ int main(int ac, char **av)
     *(u8 **)(poly + 12) = tc;
     *(u32 **)(tc + 16) = pal;
     if (ac > 1) {
-        u32 nit = atoi(av[2]), kinds[3] = { 0 }, ka = 0;
+        u32 nit = atoi(av[2]), kinds[6] = { 0 }, ka = 0;
         for (it = 0; it < nit; it++) {
-            u32 h = 1 + rn() % 32, alpha = rn() & 1, kind = alpha ? 1 + rn() % 2 : rn() % 3, holes = rn() & 1, lo = rn() & 1, W = 512 >> lo, pald = rn() & 1, easy = rn() & 1, ho[2], tw, th, i, toon;
+            u32 h = 1 + rn() % 32, alpha = rn() & 1, kind = alpha ? 1 + rn() % 5 : rn() % 3, holes = rn() & 1, lo = rn() & 1, W = 512 >> lo, pald = rn() & 1, easy = rn() & 1, ho[2], tw, th, i, toon;
             static unsigned short cut[64];
             int r0, r1;
             do { tw = 8u << rn() % 8; th = 8u << rn() % 8; } while (tw * th > 65536);
@@ -40,6 +40,8 @@ int main(int ac, char **av)
                 for (k = 0; k < 33 * 512; k++) ids[k] = rn() & 1 ? (poly[7] & 63) : rn() & 63;
             }
             *(const u8 **)(tc + 12) = pald ? tex : (u8 *)tex32;
+            if (kind >= 4) { *(u32 *)(poly + 4) &= ~0x30u; if (kind == 4 && (rn() & 1)) *(u32 *)(poly + 4) |= 0x20; toon = 0; }
+            if (kind == 3) { *(u32 *)(poly + 4) |= 0x30; holes = 0; if (rn() & 1) *(u32 *)(poly + 4) &= ~0x3f000000u; }
             tc[0x2e] = pald; *(unsigned short *)(tc + 0x24) = tw; *(unsigned short *)(tc + 0x26) = th;
             *(u32 *)(v + 0x34d040) = rn() | (alpha ? 8 : 0); *(u32 *)(v + 0x34d044) = rn() & 1 ? 0 : rn() & 31;
             f3d_le_rt[0] = rn() & 1 ? rt : 0;
@@ -59,7 +61,7 @@ int main(int ac, char **av)
                 if (i < 44) {
                     *(unsigned short *)(edge + 1408 + i * 4) = x0; *(unsigned short *)(edge + 1584 + i * 4) = n;
                     *(unsigned short *)(edge + 1760 + i * 4) = rn() % 4; *(unsigned short *)(edge + 1762 + i * 4) = rn() % 4;
-                    if (kind == 2) for (k = 0; k < 3; k++) {
+                    if (kind == 2 || kind == 5) for (k = 0; k < 3; k++) {
                         u32 a = rn() & 511, b = rn() & 511, at = k < 2 ? 1056 + 2 * k : 1410, dt = k < 2 ? 1232 + 2 * k : 1586;
                         *(unsigned short *)(edge + at + i * 4) = a; *(unsigned short *)(edge + dt + i * 4) = b - a;
                     }
@@ -74,7 +76,9 @@ int main(int ac, char **av)
             for (i = 0; i < 2; i++) { memcpy(c[i], cb, sizeof cb); memcpy(d[i], db, sizeof db); memcpy(id[i], ids, sizeof ids); }
             f3d_hole[0] = f3d_hole[1] = 1;
             if (toon) *(u32 *)(v + 0x34d040) &= ~2u;
-            r0 = toon ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], 0, alpha, id[0], 0, 0) : alpha ? (holes ? f3d_hpick(0, lo) : lo ? f3d_pick_lo(9) : f3d_pick(9))(rt, edge, poly, h, c[0], d[0], kind == 2, 1, id[0]) : (kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_wpick(9, lo))(rt, edge, poly, h, c[0], d[0], kind == 2, 0, ids);
+            if (kind == 4) *(u32 *)(v + 0x34d040) &= ~2u;
+            r0 = kind == 3 ? f3d_shpick(poly, lo)(rt, edge, poly, h, c[0], d[0], 0, 1, id[0], 1, 0) :
+                 kind > 3 ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], kind == 5, 1, id[0], 1, 0) : toon ? (holes ? f3d_xhpick(lo) : lo ? f3d_xpick_lo(9) : f3d_xpick(9))(rt, edge, poly, h, c[0], d[0], 0, alpha, id[0], 0, 0) : alpha ? (holes ? f3d_hpick(0, lo) : lo ? f3d_pick_lo(9) : f3d_pick(9))(rt, edge, poly, h, c[0], d[0], kind == 2, 1, id[0]) : (kind ? f3d_litpick(kind == 2, holes, lo) : holes ? f3d_hpick(1, lo) : f3d_wpick(9, lo))(rt, edge, poly, h, c[0], d[0], kind == 2, 0, ids);
             ho[0] = f3d_hole[1];
             f3d_hole[0] = f3d_hole[1] = 1;
             r1 = f3d_fast(rt, edge, poly, h, c[1], d[1], kind, holes, lo, alpha, id[1]);
@@ -91,7 +95,7 @@ int main(int ac, char **av)
                 }
             }
         }
-        printf("%u poligonos (%u %u %u; translucidos %u), %u pontos, %u desenhados, %u nao pegos: %u DIFERENTES\n", taken, kinds[0], kinds[1], kinds[2], ka, px, drawn, big, bad);
+        printf("%u poligonos (%u %u %u %u %u %u; translucidos %u), %u pontos, %u desenhados, %u nao pegos: %u DIFERENTES\n", taken, kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], kinds[5], ka, px, drawn, big, bad);
         return bad != 0;
     }
     {

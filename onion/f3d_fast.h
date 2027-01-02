@@ -1,6 +1,7 @@
 /* Opaque polygons with a texture, by W, with the usual depth test: the same as f3d_v8.h (F3D_PERSP 5), with the work of the rows by hand
    in f3d_rows.S. Included for each length of the rows (F3D_W), with and without the map of hidden.h (F3D_HOLES).
-   kind: 0 light at its full, 1 one colour (also toon), 2 several. -1: not one of these (f3d_v8.h draws it) */
+   kind: 0 light at its full, 1 one colour (also toon), 2 several; only translucent: 3 a shadow,
+   4 and 5 without texture, one colour or several. -1: not one of these (f3d_v8.h draws it) */
 #ifndef F3D_FAST_COMMON
 #define F3D_FAST_COMMON
 struct f3d_rec;
@@ -35,6 +36,7 @@ typedef char f3d_rec_size[sizeof(struct f3d_rec) == 64 ? 1 : -1];
 typedef void (*f3d_runfn)(struct f3d_rc *);
 #define F3D_RB(n) extern void n##32(struct f3d_rc *) HIDDEN, n##p(struct f3d_rc *) HIDDEN, n##32g(struct f3d_rc *) HIDDEN, n##pg(struct f3d_rc *) HIDDEN;
 F3D_RB(f3d_run_w) F3D_RB(f3d_run_c) F3D_RB(f3d_run_g) F3D_RB(f3d_run_tc) F3D_RB(f3d_run_tg)
+extern void f3d_run_tcn(struct f3d_rc *) HIDDEN, f3d_run_tgn(struct f3d_rc *) HIDDEN, f3d_run_ts(struct f3d_rc *) HIDDEN, f3d_run_mark(struct f3d_rc *) HIDDEN;
 /* the few rows where w changes so much (or so short) that the step is a division: f3d_v8.h's own way, n pixels from kfrom to ne */
 static __attribute__((noinline)) void f3d_rowa_div(struct f3d_rec *rec, const u32 *dp, s32 w0, s32 dw, u32 n, u32 kfrom, u32 ne, u32 pid, int le)
 {
@@ -75,6 +77,16 @@ static __attribute__((noinline)) void f3d_rowa_div(struct f3d_rec *rec, const u3
         num1 = vaddq_f32(num1, n8);
     }
 }
+/* the same for the shadows that only mark */
+static void f3d_rowmark_div(struct f3d_rec *rec, const u32 *dp, s32 w0, s32 dw, u32 n, u32 kfrom, u32 ne, u32 pid, int le)
+{
+    u32 k;
+    f3d_rowa_div(rec, dp, w0, dw, n, 0, n, pid, 0);
+    for (k = 0; k < n; k++)
+        if (!rec[k >> 3].m[k & 7])
+            ((u32 *)dp)[k] |= 0x80000000u;
+    (void)kfrom; (void)ne; (void)le;
+}
 #endif
 static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 height, u32 *color, u32 *depth, const int kind, const int alpha, u8 *ids)
 {
@@ -83,7 +95,8 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
 #undef F3D_R4
     struct f3d_rec rec[66];
     struct f3d_rc c;
-    const u8 *tc = *(u8 *const *)(poly + 0xc);
+    static const u32 none[16];
+    const u8 *tc = kind >= 3 ? (const u8 *)none : *(u8 *const *)(poly + 0xc);
     u32 attr = *(const u32 *)(poly + 4), pid = ((attr >> 24) & 63) << 24, tw = *(const unsigned short *)(tc + 0x24), th = *(const unsigned short *)(tc + 0x26);
     u32 rep = *(const unsigned short *)(poly + 2) & 15, ctl = *(const u32 *)(f3d_v3dx(rt) + 0x40), aref = (u8)*(const u32 *)(f3d_v3dx(rt) + 0x44), x0, n;
     const u8 *last = edge + (height - 1) * 4;
@@ -92,7 +105,7 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
         return -1;
     if (((attr >> 4) & 3) == 2) {         /* toon: the red picks the colour, out of 32 (highlight, or several colours: f3d_v8.h) */
         const u8 *tb = *(u8 *const *)(rt + 0x24004) + 0x99b8 + (*(const unsigned short *)(edge + 0x420) >> 4 & 31);
-        if ((ctl & 2) || kind == 2)
+        if ((ctl & 2) || kind == 2 || kind == 5)
             return -1;
         *(u32 *)(void *)c.col = tb[0] | tb[32] << 8 | tb[64] << 16 | 63u << 24;
     } else
@@ -140,7 +153,14 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
 #else
     c.cut = 0;
 #endif
-    run = fb[alpha ? 2 + kind : kind][(tc[0x2e] != 0) + (rep == 3 ? 0 : 2)];
+    if (kind < 3)
+        run = fb[alpha ? 2 + kind : kind][(tc[0x2e] != 0) + (rep == 3 ? 0 : 2)];
+    else if (kind == 3 && !pid) {
+        run = f3d_run_mark;
+        c.le = 2;
+        c.div = f3d_rowmark_div;
+    } else
+        run = kind == 3 ? f3d_run_ts : kind == 4 ? f3d_run_tcn : f3d_run_tgn;
     x0 = *(const unsigned short *)(last + 1408);
     n = *(const unsigned short *)(last + 1584);
     if (!n || x0 + ((n + 7) & ~7u) <= F3D_W)

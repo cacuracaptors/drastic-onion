@@ -46,12 +46,8 @@
     .word 0, 1, 2, 3
     .word 0, 1, 4, 9
     .word 16, 24, 32, 40
-.Lrf:
-    .float 0.0, 1.0, 2.0, 3.0
 .Lrh:
     .float 0.5, 1.0
-.Lrt:
-    .word 0xffffffff, 0xffffffff, 0xff, 0, 0xffff, 0, 0xffffff, 0, 0xffffffff, 0, 0xffffffff, 0xff, 0xffffffff, 0xffff, 0xffffffff, 0xffffff
     .p2align 4
 f3d_rowset:
     push        {r12, lr}
@@ -234,8 +230,61 @@ f3d_rowset:
     str         r11, [r10, #32]
     blt         14b
 15: pop         {r12, pc}
-5:  ROWA        vcge.u32
+5:  cmp         r3, #2
+    beq         16f
+    ROWA        vcge.u32
     b           8b
+    .p2align 4
+.Lrf:
+    .float 0.0, 1.0, 2.0, 3.0
+.Lrt:
+    .word 0xffffffff, 0xffffffff, 0xff, 0, 0xffff, 0, 0xffffff, 0, 0xffffffff, 0, 0xffffffff, 0xff, 0xffffffff, 0xffff, 0xffffffff, 0xffffff
+/* shadows with id 0 only mark (bit 31) the depths where they fail the test: nothing for the second pass (f3d_run_mark). q4-q6 are its own */
+.macro MARKG tail
+    vshrn.i32   d20, q0, #15
+    vadd.i32    q0, q0, q1
+    vld1.32     {d28-d31}, [r0]
+    vadd.i32    q1, q1, q2
+    vshll.i16   q12, d20, #16
+    vshrn.i32   d21, q0, #15
+    vadd.i32    q0, q0, q1
+    vadd.i32    q1, q1, q2
+    vqdmulh.s32 q12, q12, q8
+    vshll.i16   q13, d21, #16
+    vand        q10, q14, q9
+    vqdmulh.s32 q13, q13, q8
+    vand        q11, q15, q9
+    vadd.i32    q12, q12, q3
+    vadd.i32    q13, q13, q3
+    vcgt.u32    q10, q10, q12
+    vcgt.u32    q11, q11, q13
+  .if \tail
+    vorr        q10, q10, q5
+    vorr        q11, q11, q6
+  .endif
+    vbic        q10, q4, q10
+    vbic        q11, q4, q11
+    vorr        q14, q14, q10
+    vorr        q15, q15, q11
+    vst1.32     {d28-d31}, [r0]!
+.endm
+16: and         r3, r11, #7
+    adr         lr, .Lrt
+    add         lr, lr, r3, lsl #3
+    vmov.i32    q9, #0x00ffffff
+    vldr        d12, [lr]
+    vmov.i32    q4, #0x80000000
+    vmvn        d12, d12
+    vmovl.s8    q11, d12
+    vmovl.s16   q5, d22
+    vmovl.s16   q6, d23
+17: subs        r9, r9, #1
+    pld         [r0, #128]
+    ble         18f
+    MARKG       0
+    b           17b
+18: MARKG       1
+    b           1b
 6:  lsr         r3, r10, #2             /* m steps of 4 pixels further on, the same as adding m times */
     sub         r8, r3, #1
     mul         r8, r8, r3
@@ -505,7 +554,44 @@ f3d_rowset:
     orrs        r12, r6, r7
     beq         8f
   .if \alpha
-4:  FETCH1      \gen
+4:
+  .if \pal >= 2                         /* no texture; 3: a shadow, only where there is a mark and not on its own polygon */
+    ldr         r12, [sp, #32]
+  .if \kind == 2
+    vld1.16     {d0, d1}, [r0 :128]
+    vldr        d24, [r12, #RC_B0]
+    vmov        d25, d24
+    COLOURS     d16, d17, d18, q6, q7, q12, q13, q14
+  .else
+    vmov        d16, d12
+    vmov        d17, d13
+    vmov        d18, d14
+  .endif
+    vldr        d19, [r12, #RC_PA]
+    vldr        d21, [r0, #16]
+  .if \pal == 3
+    vld1.32     {d24-d27}, [r2]
+    vldr        d22, [r12, #RC_PID]
+    vshrn.i32   d24, q12, #16
+    vshrn.i32   d25, q13, #16
+    vmov.i8     d27, #0x3f
+    vshrn.i16   d24, q12, #8            /* the top byte of the depths */
+    vclt.s8     d26, d24, #0
+    vand        d24, d24, d27
+    vceq.i8     d24, d24, d22
+    vand        d21, d21, d26
+    vbic        d21, d21, d24
+  .endif
+    vldr        d23, [r12, #RC_AREF]
+    vcgt.u8     d20, d19, d23
+    vceq.i8     d22, d19, d31
+    vand        d20, d20, d21
+    vstr        d20, [r0, #24]
+    ldrd        r6, r7, [r0, #24]
+    orrs        r8, r6, r7
+    beq         8f
+  .else
+    FETCH1      \gen
     FETCH2      \pal
     stm         sp, {r6, r7, r8, r9, r10, r11, r12, lr}
     ldr         r12, [sp, #32]
@@ -549,6 +635,7 @@ f3d_rowset:
     vmlal.u8    q13, d14, d18
     vshrn.i16   d17, q12, #6
     vshrn.i16   d18, q13, #6
+  .endif
   .endif
     ldrd        r8, r9, [r12, #RC_IDK]  /* r9: the polygon's alpha is 31, so its pixels can be opaque */
     vldr        d21, [r12, #RC_FOG8]
@@ -794,6 +881,25 @@ f3d_rowset:
     RUN f3d_run_tg32g, 1, 2, 0, 1
     RUN f3d_run_tgpg, 1, 2, 1, 1
 
+    RUN f3d_run_tcn, 1, 1, 2, 0
+    RUN f3d_run_tgn, 1, 2, 2, 0
+    RUN f3d_run_ts, 1, 1, 3, 0
+    .global f3d_run_mark
+    .hidden f3d_run_mark
+    .type f3d_run_mark, %function
+    .p2align 4
+f3d_run_mark:
+    push        {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    vpush       {d8-d15}
+    sub         sp, sp, #4
+    mov         r12, r0
+1:  bl          f3d_rowset
+    cmp         r3, #0
+    bne         1b                      /* (a row that f3d_rc.div has done) */
+    add         sp, sp, #4
+    vpop        {d8-d15}
+    pop         {r4, r5, r6, r7, r8, r9, r10, r11, pc}
+    .size f3d_run_mark, .-f3d_run_mark
 /* u32 f3d_level_row(struct f3d_lv *): groups of 8 pixels of a row of f3d_level.h whose colours are ready (classes: 1 nothing, 2 mixed,
  * 3 all opaque). Gives back how many are left: a mixed group of a translucent polygon is for the C (which goes on after it) */
 #define LV_MK 16
