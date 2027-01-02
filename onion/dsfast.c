@@ -377,6 +377,7 @@ static volatile int es_on, es_abort;
 static int es_spoil, es_win, es_k, es_pred;
 static void es_start(void);
 static int es_mode4;
+static u32 es_why[56];
 static void es_twice(u8 *v);
 static char es_txt[1200];
 extern int snprintf(char *, unsigned int, const char *, ...);
@@ -1156,6 +1157,7 @@ static void write_log(void)
                spd_hist[0], spd_hist[1], spd_hist[2], spd_hist[3], spd_hist[4], spd_hist[5], spd_min / 10, spd_min % 10,
                spd_n ? spd_chg / spd_n / 10 : 0, spd_n ? spd_chg / spd_n % 10 : 0);
     if (es_n || es_mode4) log_printf(f, "3D started at line 192: %u pictures, %u of them done again at line 215 (left out %u); %u us ahead; compared %u, different %u%s\n", es_n, es_bad, es_late, es_n > es_bad ? es_gain / (es_n - es_bad) : 0, es_ncmp, es_ndif, es_txt);
+    if (es_n) { u32 i; log_printf(f, "3D started, registers changed:"); for (i = 0; i < 56; i++) if (es_why[i]) log_printf(f, " %u:%u", i, es_why[i]); log_printf(f, "\n"); }
     log_printf(f, "geometry on the other core: %u of %u frames, %u batches, turned off %u times; per frame then: work %u us, waited for %u us\n",
                gt_on_n, gt_frames, gt_batches, gt_offs, gt_windows ? gt_work_sum / gt_windows : 0, gt_windows ? gt_wait_sum / gt_windows : 0);
     log_printf(f, "3D drawing: %u us of CPU per picture drawn, both cores\n", split_n ? bins_us / split_n : 0);

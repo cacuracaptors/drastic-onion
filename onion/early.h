@@ -29,9 +29,21 @@ static int es_same(const u8 *v)
 {
     u32 now[64], n = (u32)(es_look(now, v) - now), i;
     for (i = 0; i < n; i++)
-        if (now[i] != es_regs[i])
+        if (now[i] != es_regs[i]) {
+            es_why[i < 56 ? i : 55]++;
             return 0;
+        }
     return 1;
+}
+/* DraStic's wait only looks at 'at work', which the 3D thread says of itself: a picture asked for a moment ago is not there yet */
+static void es_wait(u8 *v)
+{
+    volatile u8 *asked = v + 0x34d000 + 312;
+    while (*asked) {
+        struct timespec ts = { 0, 200000 };
+        sys3(162, (long)&ts, 0, 0);               /* nanosleep */
+    }
+    wait3d(v + 0x103cc0);
 }
 static void es_stop(void)                      /* what was started is thrown away; afterwards all is as before it */
 {
@@ -43,7 +55,7 @@ static void es_stop(void)                      /* what was started is thrown awa
     {
         u8 *was = *shown;
         es_abort = 1;
-        wait3d(v + 0x103cc0);
+        es_wait(v);
         es_abort = 0;
         *shown = was;
     }
@@ -112,7 +124,7 @@ static void es_check(const u8 *v)
 static void es_twice(u8 *v)
 {
     u8 **shown = (u8 **)(v + 0x103cc0 + 0x249398), *was = *shown;
-    wait3d(v + 0x103cc0);
+    es_wait(v);
     *shown = was;
     es_take(v);
     v[0x35ac07] = 1;
@@ -123,7 +135,7 @@ static int es_keep(u8 *v, u32 arg)
     volatile u32 *t = (volatile u32 *)(*(u8 **)(v + 0x35ab8c) + 0x4000);
     if (es_mode != 2 && !arg && !es_spoil && v == es_v && !alt_cur && !alt_pend && !pr_pend && t[4] == t[5] && t[6] == t[7] && es_same(v)) {
         if (es_mode == 3) {                     /* (test: done again all the same, and compared in split_finish_rendering) */
-            wait3d(v + 0x103cc0);
+            es_wait(v);
             es_take(v);
             es_stop();
             return 0;
