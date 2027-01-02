@@ -214,8 +214,8 @@ HIDDEN u32 f3d_row_c(struct f3d_rc *c)
             }
             a = vandq_u32(vld1q_u32(dp + k), m24);
             b = vandq_u32(vld1q_u32(dp + k + 4), m24);
-            a = c->le ? vcgeq_u32(a, vreinterpretq_u32_s32(w_0)) : vcgtq_u32(a, vreinterpretq_u32_s32(w_0));
-            b = c->le ? vcgeq_u32(b, vreinterpretq_u32_s32(w_1)) : vcgtq_u32(b, vreinterpretq_u32_s32(w_1));
+            a = c->le == 1 ? vcgeq_u32(a, vreinterpretq_u32_s32(w_0)) : vcgtq_u32(a, vreinterpretq_u32_s32(w_0));
+            b = c->le == 1 ? vcgeq_u32(b, vreinterpretq_u32_s32(w_1)) : vcgtq_u32(b, vreinterpretq_u32_s32(w_1));
             vst1q_s16(rec->t, vcombine_s16(vshrn_n_s32(c0, 16), vshrn_n_s32(c1, 16)));
             vst1_u8(rec->m, vmovn_u16(vcombine_u16(vmovn_u32(a), vmovn_u32(b))));
             vst1q_u32(rec->d, vorrq_u32(vreinterpretq_u32_s32(w_0), vp));
@@ -345,6 +345,10 @@ static __attribute__((noinline)) int F3D_NAME(u8 *rt, u8 *edge, u8 *poly, u32 he
         c.div = f3d_rowmark_div;
     } else
         run = kind == 3 ? f3d_run_ts : kind == 4 ? f3d_run_tcn : f3d_run_tgn;
+    if (zmode > 0 && !wconst && !c.le) {     /* depth by Z in f3d_rowset too, but for the few rows that it leaves to f3d_row_c */
+        c.set = f3d_rowset;
+        c.le = 3;
+    }
     x0 = *(const unsigned short *)(last + 1408);
     n = *(const unsigned short *)(last + 1584);
     if (!n || x0 + ((n + 7) & ~7u) <= F3D_W)

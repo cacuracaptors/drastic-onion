@@ -39,6 +39,7 @@
 #define RC_REC 132
 #define RC_OUT 136
 #define RC_B0 152
+#define RC_FLAT 168
 
 /* The next row that has something: its depth test, and the step t along it: t(k) = A k + B k^2 (f3d_v8.h says why).
  * r12 struct f3d_rc. Gives r0 the groups, r1 r2 colours and depths of the first one, r3 how many * 4 (0: no more rows), r6 the edge.
@@ -244,6 +245,7 @@ f3d_rowset:
 15: pop         {r12, pc}
 5:  cmp         r3, #2
     beq         16f
+    bhi         50f
     ROWA        vcge.u32
     b           8b
     .p2align 4
@@ -385,7 +387,7 @@ f3d_rowset:
     bhi         30f
     cmp         r8, #256
     ldr         r0, [r12, #RC_INV]
-    bhi         80f
+    bhi         79f
     adr         lr, .Lrq
     vldr        s10, .Lrq + 96
     vmul.f32    s9, s7, s7
@@ -462,7 +464,11 @@ f3d_rowset:
     vorr        d6, d6, d18
     vorr        d7, d7, d18
     cmp         r3, #0
-    bne         72f
+    beq         73f
+    cmp         r3, #3
+    beq         51f
+    b           72f
+73:
     ROWA        vcgt.u32, 1
     b           8b
 72: ROWA        vcge.u32, 1
@@ -474,6 +480,9 @@ f3d_rowset:
     .float 0.0, 1.0, 8.0, 27.0, 64.0, 125.0, 216.0, 343.0
     .float 0.0429, 96.0, 32.0, 0.0
 /* rows of more than 256 pixels (f3d_cubic8): steps of 8 pixels, in q0 q1, q2 q4, q5 q6 and q7 */
+79: ldr         lr, [r12, #RC_LE]
+    cmp         lr, #3
+    beq         90f
 80: vpush       {d8-d15}
     adr         lr, .Lrq8
     vldr        s10, .Lrq8
@@ -620,8 +629,116 @@ f3d_rowset:
     .float 64.0, 81.0, 100.0, 121.0, 144.0, 169.0, 196.0, 225.0
     .float 0.0, 1.0, 8.0, 27.0, 64.0, 125.0, 216.0, 343.0
     .float 512.0, 729.0, 1000.0, 1331.0, 1728.0, 2197.0, 2744.0, 3375.0
+/* this row by f3d_row_c: back to how it was before it was begun */
+90: ldr         r9, [r12, #RC_EDGE + 4]
+    ldr         r3, [r12, #RC_PITCH]
+    add         r9, r9, #1
+    ldrd        r0, r1, [r12, #RC_COLOR]
+    ldr         lr, [r12, #RC_CUT]
+    str         r6, [r12, #RC_EDGE]
+    sub         r0, r0, r3
+    str         r9, [r12, #RC_EDGE + 4]
+    sub         r1, r1, r3
+    cmp         lr, #0
+    strd        r0, r1, [r12, #RC_COLOR]
+    subne       lr, lr, #2
+    str         lr, [r12, #RC_CUT]
+    pop         {r12, lr}
+    b           f3d_rowset_c
+/* depth by Z: t as above (q0 q1 q2, and d19 in the cubic), but the depth goes in equal steps along the row, in 1 / 2^30. q4 to q7: 8 pixels, with the id
+   of the polygon above it; q8: 8 steps */
+.macro ZINIT
+    vpush       {d8-d15}
+    push        {r4, r5, r8, r10}
+    ldr         lr, [r12, #RC_FLAT]
+    ldr         r3, [r12, #RC_PIDW]
+    cmp         lr, #0
+    ldrne       r9, [r12, #RC_FLAT + 4]
+    movne       lr, #0
+    ldreq       r9, [r6, #0x160]
+    ldreq       lr, [r6, #0x210]
+    orr         r9, r9, r3
+    movw        r3, #0xf120
+    movt        r3, #0x0aed
+    ldr         r3, [r3, r8, lsl #2]    /* 2^30 / n */
+    smull       r4, r5, lr, r3
+    cmp         lr, #0
+    bge         99f
+    mvn         r3, #0xc0000000
+    adds        r4, r4, r3
+    adc         r5, r5, #0
+99: umull       r3, lr, r4, r10
+    vmov        d16, r4, r5
+    mla         lr, r5, r10, lr
+    lsl         r8, r9, #30
+    adds        r3, r3, r8
+    adc         lr, lr, r9, lsr #2
+    vmov        d8, r3, lr
+    vmov        d17, d16
+    vadd.i64    d9, d8, d16
+    vshl.i64    q3, q8, #1
+    vshl.i64    q15, q8, #2
+    vadd.i64    q5, q4, q3
+    vadd.i64    q6, q4, q15
+    vshl.i64    q8, q8, #3
+    vadd.i64    q7, q5, q15
+    pop         {r4, r5, r8, r10}
+    sub         r9, r11, r10
+    ldr         r7, [r12, #RC_REC]
+    add         r9, r9, #7
+    lsr         r9, r9, #3
+.endm
+.macro ROWZ cub
+4:  vshrn.i32   d20, q0, #15
+    pld         [r0, #128]
+    vadd.i32    q0, q0, q1
+    vld1.32     {d28-d31}, [r0]!
+    vadd.i32    q1, q1, q2
+  .if \cub
+    vadd.i32    d4, d4, d19
+    vadd.i32    d5, d5, d19
+  .endif
+    vshrn.i64   d24, q4, #30
+    vshrn.i64   d25, q5, #30
+    vshrn.i64   d26, q6, #30
+    vshrn.i64   d27, q7, #30
+    vadd.i64    q4, q4, q8
+    vadd.i64    q5, q5, q8
+    vadd.i64    q6, q6, q8
+    vadd.i64    q7, q7, q8
+    vshrn.i32   d21, q0, #15
+    vadd.i32    q0, q0, q1
+    vadd.i32    q1, q1, q2
+  .if \cub
+    vadd.i32    d4, d4, d19
+    vadd.i32    d5, d5, d19
+  .endif
+    vbit        d28, d18, d23
+    vbit        d29, d18, d23
+    vbit        d30, d18, d23
+    vbit        d31, d18, d23
+    subs        r9, r9, #1
+    vcgt.u32    q14, q14, q12
+    vcgt.u32    q15, q15, q13
+    vmovn.i32   d28, q14
+    vmovn.i32   d29, q15
+    vmovn.i16   d22, q14
+    vst1.64     {d20-d22}, [r7 :64]
+    add         r7, r7, #32
+    vst1.64     {d24-d27}, [r7 :64]!
+    bgt         4b
+    vpop        {d8-d15}
+    b           8b
+.endm
+50: ZINIT
+    ROWZ        0
+51: ZINIT
+    ROWZ        1
 /* t = k w0 / (w1 n - k dw), as in f3d_v8.h (the ground of Mario Kart DS: a quarter of its 3D): one Newton step, two in the last 4 pixels */
-30: ldr         r0, [r6]
+30: ldr         lr, [r12, #RC_LE]
+    cmp         lr, #3
+    beq         90b
+    ldr         r0, [r6]
     ldr         r3, [r6, #0xb0]
     vldr        s0, [r6]
     add         r0, r0, r3
