@@ -1059,6 +1059,7 @@ static int k2_t2ok;
 extern u32 l2x_ntr_log(void) __attribute__((visibility("hidden"))), l2x_nfx_log(void) __attribute__((visibility("hidden")));
 static u32 l2x_skip, l2x_full, l2x_mix, l2x_fall, l2x_other, l2x_chk, l2x_bad, l2x_ncap, l2x_cbad, l2x_why[8];
 static void sm_write(void *f);
+static void a9_write(void *f);
 static u32 f3d_lit_n, f3d_usual_n, lit_chk, lit_bad, lit_px;
 static void write_log(void)
 {
@@ -1102,6 +1103,7 @@ static void write_log(void)
     hid_write(f);
     ck_write(f);
     sm_write(f);
+    a9_write(f);
     if (k2_mode && k2_frames)
         log_printf(f, "2D kept while it does not change: mode %d, %u frames, kept again %u, changed %u, left out: mode %u, layers %u, sprites %u, sprite tiles %u, parts %u, capture %u; lines from it %u, drawn by DraStic %u; %u KB looked at per frame; compared %u, different %u, engine different %u\n",
                    k2_mode, k2_frames, k2_kept, k2_new, k2_why[1], k2_why[2], k2_why[3], k2_why[4], k2_why[5], k2_why[6], k2_used, k2_left,
@@ -2794,6 +2796,7 @@ static int gl_mode = 1;
 static u32 gl_orig[(GL_AFTER - GL_LOOP) / 4 + 2] __attribute__((aligned(16)));
 static unsigned short gl_mine[80];
 #include "light.h"
+#include "arm9.h"
 __attribute__((used)) static void gl_c(u8 *sp)
 {
     gl_light(sp, (unsigned short *)(sp + 108));
@@ -3462,6 +3465,7 @@ __attribute__((constructor)) static void dsfast_init(void)
     gl_setup();
     asyncrom_setup();
     state_setup();
+    a9_setup();
     blur_setup();
     mhz_start = cpu_mhz();
 }
