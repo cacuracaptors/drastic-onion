@@ -1734,6 +1734,54 @@ f3d_level_row:
 
 /* void fog_row_split(u32 *dst, const u32 *src, const u32 *depths, const struct fog_k *): fog.h, a row of 512 pixels, 16 at once. fog_row_same: without
  * taking the even and the odd columns apart (dst is src) */
+/* fog: 8 weights out of 8 depths, and 8 pixels with it. The pieces use registers of their own, so that the scheduler can put one between the
+   instructions of another. */
+.macro FOGW x, w, a, b, qb
+    vqshl.s16   \x, \x, q15
+    vshrn.i16   \w, \x, #8
+    vbic.i16    \x, #0xfc00               /* (between two weights of the table) */
+    vshr.u8     \w, \w, #2
+    vtbl.8      \a, {d0-d3}, \w
+    vtbl.8      \b, {d4-d7}, \w
+    vshll.s8    \qb, \b, #5
+    vqdmulh.s16 \qb, \qb, \x
+    vmovn.i16   \b, \qb
+    vadd.i8     \w, \a, \b
+.endm
+.macro FOGCH c, f, t, qt, w
+    vsub.i8     \t, \c, \f
+    vmull.s8    \qt, \t, \w
+    vshrn.i16   \t, \qt, #7
+    vadd.i16    \c, \c, \t                /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
+.endm
+.macro FOGC w, split
+    vld4.8      {d16, d17, d18, d19}, [r1]!
+    vceq.i8     d22, \w, d12
+    vneg.s8     \w, \w
+    vcgt.u8     d23, d19, d12            /* only where the polygon has fog */
+    vadd.i8     \w, \w, d22
+    vand        d19, d19, d12
+    vand        \w, \w, d23
+    FOGCH       d16, d8, d22, q11, \w
+    FOGCH       d17, d9, d24, q12, \w
+    FOGCH       d18, d10, d26, q13, \w
+    FOGCH       d19, d11, d22, q11, \w
+    vadd.i8     d26, d13, d15
+    vadd.i8     d27, d14, d15
+    vtbl.8      d22, {d16-d19}, d13
+  .if \split
+    vtbl.8      d23, {d16-d19}, d14
+    vtbl.8      d24, {d16-d19}, d26
+    vtbl.8      d25, {d16-d19}, d27
+    vst1.32     {d22-d23}, [r0]!
+    vst1.32     {d24-d25}, [r4]!
+  .else
+    vtbl.8      d24, {d16-d19}, d14
+    vtbl.8      d23, {d16-d19}, d26
+    vtbl.8      d25, {d16-d19}, d27
+    vst1.32     {d22-d25}, [r0]!
+  .endif
+.endm
     .global fog_row_split
     .hidden fog_row_split
     .type fog_row_split, %function
@@ -1768,88 +1816,10 @@ fog_row_split:
     orrs        r6, r6, r7
     beq         3f
 2:
-    vqshl.s16   q8, q8, q15
-    vshrn.i16   d20, q8, #8
-    vbic.i16    q8, #0xfc00           /* (between two weights of the table) */
-    vshr.u8     d20, d20, #2
-    vtbl.8      d24, {d0-d3}, d20
-    vtbl.8      d22, {d4-d7}, d20
-    vshll.s8    q11, d22, #5
-    vqdmulh.s16 q11, q11, q8
-    vmovn.i16   d22, q11
-    vadd.i8     d24, d24, d22
-    vqshl.s16   q9, q9, q15
-    vshrn.i16   d20, q9, #8
-    vbic.i16    q9, #0xfc00           /* (between two weights of the table) */
-    vshr.u8     d20, d20, #2
-    vtbl.8      d25, {d0-d3}, d20
-    vtbl.8      d22, {d4-d7}, d20
-    vshll.s8    q11, d22, #5
-    vqdmulh.s16 q11, q11, q9
-    vmovn.i16   d22, q11
-    vadd.i8     d25, d25, d22
-    vld4.8      {d16, d17, d18, d19}, [r1]!
-    vneg.s8     d20, d24
-    vceq.i8     d22, d24, d12
-    vcgt.u8     d23, d19, d12           /* only where the polygon has fog */
-    vadd.i8     d20, d20, d22
-    vand        d19, d19, d12
-    vand        d20, d20, d23
-    vsub.i8     d21, d16, d8
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d16, d16, d22  /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d17, d9
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d17, d17, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d18, d10
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d18, d18, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d19, d11
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d19, d19, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vadd.i8     d23, d13, d15
-    vtbl.8      d20, {d16-d19}, d13
-    vtbl.8      d21, {d16-d19}, d14
-    vtbl.8      d22, {d16-d19}, d23
-    vadd.i8     d23, d14, d15
-    vst1.32     {d20-d21}, [r0]!
-    vtbl.8      d23, {d16-d19}, d23
-    vst1.32     {d22-d23}, [r4]!
-    vld4.8      {d16, d17, d18, d19}, [r1]!
-    vneg.s8     d20, d25
-    vceq.i8     d22, d25, d12
-    vcgt.u8     d23, d19, d12           /* only where the polygon has fog */
-    vadd.i8     d20, d20, d22
-    vand        d19, d19, d12
-    vand        d20, d20, d23
-    vsub.i8     d21, d16, d8
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d16, d16, d22  /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d17, d9
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d17, d17, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d18, d10
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d18, d18, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d19, d11
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d19, d19, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vadd.i8     d23, d13, d15
-    vtbl.8      d20, {d16-d19}, d13
-    vtbl.8      d21, {d16-d19}, d14
-    vtbl.8      d22, {d16-d19}, d23
-    vadd.i8     d23, d14, d15
-    vst1.32     {d20-d21}, [r0]!
-    vtbl.8      d23, {d16-d19}, d23
-    vst1.32     {d22-d23}, [r4]!
+    FOGW        q8, d20, d26, d22, q11
+    FOGW        q9, d21, d27, d24, q12
+    FOGC        d20, 1
+    FOGC        d21, 1
     subs        r12, r12, #16
     bne         1b
     b           9f
@@ -1914,86 +1884,10 @@ fog_row_same:
     tst         r6, #0x80000000
     beq         4f                      /* no polygon with fog */
 2:
-    vqshl.s16   q8, q8, q15
-    vshrn.i16   d20, q8, #8
-    vbic.i16    q8, #0xfc00           /* (between two weights of the table) */
-    vshr.u8     d20, d20, #2
-    vtbl.8      d24, {d0-d3}, d20
-    vtbl.8      d22, {d4-d7}, d20
-    vshll.s8    q11, d22, #5
-    vqdmulh.s16 q11, q11, q8
-    vmovn.i16   d22, q11
-    vadd.i8     d24, d24, d22
-    vqshl.s16   q9, q9, q15
-    vshrn.i16   d20, q9, #8
-    vbic.i16    q9, #0xfc00           /* (between two weights of the table) */
-    vshr.u8     d20, d20, #2
-    vtbl.8      d25, {d0-d3}, d20
-    vtbl.8      d22, {d4-d7}, d20
-    vshll.s8    q11, d22, #5
-    vqdmulh.s16 q11, q11, q9
-    vmovn.i16   d22, q11
-    vadd.i8     d25, d25, d22
-    vld4.8      {d16, d17, d18, d19}, [r1]!
-    vneg.s8     d20, d24
-    vceq.i8     d22, d24, d12
-    vcgt.u8     d23, d19, d12           /* only where the polygon has fog */
-    vadd.i8     d20, d20, d22
-    vand        d19, d19, d12
-    vand        d20, d20, d23
-    vsub.i8     d21, d16, d8
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d16, d16, d22  /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d17, d9
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d17, d17, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d18, d10
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d18, d18, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d19, d11
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d19, d19, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vadd.i8     d23, d13, d15
-    vtbl.8      d20, {d16-d19}, d13
-    vtbl.8      d22, {d16-d19}, d14
-    vtbl.8      d21, {d16-d19}, d23
-    vadd.i8     d23, d14, d15
-    vtbl.8      d23, {d16-d19}, d23
-    vst1.32     {d20-d23}, [r0]!
-    vld4.8      {d16, d17, d18, d19}, [r1]!
-    vneg.s8     d20, d25
-    vceq.i8     d22, d25, d12
-    vcgt.u8     d23, d19, d12           /* only where the polygon has fog */
-    vadd.i8     d20, d20, d22
-    vand        d19, d19, d12
-    vand        d20, d20, d23
-    vsub.i8     d21, d16, d8
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d16, d16, d22  /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d17, d9
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d17, d17, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d18, d10
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d18, d18, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vsub.i8     d21, d19, d11
-    vmull.s8    q11, d21, d20
-    vshrn.i16   d22, q11, #7
-    vadd.i16    d19, d19, d22          /* (in pairs of pixels, as DraStic does: the carry of the first goes into the second) */
-    vadd.i8     d23, d13, d15
-    vtbl.8      d20, {d16-d19}, d13
-    vtbl.8      d22, {d16-d19}, d14
-    vtbl.8      d21, {d16-d19}, d23
-    vadd.i8     d23, d14, d15
-    vtbl.8      d23, {d16-d19}, d23
-    vst1.32     {d20-d23}, [r0]!
+    FOGW        q8, d20, d26, d22, q11
+    FOGW        q9, d21, d27, d24, q12
+    FOGC        d20, 0
+    FOGC        d21, 0
     subs        r12, r12, #16
     bne         1b
     b           9f
