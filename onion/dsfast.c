@@ -2121,16 +2121,7 @@ static void hide_setup(void)
     u8 *init = (u8 *)dlsym((void *)0, "SDL_Init");
     const char *noeb = getenv("DSFAST_NO_SKIPEB");
     const char *nop30 = getenv("DSFAST_NO_PAIR30");
-    ck_on = getenv("DSFAST_CLOCK") && getenv("DSFAST_CLOCK")[0] == '1';
-    if (getenv("DSFAST_CLOCKMIN")) {
-        const char *q = getenv("DSFAST_CLOCKMIN");
-        for (ck_min = 0; *q >= '0' && *q <= '9'; q++)
-            ck_min = ck_min * 10 + (u32)(*q - '0');
-        if (ck_min < 800)
-            ck_min = 800;
-    }
-    if (nop30 && nop30[0] == '1')
-        no_pair30 = 1;
+    ck_setup();
     if (getenv("DSFAST_LATE")) {
         char *q = getenv("DSFAST_LATE");
         late_lim = 0;

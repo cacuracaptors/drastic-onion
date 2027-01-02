@@ -133,6 +133,10 @@ static int dm_up_poll(void)                    /* 1: something to show changed *
 static uint16_t *dm_game[2], *dm_shot[2];      /* the picture of the game now; of a state */
 static int dm_shot_slot = -1, dm_shot_ok, dm_cfg_dirty, dm_local, dm_reset, dm_cheat_dirty;
 static uint32_t dm_clock, dm_clock0;
+/* the automatic clock is in libdsfast (clock.h). what 0: to the highest clock now (the menu shows that one), 1: on or off, 2: set;
+   -1 when it is not there */
+extern int dsfast_clock(int what, int v) __attribute__((weak));
+static int dm_autoclk(void) { return dsfast_clock ? dsfast_clock(1, 0) : -1; }
 static int dm_shot_want, dm_shot_go;           /* a picture is read from the card only when the player stops on it */
 
 static int dm_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
@@ -256,6 +260,7 @@ static int dm_get(int id, int *lo, int *hi)
     case MI_SKIPTYPE: *hi = 2; return (int)DS_C(C_SKIPTYPE);
     case MI_SKIPVAL: *lo = 1; *hi = 9; return (int)DS_C(C_SKIPVAL);
     case MI_CPU: *lo = nds.mincpu / 50; *hi = nds.maxcpu / 50; return (int)((dm_clock + 25) / 50);
+    case MI_AUTOCLK: return dm_autoclk() > 0;
     case MI_FF: *lo = 1; *hi = 20; return nds.fast_forward;
     case MI_SPEED: *hi = 7; return dm_speed();
     case MI_ROTATE: *hi = 2; return nds.keys_rotate;
@@ -302,6 +307,7 @@ static void dm_set(int id, int v)
     case MI_SKIPTYPE: dm_cfg_set(C_SKIPTYPE, (uint32_t)v); break;
     case MI_SKIPVAL: dm_cfg_set(C_SKIPVAL, (uint32_t)v); break;
     case MI_CPU: dm_clock = (uint32_t)v * 50; break;
+    case MI_AUTOCLK: if (dsfast_clock) dsfast_clock(2, v); break;
     case MI_FF: nds.fast_forward = (uint8_t)v; dtr_fastforward(nds.fast_forward); break;
     case MI_SPEED: dm_cfg_set(C_INTERVAL, v ? 5000000u / DM_PCT[v] : 0); break;
     case MI_ROTATE: nds.keys_rotate = v; break;
@@ -325,6 +331,7 @@ static void dm_set(int id, int v)
 static int dsm_v_hidden(int id)
 {
     char b[MAX_PATH * 2];
+    if (id == MI_AUTOCLK) return dm_autoclk() < 0;
     switch (id) {
     case MI_OVERLAY: return nds.overlay.max <= 0;
     case MI_WALL: return nds.theme.max <= 0;
@@ -495,7 +502,7 @@ static void dm_defaults(void)
     static const struct { short id, v; } D[] = {
         { MI_ALT, NDS_DIS_MODE_S0 }, { MI_SWAP, 1 }, { MI_FILTER, 1 }, { MI_ALPHA, NDS_ALPHA_MAX - 3 }, { MI_BORDER, 1 }, { MI_POSITION, 0 },
         { MI_OVERLAY, 0 }, { MI_WALL, 1 }, { MI_SHOWSPEED, 0 }, { MI_HIRES, 0 }, { MI_SMALLHI, 0 }, { MI_SMALLSIZE, 0 }, { MI_EDGES, 0 }, { MI_THREAD3D, 1 }, { MI_FIX2D, 0 },
-        { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
+        { MI_SKIPTYPE, 2 }, { MI_SKIPVAL, 1 }, { MI_AUTOCLK, 0 }, { MI_FF, 6 }, { MI_SPEED, 0 }, { MI_ROTATE, 0 }, { MI_HOTKEY, 0 }, { MI_SWAPL, 0 }, { MI_SWAPR, 0 },
         { MI_PENSCREEN, 0 }, { MI_PENX, 15 }, { MI_PENY, 14 }, { MI_PENSLOW, PEN_SLOW_DEF / 5 }, { MI_PENACC, PEN_ACCEL_DEF }, { MI_PENIMG, 3 }, { MI_MIRROR, 0 }, { MI_AUTOSAVE, 0 }, { MI_SOUND, 1 },
         { MI_COMPRESS, 0 }, { MI_SNAPSHOT, 1 }, { MI_BACKUP, 0 }, { MI_CHEATSON, 1 }, { MI_UNZIP, 1 }
     };
@@ -871,6 +878,7 @@ static void dm_drastic_menu(void *system, uint32_t file_dialog)
     dm_cfg_dirty = dm_cheat_dirty = dm_reset = 0;
     dm_local_path(b, sizeof(b));
     dm_local = dm_exists(b);
+    if (dsfast_clock) dsfast_clock(0, 0);
     dm_clock = dm_clock0 = get_cpuclock();
     if (DS_C(C_SLOT) > 9) DS_C(C_SLOT) = 0;
     dsm_pg = dsm_sub = dsm_ask = 0;

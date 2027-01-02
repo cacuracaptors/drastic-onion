@@ -48,7 +48,9 @@ Automatic is the best for most games: it skips a frame only when the game falls 
 Frames to skip=Quantos pular
 Automatic: never skips more than this in a row. Manual: always skips this many.=Automático: nunca pula mais que isto seguido. Manual: pula sempre esta quantidade.
 CPU clock=Clock da CPU
-Higher is faster and uses more battery. It changes when the menu closes.=Mais alto é mais rápido e gasta mais bateria. Muda quando o menu fecha.
+Higher is faster and uses more battery. Too high can freeze some consoles.=Mais alto é mais rápido e gasta mais bateria. Alto demais pode travar alguns aparelhos.
+Automatic clock=Clock automático
+Goes below the CPU clock above when the game has time to spare: less heat and battery use.=Fica abaixo do clock acima quando sobra tempo no jogo: esquenta menos e gasta menos bateria.
 Fast forward=Avanço rápido
 How many frames are skipped during fast forward (MENU+R): more is faster.=Quantos quadros são pulados no avanço rápido (MENU+R): mais é mais rápido.
 Speed limit=Limite de velocidade

@@ -9,7 +9,8 @@
    - a game of 30 pictures per second has one long frame and a short one: the two are counted together.
    - up soon after going down: the next wait doubles.
    The PLL is set here (the registers of OnionOS's cpuclock, same order, same divider: 800 to 2000 MHz): 0.1 to 0.4 ms.
-   From the ports of Ocarina of Time and of the PS1 emulator. DSFAST_CLOCK=1 on, 0 off; DSFAST_CLOCKMIN=MHz the lowest. */
+   From the ports of Ocarina of Time and of the PS1 emulator. Option of the menu, off at first. TEST: DSFAST_CLOCK=1 on, 0 off;
+   DSFAST_CLOCKMIN=MHz the lowest. */
 static int ck_on;
 static u32 ck_min = 1000, ck_hi, ck_cur, ck_limit, ck_n, ck_m1, ck_m2, ck_s1, ck_prev;
 static volatile int ck_low;          /* under the ceiling */
@@ -205,4 +206,48 @@ static void ck_write(void *f)
         if (ck_us[i] >> 16)
             log_printf(f, " %u: %u%%", i * 100, ((u32)(ck_us[i] >> 16) * 100 + tot / 2) / tot);
     log_printf(f, " | up %u (%u in the middle of a frame), down %u, slowest change %u us, failed %u\n", ck_ups, ck_mid, ck_downs, ck_sw_max, ck_fail);
+}
+
+/* for the menu (SDL_dsmenu_mmiyoo.h), which has the game stopped. what 0: to the ceiling, which is the clock the menu shows;
+   1: on or off; 2: set it, and keep it for the next time */
+#define CK_FILE "config/.dsfast_autoclock"
+__attribute__((visibility("default"))) int dsfast_clock(int what, int v)
+{
+    if (what == 0 && ck_low)
+        ck_go(ck_hi);
+    if (what == 2) {
+        void *f = log_fopen(CK_FILE, "w");
+        if (f) {
+            log_printf(f, "%d\n", v != 0);
+            log_fclose(f);
+        }
+        if (v && !ck_on) {
+            ck_cur = ck_low = ck_fail = 0;      /* ck_frame starts from the clock the menu leaves */
+            ck_window();
+            ck_on = 1;
+        } else if (!v) {
+            ck_on = 0;
+        }
+    }
+    return ck_on;
+}
+static void ck_setup(void)
+{
+    const char *q = getenv("DSFAST_CLOCK");
+    void *f;
+    int v = 0;
+    if (q) {
+        v = q[0] == '1';
+    } else if ((f = log_fopen(CK_FILE, "r"))) {
+        if (log_scanf(f, "%d", &v) != 1)
+            v = 0;
+        log_fclose(f);
+    }
+    if ((q = getenv("DSFAST_CLOCKMIN"))) {
+        for (ck_min = 0; *q >= '0' && *q <= '9'; q++)
+            ck_min = ck_min * 10 + (u32)(*q - '0');
+        if (ck_min < 800)
+            ck_min = 800;
+    }
+    ck_on = v == 1;
 }

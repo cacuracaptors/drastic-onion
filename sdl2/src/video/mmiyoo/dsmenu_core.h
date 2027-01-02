@@ -14,7 +14,7 @@ enum {
     MI_NONE, MI_CONTINUE, MI_SAVE, MI_LOAD, MI_RESTART, MI_CHEATS, MI_KEYS, MI_EXIT,
     MI_LAYOUT, MI_ALT, MI_SWAP, MI_FILTER, MI_SMALLSIZE, MI_ALPHA, MI_BORDER, MI_POSITION, MI_OVERLAY, MI_WALL, MI_SHOWSPEED,
     MI_HIRES, MI_SMALLHI, MI_EDGES, MI_THREAD3D, MI_FIX2D,
-    MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_FF, MI_SPEED,
+    MI_SKIPTYPE, MI_SKIPVAL, MI_CPU, MI_AUTOCLK, MI_FF, MI_SPEED,
     MI_ROTATE, MI_HOTKEY, MI_SWAPL, MI_SWAPR, MI_PENSCREEN, MI_PENX, MI_PENY, MI_PENSLOW, MI_PENACC, MI_PENIMG, MI_MIRROR, MI_BUTTONS,
     MI_APPLY, MI_DELLOCAL, MI_LANG, MI_SOUND, MI_COMPRESS, MI_SNAPSHOT, MI_BACKUP, MI_CHEATSON, MI_UNZIP,
     MI_AUTOSAVE, MI_DEFAULTS, MI_UPDATE, MI_INSTALL, MI_VERSION, MI_USER, MI_DSLANG, MI_COLOR, MI_BMONTH, MI_BDAY,
@@ -206,7 +206,8 @@ static const dsm_item pg_3d[] = {
 static const dsm_item pg_speed[] = {
     { MI_SKIPTYPE, "Frameskip", "Automatic is the best for most games: it skips a frame only when the game falls behind." },
     { MI_SKIPVAL, "Frames to skip", "Automatic: never skips more than this in a row. Manual: always skips this many." },
-    { MI_CPU, "CPU clock", "Higher is faster and uses more battery. It changes when the menu closes." },
+    { MI_CPU, "CPU clock", "Higher is faster and uses more battery. Too high can freeze some consoles." },
+    { MI_AUTOCLK, "Automatic clock", "Goes below the CPU clock above when the game has time to spare: less heat and battery use." },
     { MI_FF, "Fast forward", "How many frames are skipped during fast forward (MENU+R): more is faster." },
     { MI_SPEED, "Speed limit", "Normal is the speed of the real DS. The others make the whole game slower or faster." }, { 0, 0, 0 } };
 static const dsm_item pg_ctrl[] = {
