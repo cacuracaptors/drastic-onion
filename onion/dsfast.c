@@ -2463,7 +2463,7 @@ HIDDEN extern void dsfast_edge_identify_4x(void);
 #undef HIDDEN
 
 /* fog (fog.h): in the place of the loop over the 32 rows, with the registers of video_3d_resolve_bin_fog_full_4x */
-extern void fog_bin_4x(void) __attribute__((visibility("hidden")));
+extern void fog_bin_4x(void) __attribute__((visibility("hidden"))), fog_weights_4x(void) __attribute__((visibility("hidden"))), fog_modulate_4x(void) __attribute__((visibility("hidden")));
 __attribute__((naked)) static void fog_stub(void)
 {
     __asm__("ldr r12, [r10, #2660]\n\tsub sp, sp, #8\n\tstr r8, [sp]\n\tstr r12, [sp, #4]\n\t"
@@ -2494,6 +2494,12 @@ static void neon3d_setup(void)
     if (!getenv("DSFAST_FOG") && *(u32 *)0x08077050u == 0xe1a00005u && *(u32 *)0x08077054u == 0xe1a03008u && *(u32 *)0x08077064u == 0xeb01383du &&
         *(u32 *)0x0807707cu == 0xeb0138b0u)
         patch(0x08077050u, (void *)fog_stub);   /* TEST: DSFAST_FOG=0 off */
+    /* the same where there are outlines too: its two functions on each row (the sizes and places were checked with the ones above) */
+    if (!getenv("DSFAST_FOG") && *(u32 *)0x080c5160u == 0xed2d8b10u && *(u32 *)0x080c5164u == 0xe1a0c823u && *(u32 *)0x080c5274u == 0xed2d8b10u &&
+        *(u32 *)0x080c5278u == 0xeeca3b90u && *(u32 *)0x080771c8u == 0xeb0137e4u && *(u32 *)0x080771dcu == 0xeb013824u) {
+        patch(0x080c5160u, (void *)fog_weights_4x);
+        patch(0x080c5274u, (void *)fog_modulate_4x);
+    }
 }
 
 /* ------------------------------------------------------------------ 18b. the drawing of the 3D polygons
