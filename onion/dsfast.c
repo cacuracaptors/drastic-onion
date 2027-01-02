@@ -615,8 +615,16 @@ static int prof_on;                   /* section 17 */
 static u32 pf_2d, pf_wait3d, pf_lines;
 static u32 pd[2][6], pd_hist[2][64];
 static void prof_frame(u32 w, int counted, int drawn_next);
+/* the same by kind of scene: many games have some of 60 pictures per second and some of 30 (a long frame and a short one: two
+   refreshes for both) */
+static u32 md_n[2], md_late[2], md_chg[2], md_sum[2], md_prev;
 static void count_work(u32 w)
 {
+    int p = is_30fps;
+    md_n[p]++;
+    md_sum[p] += w / 10;
+    md_late[p] += p ? w + md_prev > 33500 : w > 16750;
+    md_prev = w;
     work_n++;
     work_ms[w / 1000 < 63 ? w / 1000 : 63]++;
     work_sum10 += w / 10;
@@ -747,6 +755,7 @@ static void measure_vsync(void)
             flip_hist[d < 14000 ? 0 : d < 19500 ? 1 : d < 36000 ? 2 : 3]++;
             flip_ref[k < 5 ? k : 5]++;
             flip_chg += k != before;
+            md_chg[is_30fps] += k != before;
             before = k;
         }
     /* a game at 30 or 20 frames a second (or a fixed frameskip) never has two flips one refresh apart: without these
@@ -1176,6 +1185,9 @@ static void write_log(void)
                flip_hist[0], flip_hist[1], flip_hist[2], flip_hist[3]);
     log_printf(f, "refreshes each picture stayed: 1 %u, 2 %u, 3 %u, 4 %u, more %u; changes of rhythm %u\n",
                flip_ref[1], flip_ref[2], flip_ref[3], flip_ref[4], flip_ref[5], flip_chg);
+    for (u32 i = 0; i < 2; i++)
+        if (md_n[i])
+            log_printf(f, "scenes of %s: frames %u, average %u us, over the time %u, changes of rhythm %u\n", i ? "30" : "60", md_n[i], md_sum[i] / md_n[i] * 10, md_late[i], md_chg[i]);
     log_printf(f, "3D for the hidden screen left out (3D on both screens): %u frames; pictures left out because late: %u; 3D waited for a frame later: %u; in pairs (30 or 20 fps) %u, wrong guess %u; same picture as before, left on the screen %u; pictures held one refresh %u; 3D of 2 frames ago %u; banks of textures taken away while they were converted: %u, waited %u us; engine B moved to the other core %u times\n", alt_off_n, alt_late_n, ov_n, pr_n, pr_miss, rep_n, hold_n, tri_n, tex_n, tex_us, eb_n);
     if (f3d_chk_on)
         log_printf(f, "new kinds checked (calls, different words): no texture %u %u, one depth %u %u, toon 0e %u %u, 0a %u %u, 0f %u %u, 0b %u %u, shadow marks %u %u, drawn %u %u\n",
